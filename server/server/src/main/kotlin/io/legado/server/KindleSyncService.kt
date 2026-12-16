@@ -511,7 +511,18 @@ class KindleSyncService(
     }
 
     private fun sourceFingerprint(source: String?): String? = source?.let {
-        val ignored = setOf("lastUpdateTime", "respondTime", "weight", "customOrder", "bookSourceGroup")
+        val ignored = setOf(
+            "lastUpdateTime",
+            "respondTime",
+            "weight",
+            "customOrder",
+            "bookSourceGroup",
+            "bookSourceComment",
+            "variableComment",
+            "enabled",
+            "enabledExplore",
+            "enabledCookieJar",
+        )
         val value = json.parseToJsonElement(it) as JsonObject
         sha(JsonObject(value.filterKeys { key -> key !in ignored }).toString())
     }
@@ -664,16 +675,12 @@ class KindleSyncService(
             val previous = oldBooks[entry.bookId]
             val changedBinding = previous == null || bindingFingerprint(previous.binding) != bindingFingerprint(entry)
             val version = if (changedBinding) id("binding_") else previous.book.bindingVersion
-            // A different cache key belongs to the target book. Within the same key,
-            // changed rules can leave text from the old binding in the shared cache.
-            val allowSharedCache = previous == null ||
-                previous.binding.sourceId != entry.sourceId ||
-                previous.binding.bookUrl != entry.bookUrl ||
-                draftSourceFingerprint(previous.binding) == draftSourceFingerprint(entry)
+            // Shelving materializes from the target book's current prepared cache; blocking shared cache
+            // on sourceFingerprint mismatch deadlocks update_book indefinitely after source edits/checks.
             val updated = materialize(
                 entry, previous, version, bindingChanged = changedBinding,
                 frozenToc = if (changedBinding) null else previous.frozenToc,
-                allowSharedCache = allowSharedCache,
+                allowSharedCache = true,
             )
             if (updated.book.chapters.isEmpty() || updated.book.chapters.any { it.status != "ready" }) {
                 fail(409, "book_not_complete", "书籍缓存未完整，暂不能上架")
@@ -1069,11 +1076,14 @@ class KindleSyncService(
         if (readableToc.map { it.url }.toSet().size != readableToc.size) {
             fail(409, "chapter_mapping_ambiguous", "目录包含重复章节地址，需要确认映射")
         }
+        val sameBookBinding = previous != null &&
+            previous.binding.sourceId == binding.sourceId &&
+            previous.binding.bookUrl == binding.bookUrl
         val urls = linkedMapOf<String, String>()
         val chapters = readableToc.mapIndexed { index, chapter ->
-            val byUrl = oldByUrl[chapter.url]?.takeIf { !bindingChanged }
+            val byUrl = oldByUrl[chapter.url]?.takeIf { !bindingChanged || sameBookBinding }
             val titleMatches = oldByTitle[chapter.title].orEmpty()
-            if (bindingChanged && previous != null && titleMatches.isNotEmpty() &&
+            if (byUrl == null && bindingChanged && previous != null && titleMatches.isNotEmpty() &&
                 (titleMatches.size != 1 || newTitleCounts[chapter.title] != 1)) {
                 fail(409, "chapter_mapping_ambiguous", "换源章节存在重名，需要确认映射")
             }
