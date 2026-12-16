@@ -108,11 +108,20 @@ tasks.register('buildWeb') {
     }
 }
 
+tasks.register('syncRuntimeLibs', Sync) {
+    description = 'Copies third-party runtime dependency JARs into build/runtime-libs.'
+    group = 'build'
+    from configurations.runtimeClasspath
+    into layout.buildDirectory.dir('runtime-libs')
+}
+
 processResources {
-    dependsOn tasks.named('buildWeb')
     duplicatesStrategy = DuplicatesStrategy.INCLUDE
-    from(webDistDir) {
-        into("static")
+    if (!skipWebBuild) {
+        dependsOn tasks.named('buildWeb')
+        from(webDistDir) {
+            into("static")
+        }
     }
 }
 
