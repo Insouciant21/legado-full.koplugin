@@ -40,6 +40,10 @@ RUN curl -fsSL \
     && java -cp "/tmp/playwright-tools/*" com.microsoft.playwright.CLI \
         install chromium --only-shell --no-progress
 
+FROM ${DOCKER_REGISTRY}eclipse-temurin:21-jdk-jammy AS web-jar
+COPY --from=web-build /src/web/dist/ /tmp/legado-web/static/
+RUN jar --create --file /tmp/legado-web-static.jar -C /tmp/legado-web static
+
 FROM ${DOCKER_REGISTRY}eclipse-temurin:21-jdk-jammy AS server-build
 ENV GRADLE_HOME=/opt/gradle
 RUN apt-get update && apt-get install -y --no-install-recommends curl unzip \
@@ -51,22 +55,37 @@ WORKDIR /src
 COPY gradle/ gradle/
 COPY build.gradle settings.gradle ./
 COPY server/build.gradle server/settings.gradle server/
-COPY server/src/ server/src/
 
-# Compile and package the server in one Gradle invocation. A persistent build
-# directory lets Kotlin compile only changed sources after a backend edit.
+# Resolve and stage third-party runtime JARs (~236 MB) before copying application sources
+# so routine Kotlin edits reuse this layer instead of re-exporting all dependencies.
 RUN --mount=type=cache,id=legado-gradle-user,target=/root/.gradle \
     --mount=type=cache,id=legado-gradle-build,target=/src/server/build \
     GRADLE_OPTS="-Dorg.gradle.jvmargs=-Xmx3g -Dorg.gradle.workers.max=4" \
-    gradle :server:compileKotlin :server:installDist \
+    gradle :server:syncRuntimeLibs \
+        --no-daemon --build-cache \
+        --project-cache-dir=/root/.gradle/project-cache --console=plain \
+        -Plegado.skipWebBuild=true \
+        -Dorg.gradle.vfs.watch=false \
+    && rm -rf /src/deps-lib \
+    && cp -a /src/server/build/runtime-libs /src/deps-lib
+
+COPY server/src/ server/src/
+
+# Compile only the application JAR (~4 MB) and launch scripts. The persistent Gradle
+# build cache mount keeps incremental Kotlin compilation fast across builds.
+RUN --mount=type=cache,id=legado-gradle-user,target=/root/.gradle \
+    --mount=type=cache,id=legado-gradle-build,target=/src/server/build \
+    GRADLE_OPTS="-Dorg.gradle.jvmargs=-Xmx3g -Dorg.gradle.workers.max=4" \
+    gradle :server:jar :server:startScripts \
         --no-daemon --build-cache --configuration-cache \
         --project-cache-dir=/root/.gradle/project-cache --console=plain \
         -Plegado.skipWebBuild=true \
         -Dorg.gradle.vfs.watch=false \
-    && cp -a /src/server/build/install/legado-server /src/server-dist
-
-COPY --from=web-build /src/web/dist/ /tmp/legado-web/static/
-RUN jar --create --file /tmp/legado-web-static.jar -C /tmp/legado-web static
+    && rm -rf /src/app-dist \
+    && mkdir -p /src/app-dist/bin /src/app-dist/lib \
+    && cp -a /src/server/build/scripts/* /src/app-dist/bin/ \
+    && find /src/server/build/libs -maxdepth 1 -name 'server-*.jar' ! -name '*-all.jar' -exec cp -a {} /src/app-dist/lib/ \; \
+    && sed -i 's|^CLASSPATH=|CLASSPATH=$APP_HOME/lib/legado-web-static.jar:|' /src/app-dist/bin/legado-server
 
 FROM ${DOCKER_REGISTRY}eclipse-temurin:17-jre-jammy
 ENV LEGADO_DATA_DIR=/data LEGADO_PORT=8080 LEGADO_SECURE_COOKIES=false
@@ -89,12 +108,12 @@ COPY --from=playwright-tools /opt/ms-playwright /opt/ms-playwright
 RUN chmod -R a+rX /opt/ms-playwright
 COPY --chmod=755 server/docker-entrypoint.sh /app/entrypoint.sh
 
-# Keep the server distribution independent of frontend changes. Static assets
-# live in a tiny extra classpath jar, so a frontend edit avoids both Gradle and
-# re-exporting the application distribution.
-COPY --from=server-build /src/server-dist/ ./
-COPY --from=server-build /tmp/legado-web-static.jar ./lib/
-RUN sed -i 's|^CLASSPATH=|CLASSPATH=$APP_HOME/lib/legado-web-static.jar:|' /app/bin/legado-server
+# Keep third-party JARs (~236 MB), static web assets (~2 MB), and the compiled
+# application JAR (~4 MB) in separate layers so Kotlin or frontend edits only
+# rebuild and export a few megabytes.
+COPY --from=server-build /src/deps-lib/ ./lib/
+COPY --from=web-jar /tmp/legado-web-static.jar ./lib/
+COPY --from=server-build /src/app-dist/ ./
 
 EXPOSE 8080
 EXPOSE 47832/udp
