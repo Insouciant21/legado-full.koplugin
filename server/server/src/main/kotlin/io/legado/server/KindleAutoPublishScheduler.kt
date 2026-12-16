@@ -60,8 +60,10 @@ class KindleAutoPublishScheduler(
     }
 
     private suspend fun runLoop() {
-        var armedKey: String? = null
+        var armedDraftVersion: String? = null
         var armedAt = 0L
+        var draining = false
+        var singleBookFallback = false
         val deferredUntil = mutableMapOf<String, Long>()
         val deferredErrors = mutableMapOf<String, String>()
         val failureCounts = mutableMapOf<String, Int>()
@@ -86,7 +88,8 @@ class KindleAutoPublishScheduler(
                     deferredUntil.clear()
                     deferredErrors.clear()
                     failureCounts.clear()
-                    if (armedKey != null) armedAt = now().toEpochMilli() - debounceMs
+                    singleBookFallback = false
+                    if (armedDraftVersion != null) armedAt = now().toEpochMilli() - debounceMs
                 }
                 val currentMillis = now().toEpochMilli()
                 if (force || cachedPlan == null || currentMillis - cachedPlanAt >= planRefreshMs) {
@@ -96,7 +99,9 @@ class KindleAutoPublishScheduler(
                 val plan = checkNotNull(cachedPlan)
                 val draft = plan.draft
                 if (draft.changes.isEmpty()) {
-                    armedKey = null
+                    armedDraftVersion = null
+                    draining = false
+                    singleBookFallback = false
                     deferredUntil.clear()
                     deferredErrors.clear()
                     failureCounts.clear()
@@ -120,7 +125,9 @@ class KindleAutoPublishScheduler(
                 val blockedIds = blockers.mapTo(hashSetOf()) { it.bookId }
                 val readyTargets = plan.targets.filter { it.bookId !in blockedIds }
                 if (readyTargets.isEmpty()) {
-                    armedKey = null
+                    armedDraftVersion = null
+                    draining = false
+                    singleBookFallback = false
                     val hardBlocked = blockers.any { it.state == "failed" || it.state == "paused" }
                     currentStatus = currentStatus.copy(
                         enabled = true,
@@ -139,13 +146,20 @@ class KindleAutoPublishScheduler(
                 }
 
                 fun key(target: KindleAutoPublishTarget): String =
-                    "${draft.draftVersion}\u0000${target.bookId}"
+                    "${target.bookId}\u0000${target.sourceId}\u0000${target.bookUrl}\u0000${target.operation}"
+
+                val activeKeys = plan.targets.mapTo(hashSetOf(), ::key)
+                failureCounts.keys.retainAll(activeKeys)
+                deferredUntil.keys.retainAll(activeKeys)
+                deferredErrors.keys.retainAll(activeKeys)
 
                 val dueTargets = readyTargets.filter { target ->
                     force || currentMillis >= (deferredUntil[key(target)] ?: 0L)
                 }
                 if (dueTargets.isEmpty()) {
-                    armedKey = null
+                    armedDraftVersion = null
+                    draining = false
+                    singleBookFallback = false
                     val nextRetryAt = readyTargets.minOf { deferredUntil[key(it)] ?: Long.MAX_VALUE }
                     val firstError = readyTargets.firstNotNullOfOrNull { deferredErrors[key(it)] }
                     currentStatus = currentStatus.copy(
@@ -163,20 +177,34 @@ class KindleAutoPublishScheduler(
                     continue
                 }
 
-                val candidate = dueTargets.first()
-                val candidateKey = key(candidate)
-                if (armedKey != candidateKey) {
-                    armedKey = candidateKey
+                // Prefer targets without prior failures so one broken item cannot starve newly ready books.
+                val orderedTargets = dueTargets.sortedBy { failureCounts[key(it)] ?: 0 }
+                val batch = if (singleBookFallback || (failureCounts[key(orderedTargets.first())] ?: 0) > 0) {
+                    listOf(orderedTargets.first())
+                } else {
+                    orderedTargets
+                        .filter { (failureCounts[key(it)] ?: 0) == 0 }
+                        .take(MAX_BATCH_SIZE)
+                }
+                val batchLabel = if (batch.size == 1) {
+                    batch.first().title
+                } else {
+                    "${batch.first().title} 等 ${batch.size} 本"
+                }
+
+                if (!draining && armedDraftVersion != draft.draftVersion) {
+                    armedDraftVersion = draft.draftVersion
                     armedAt = currentMillis
                 }
-                if (force || currentMillis - armedAt >= debounceMs) {
+                if (force || draining || currentMillis - armedAt >= debounceMs) {
+                    draining = true
                     currentStatus = currentStatus.copy(
                         state = "publishing",
                         draftVersion = draft.draftVersion,
                         changes = draft.changes.size,
                         blockers = blockers,
-                        currentBookId = candidate.bookId,
-                        currentBookTitle = candidate.title,
+                        currentBookId = batch.first().bookId,
+                        currentBookTitle = batchLabel,
                         waitingSince = Instant.ofEpochMilli(armedAt).toString(),
                         lastError = null,
                         nextRetryAt = null,
@@ -185,18 +213,26 @@ class KindleAutoPublishScheduler(
                         val publication = service.publishSelectedBooks(
                             requestId = "auto_" + UUID.randomUUID().toString().replace("-", ""),
                             draftVersion = draft.draftVersion,
-                            bookIds = listOf(candidate.bookId),
+                            bookIds = batch.map { it.bookId },
                             updateDueNow = true,
                         )
-                        armedKey = null
+                        val remainingChanges = (draft.changes.size - batch.size).coerceAtLeast(0)
+                        armedDraftVersion = null
                         cachedPlan = null
-                        failureCounts.clear()
-                        deferredUntil.clear()
-                        deferredErrors.clear()
+                        singleBookFallback = false
+                        batch.forEach { target ->
+                            val k = key(target)
+                            failureCounts.remove(k)
+                            deferredUntil.remove(k)
+                            deferredErrors.remove(k)
+                        }
+                        if (remainingChanges == 0) {
+                            draining = false
+                        }
                         currentStatus = currentStatus.copy(
                             state = "observing",
                             draftVersion = null,
-                            changes = (draft.changes.size - 1).coerceAtLeast(0),
+                            changes = remainingChanges,
                             blockers = blockers,
                             currentBookId = null,
                             currentBookTitle = null,
@@ -206,7 +242,7 @@ class KindleAutoPublishScheduler(
                             lastError = null,
                             nextRetryAt = null,
                         )
-                        log("automatic shelf completed: ${candidate.title}")
+                        log("automatic shelf completed: $batchLabel")
                         try {
                             afterPublish()
                         } catch (error: CancellationException) {
@@ -214,10 +250,13 @@ class KindleAutoPublishScheduler(
                         } catch (error: Throwable) {
                             log("automatic shelf cache refresh failed: ${error.message}")
                         }
+                        if (remainingChanges > 0) continue
                     } catch (error: KindleSyncException) {
                         if (error.code == "draft_conflict") {
-                            armedKey = null
+                            armedDraftVersion = null
                             cachedPlan = null
+                            draining = false
+                            singleBookFallback = false
                             currentStatus = currentStatus.copy(
                                 state = "observing",
                                 draftVersion = draft.draftVersion,
@@ -227,13 +266,20 @@ class KindleAutoPublishScheduler(
                                 currentBookTitle = null,
                                 lastError = null,
                             )
+                        } else if (batch.size > 1) {
+                            // Isolate failing book individually instead of penalizing healthy books in this batch.
+                            singleBookFallback = true
+                            log("automatic shelf batch failed ($batchLabel), isolating single book: ${error.code}: ${error.message}")
+                            continue
                         } else {
+                            val candidate = batch.first()
                             val nextRetryAt = deferFailure(
-                                candidateKey,
+                                key(candidate),
                                 error.message ?: error.code,
                                 now().toEpochMilli(),
                             )
-                            armedKey = null
+                            armedDraftVersion = null
+                            singleBookFallback = false
                             currentStatus = currentStatus.copy(
                                 state = "failed",
                                 draftVersion = draft.draftVersion,
@@ -245,14 +291,22 @@ class KindleAutoPublishScheduler(
                                 nextRetryAt = Instant.ofEpochMilli(nextRetryAt).toString(),
                             )
                             log("automatic shelf failed: ${candidate.title}, ${error.code}: ${error.message}")
+                            if (dueTargets.size > 1) continue
                         }
                     } catch (error: Throwable) {
+                        if (batch.size > 1) {
+                            singleBookFallback = true
+                            log("automatic shelf batch failed ($batchLabel), isolating single book: ${error.message}")
+                            continue
+                        }
+                        val candidate = batch.first()
                         val nextRetryAt = deferFailure(
-                            candidateKey,
+                            key(candidate),
                             error.message ?: error.javaClass.simpleName,
                             now().toEpochMilli(),
                         )
-                        armedKey = null
+                        armedDraftVersion = null
+                        singleBookFallback = false
                         currentStatus = currentStatus.copy(
                             state = "failed",
                             draftVersion = draft.draftVersion,
@@ -264,6 +318,7 @@ class KindleAutoPublishScheduler(
                             nextRetryAt = Instant.ofEpochMilli(nextRetryAt).toString(),
                         )
                         log("automatic shelf failed: ${candidate.title}, ${error.message}")
+                        if (dueTargets.size > 1) continue
                     }
                 } else {
                     currentStatus = currentStatus.copy(
@@ -271,8 +326,8 @@ class KindleAutoPublishScheduler(
                         draftVersion = draft.draftVersion,
                         changes = draft.changes.size,
                         blockers = blockers,
-                        currentBookId = candidate.bookId,
-                        currentBookTitle = candidate.title,
+                        currentBookId = batch.first().bookId,
+                        currentBookTitle = batchLabel,
                         waitingSince = Instant.ofEpochMilli(armedAt).toString(),
                         lastError = null,
                         nextRetryAt = null,
@@ -310,6 +365,7 @@ class KindleAutoPublishScheduler(
         }
 
     private companion object {
+        const val MAX_BATCH_SIZE = 20
         const val MAX_RETRY_DELAY_MS = 30L * 60 * 1000
     }
 }
