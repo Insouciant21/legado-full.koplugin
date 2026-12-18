@@ -1163,6 +1163,94 @@ mark.legado-highlight {
   white-space: nowrap;
 }
 
+/* Explore Master-Detail & Categories Layout */
+.m3-explore-layout {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 16px;
+  align-items: start;
+}
+
+.m3-explore-header-card {
+  padding: 12px 16px;
+}
+
+.m3-explore-section-title {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  padding: 8px 4px 2px;
+  font-size: 0.8125rem;
+  font-weight: 600;
+  color: rgb(var(--mdui-color-primary));
+  letter-spacing: 0.02em;
+}
+
+.m3-explore-cat-btn {
+  min-height: 36px;
+  padding: 6px 12px;
+  background-color: rgb(var(--mdui-color-surface-container-low));
+  color: rgb(var(--mdui-color-on-surface));
+}
+
+.m3-explore-cat-btn:hover:not(:disabled) {
+  background-color: rgb(var(--mdui-color-surface-container-high));
+}
+
+.m3-explore-cat-active {
+  background-color: rgb(var(--mdui-color-primary-container));
+  color: rgb(var(--mdui-color-on-primary-container));
+  border-color: rgb(var(--mdui-color-primary));
+  font-weight: 600;
+}
+
+.m3-explore-cat-active:hover:not(:disabled) {
+  background-color: rgb(var(--mdui-color-primary-container));
+}
+
+.m3-explore-cat-collapsed {
+  display: none;
+}
+
+.m3-explore-books-grid {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 10px;
+}
+
+.m3-explore-book-card {
+  padding: 12px;
+}
+
+@media (max-width: 839px) {
+  .m3-explore-layout[data-mobile-step='sources'] .m3-explore-content-pane {
+    display: none;
+  }
+  .m3-explore-layout[data-mobile-step='categories'] .m3-explore-sources-pane,
+  .m3-explore-layout[data-mobile-step='categories'] .m3-explore-books-wrap {
+    display: none;
+  }
+  .m3-explore-layout[data-mobile-step='books'] .m3-explore-sources-pane,
+  .m3-explore-layout[data-mobile-step='books'] .m3-explore-categories-wrap {
+    display: none;
+  }
+}
+
+@media (min-width: 840px) {
+  .m3-explore-layout {
+    grid-template-columns: minmax(270px, 320px) minmax(0, 1fr);
+  }
+  .m3-explore-layout[data-list-collapsed='true'] {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .m3-explore-layout[data-list-collapsed='true'] .m3-explore-sources-pane {
+    display: none;
+  }
+  .m3-explore-books-grid {
+    grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+  }
+}
+
 @media (max-width: 839px) {
   .m3-sources-layout[data-editor-open='true'] .m3-sources-list-pane {
     display: none;

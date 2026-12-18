@@ -6,6 +6,11 @@ import { NetworkImportModal } from './NetworkImportModal'
 import { isInlineBrowserTarget } from './sourceSettingsResult'
 import { SourceWebViewModal } from './SourceWebViewModal'
 import {
+  getFlexRowItemStyle,
+  mapFlexJustifyContent,
+  mapFlexTextAlign,
+} from './ui/flexRowUi'
+import {
   M3Alert,
   M3Button,
   M3Dialog,
@@ -24,60 +29,6 @@ const isFailureMessage = (message: string) =>
 
 const isHttpUrl = (val?: string | null) =>
   Boolean(val && /^https?:\/\//i.test(val.trim()))
-
-function mapAlignSelf(value?: string): React.CSSProperties['alignSelf'] {
-  switch (value) {
-    case 'flex_start': return 'flex-start'
-    case 'flex_end': return 'flex-end'
-    case 'center': return 'center'
-    case 'baseline': return 'baseline'
-    case 'stretch': return 'stretch'
-    default: return 'auto'
-  }
-}
-
-function mapJustifyContent(value?: string): React.CSSProperties['justifyContent'] {
-  switch (value) {
-    case 'flex_start': return 'flex-start'
-    case 'flex_end': return 'flex-end'
-    default: return 'center'
-  }
-}
-
-function getItemFlexStyle(item: SourceLoginUiItem, type: string): React.CSSProperties {
-  const style = item.style
-  const basisPercent = style?.layout_flexBasisPercent ?? -1
-  const flexGrow = style?.layout_flexGrow ?? 0
-  const flexShrink = style?.layout_flexShrink ?? 1
-  const alignSelf = mapAlignSelf(style?.layout_alignSelf)
-
-  if (basisPercent >= 0) {
-    const clampedPct = Math.min(100, Math.max(0, basisPercent * 100))
-    return {
-      flexGrow,
-      flexShrink,
-      flexBasis: `${clampedPct}%`,
-      alignSelf,
-    }
-  }
-
-  // 对齐 Android：text/password 为 match_parent，button/toggle/select 为 wrap_content
-  if (type === 'text' || type === 'password' || type === 'label' || type === 'textlabel') {
-    return {
-      flexGrow: flexGrow || 1,
-      flexShrink,
-      flexBasis: '100%',
-      alignSelf,
-    }
-  }
-
-  return {
-    flexGrow,
-    flexShrink,
-    flexBasis: 'auto',
-    alignSelf,
-  }
-}
 
 function buildInitialFormData(
   items: SourceLoginUiItem[],
@@ -498,7 +449,7 @@ export const SourceLoginModal: React.FC<SourceLoginModalProps> = ({
     const displayName = item.viewName ?? item.name
     const type = (item.type || 'text').toLowerCase()
     const value = formData[key] ?? ''
-    const flexStyle = getItemFlexStyle(item, type)
+    const flexStyle = getFlexRowItemStyle(item.style, type)
     const actionId = `${type}:${key}:${index}`
     const wrapBefore = Boolean(item.style?.layout_wrapBefore)
 
@@ -513,7 +464,7 @@ export const SourceLoginModal: React.FC<SourceLoginModalProps> = ({
 
     if (type === 'button') {
       const isBusy = executing && executingKey === actionId
-      const justifyContent = mapJustifyContent(item.style?.layout_justifySelf)
+      const justifyContent = mapFlexJustifyContent(item.style?.layout_justifySelf)
       return wrapNode(
         <button
           type="button"
@@ -538,7 +489,7 @@ export const SourceLoginModal: React.FC<SourceLoginModalProps> = ({
       const left = item.style?.layout_justifySelf !== 'right'
       const text = left ? `${currentChar}${displayName}` : `${displayName}${currentChar}`
       const isBusy = executing && executingKey === actionId
-      const justifyContent = mapJustifyContent(item.style?.layout_justifySelf)
+      const justifyContent = mapFlexJustifyContent(item.style?.layout_justifySelf)
 
       return wrapNode(
         <button
@@ -578,12 +529,7 @@ export const SourceLoginModal: React.FC<SourceLoginModalProps> = ({
       )
     }
 
-    const textAlign =
-      item.style?.layout_justifySelf === 'center'
-        ? 'center'
-        : item.style?.layout_justifySelf === 'flex_end'
-          ? 'right'
-          : undefined
+    const textAlign = mapFlexTextAlign(item.style?.layout_justifySelf)
 
     return wrapNode(
       <M3TextField
