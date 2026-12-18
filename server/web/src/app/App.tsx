@@ -1,5 +1,4 @@
 import { lazy, Suspense, useEffect, useState } from 'react'
-import { MantineProvider } from '@mantine/core'
 import { useTranslation } from 'react-i18next'
 import '../ui/mduiBoot'
 import { api, BookDetails, BookshelfItem, Chapter, setCsrfToken, SourceSummary } from '../api'
@@ -15,8 +14,9 @@ import { PwaManager } from '../PwaManager'
 import { loadMediaReaderState, loadReaderSettings, ReaderSettings, saveReaderSettings } from '../readerSettings'
 import { cleanAuthor, cleanTitle } from '../searchFilters'
 import { useSearchStore } from '../searchStore'
-import { applyThemeClasses, legadoCssVariablesResolver, legadoTheme, mantineColorSchemeFor } from '../theme'
+import { applyThemeClasses } from '../theme'
 import { toast, ToastContainer } from '../Toast'
+import { M3Spinner } from '../ui/m3'
 import { VerificationPanel } from '../VerificationPanel'
 import '../i18n'
 
@@ -30,12 +30,11 @@ type Page = AppPage
 const readerStorageKey = 'legado-open-book-v1'
 const PAGE_TITLES: Record<Page, string> = {
   library: '找书 · 阅读',
-  shelf: '阅读 · 阅读',
+  shelf: '书架 · 阅读',
   sources: '书源 · 阅读',
   devices: '设备与任务 · 阅读',
   reader: '阅读正文 · 阅读',
 }
-
 
 export default function App() {
   const { t } = useTranslation()
@@ -50,8 +49,6 @@ export default function App() {
   const [sources, setSources] = useState<SourceSummary[]>([])
   const [selected, setSelected] = useState<SourceSummary | null>(null)
   const [reader, setReader] = useState<{ book: OpenBook; index: number } | null>(() => {
-    // Even evaluating `sessionStorage` can throw in a blocked privacy mode;
-    // startup must recover to the shelf instead of crashing before React mounts.
     try {
       return loadMediaReaderState<{ book: OpenBook; index: number }>(sessionStorage, readerStorageKey)
     } catch {
@@ -67,7 +64,7 @@ export default function App() {
 
   useEffect(() => {
     const handleOnline = () => {
-      void flushOfflineProgress(async (item) => {
+      void flushOfflineProgress(async item => {
         await api.saveProgress(item.sourceId, item.bookUrl, item.chapterUrl, item.chapterIndex, item.scrollPosition)
       })
     }
@@ -85,8 +82,6 @@ export default function App() {
         }
       })
       .catch(() => {
-        // A cached shelf is enough for read-only access while the LAN server is
-        // temporarily unreachable. The React pages keep write operations online.
         if (getShelfSnapshot() !== null) setAuthenticated(true)
       })
       .finally(() => setReady(true))
@@ -120,8 +115,6 @@ export default function App() {
     if (page !== 'shelf') setBackgroundTaskCount(0)
   }, [page])
 
-  // 旧版本 sessionStorage 可能保存过小说阅读状态。载荷校验已在读取时移除无效会话；
-  // 若用户仍停留在旧 #reader 哈希，这里退回书架，避免渲染空分支。
   useEffect(() => {
     if (page !== 'reader' || reader) return
     const path = pathForPage('shelf')
@@ -143,12 +136,11 @@ export default function App() {
     try {
       sessionStorage.setItem(readerStorageKey, JSON.stringify(value))
     } catch {
-      // 隐私模式仍可继续当前阅读会话。
+      // ignore storage errors in private mode
     }
   }
 
   const openReader = (book: OpenBook, index: number, origin: Page = 'library') => {
-    // 打开正文不会隐式修改书架，避免阅读动作覆盖封面等书籍元数据。
     rememberReader(book, index)
     setReaderReturnPage(origin)
     const path = pathForPage('reader')
@@ -157,7 +149,6 @@ export default function App() {
   }
 
   const openShelfItem = async (item: BookshelfItem) => {
-    // 阅读器封面依次使用本地副本、兄弟书源地址和书架原地址。
     const fallbackCover = item.coverKey
       ? api.cover(item.coverKey)
       : (item.alternateSources?.find(s => s.coverUrl?.trim())?.coverUrl?.trim() || item.coverUrl || undefined)
@@ -185,8 +176,6 @@ export default function App() {
         api.progress(safeDetails.sourceId, item.bookUrl).catch(() => undefined),
       ])
 
-      // 与手机端 bookProgress 文件夹合并：取「数据库」与「进度文件」中较新的一份。
-      // 失败（文件夹不存在/网络异常）时静默退回数据库进度，绝不影响开书。
       let mergedProgress = progress
       try {
         const merged = await api.mergeProgress({
@@ -197,7 +186,7 @@ export default function App() {
         })
         if (merged?.progress) mergedProgress = merged.progress
       } catch {
-        // 忽略：进度文件同步是增强能力，不是开书的前置条件
+        // ignore merge errors
       }
 
       const resumeIdx = mergedProgress?.chapterIndex ?? item.chapterIndex ?? 0
@@ -216,10 +205,9 @@ export default function App() {
         } : undefined),
       }, resumeIdx, 'shelf')
     } catch {
-      // Offline / network fallback: allow entering reader so user can read local cached chapters
       const resumeIdx = item.chapterIndex ?? 0
       const fallbackChapters: Chapter[] = [
-        { index: resumeIdx, title: t('shelf.chapterAt', '第 {{count}} 章', { count: resumeIdx + 1 }), url: item.tocUrl }
+        { index: resumeIdx, title: t('shelf.chapterAt', '第 {{count}} 章', { count: resumeIdx + 1 }), url: item.tocUrl },
       ]
       openReader({
         details: safeDetails,
@@ -248,43 +236,45 @@ export default function App() {
     }
   }
 
+  const loadingFallback = (
+    <main className="app-loading">
+      <div className="m3-row" style={{ gap: 10 }}>
+        <M3Spinner size={22} />
+        <span>{t('common.loading', '正在载入…')}</span>
+      </div>
+    </main>
+  )
+
   return (
-    <MantineProvider
-      theme={legadoTheme}
-      cssVariablesResolver={legadoCssVariablesResolver}
-      forceColorScheme={mantineColorSchemeFor(settings.theme)}
-    >
+    <>
       <ToastContainer />
       <PwaManager />
       {!ready ? (
-        <main className={`app-loading theme-${settings.theme}`}>
-          <span>{t('common.openingReader', '正在准备服务...')}</span>
-        </main>
+        loadingFallback
       ) : !authenticated ? (
-        <div className={`theme-${settings.theme}`}>
-          <Login
-            onLogin={() => {
-              setAuthenticated(true)
-              void api.sources().then(setSources).catch(() => undefined)
-            }}
-          />
-        </div>
+        <Login
+          onLogin={() => {
+            setAuthenticated(true)
+            void api.sources().then(setSources).catch(() => undefined)
+          }}
+        />
       ) : page === 'reader' && reader ? (
-        <div className={`theme-${settings.theme}`}>
-          <Suspense fallback={<main className="app-loading"><span>{t('common.openingReader', '正在准备阅读器...')}</span></main>}>
+        <>
+          <Suspense fallback={loadingFallback}>
             <ReaderPage
               book={reader.book}
               startIndex={reader.index}
               onClose={() => navigate(readerReturnPage)}
               onBookChange={rememberReader}
+              onThemeChange={nextTheme => setSettings(current => ({ ...current, theme: nextTheme }))}
               source={sources.find(source => source.id === reader.book.details.sourceId)}
               theme={settings.theme}
             />
           </Suspense>
           <VerificationPanel />
-        </div>
+        </>
       ) : (
-        <div className={`theme-${settings.theme}`}>
+        <>
           <AppHeader
             page={page}
             settings={settings}
@@ -297,7 +287,7 @@ export default function App() {
             onLogout={() => void logout()}
           >
             <ErrorBoundary>
-              <Suspense fallback={<main className="app-loading"><span>{t('common.loading', '正在载入页面...')}</span></main>}>
+              <Suspense fallback={loadingFallback}>
                 {page === 'sources' ? (
                   <SourcesPage key={`sources-${dataRefreshVersion}`} selected={selected} onSelect={setSelected} onSourcesChange={setSources} />
                 ) : page === 'shelf' ? (
@@ -332,8 +322,8 @@ export default function App() {
             />
           )}
           <VerificationPanel />
-        </div>
+        </>
       )}
-    </MantineProvider>
+    </>
   )
 }

@@ -1,6 +1,4 @@
 ---
-import '@mantine/core/styles.css'
-import '@mantine/notifications/styles.css'
 import 'mdui/mdui.css'
 import '../app.css'
 
@@ -19,7 +17,7 @@ const { title = '阅读' } = Astro.props
       name="viewport"
       content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover"
     />
-    <meta name="theme-color" content="#0F766E" />
+    <meta name="theme-color" content="#F0F4F9" />
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
@@ -36,8 +34,10 @@ const { title = '阅读' } = Astro.props
           var parsed = JSON.parse(raw || '{}');
           var theme = parsed && (parsed.theme === 'paper' || parsed.theme === 'dark') ? parsed.theme : 'light';
           document.documentElement.classList.add('theme-' + theme);
-          document.documentElement.setAttribute('data-mantine-color-scheme', theme === 'dark' ? 'dark' : 'light');
-        } catch (e) {}
+          document.documentElement.classList.add(theme === 'dark' ? 'mdui-theme-dark' : 'mdui-theme-light');
+        } catch (e) {
+          document.documentElement.classList.add('theme-light', 'mdui-theme-light');
+        }
       })();
     </script>
   </head>
@@ -45,4 +45,3 @@ const { title = '阅读' } = Astro.props
     <slot />
   </body>
 </html>
-
