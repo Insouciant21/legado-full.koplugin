@@ -233,6 +233,17 @@ class Database(private val path: String) : Closeable, AutoCloseable {
                   cookie_jar text,
                   updated_at integer not null
                 );
+                create table if not exists source_explore_state (
+                  source_id text primary key,
+                  info_map text not null default '{}',
+                  updated_at integer not null
+                );
+                create table if not exists source_explore_cache (
+                  source_id text primary key,
+                  cache_key text not null,
+                  kinds_json text not null,
+                  updated_at integer not null
+                );
                 create table if not exists replace_rule (
                   id text primary key,
                   name text not null,

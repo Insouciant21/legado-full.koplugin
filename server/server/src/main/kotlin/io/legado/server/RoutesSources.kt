@@ -153,6 +153,7 @@ internal fun Route.registerSourceRoutes(ctx: ApiRouteContext) {
                     return@post
                 }
                 val created = database.saveSource(parsed, null)
+                runner.invalidateExploreCache(created.id)
                 call.application.log.info("source created: {}", created.id)
                 call.respond(HttpStatusCode.Created, created)
             } catch (error: IllegalArgumentException) {
@@ -173,6 +174,9 @@ internal fun Route.registerSourceRoutes(ctx: ApiRouteContext) {
             }
             try {
                 val count = database.batchUpdateSources(req.ids, req.action, req.group)
+                if (req.action == "delete") {
+                    runner.invalidateExploreMemoryCache(req.ids)
+                }
                 val msg = when (req.action) {
                     "enable" -> "已成功启用 $count 个书源"
                     "disable" -> "已成功停用 $count 个书源"
@@ -348,6 +352,7 @@ internal fun Route.registerSourceRoutes(ctx: ApiRouteContext) {
             // 新源沿用文件分组；已有源保留当前分组，仅用文件分组补齐空值。
             // （手机备份导入走 BackupImporter，那条路径仍以备份中的分组为准确覆盖。）
             val response = database.importSources(call.receive<ImportRequest>().sources, applyGroups = false)
+            runner.invalidateExploreMemoryCache()
             call.application.log.info("source import completed: imported={}, updated={}, skipped={}", response.imported, response.updated, response.skipped)
             call.respond(response)
         }
@@ -394,7 +399,9 @@ internal fun Route.registerSourceRoutes(ctx: ApiRouteContext) {
             val request = runCatching { call.receive<NetworkImportCommitRequest>() }.getOrNull()
                 ?: return@post call.respondApiError(HttpStatusCode.BadRequest, "invalid_request", "请求格式无效")
             try {
-                call.respond(networkImport.commit(request.token, request.selected, request.group))
+                val resp = networkImport.commit(request.token, request.selected, request.group)
+                runner.invalidateExploreMemoryCache()
+                call.respond(resp)
             } catch (error: NetworkImportException) {
                 call.respondApiError(HttpStatusCode.BadRequest, error.code, error.message)
             } catch (error: IllegalArgumentException) {
@@ -410,13 +417,23 @@ internal fun Route.registerSourceRoutes(ctx: ApiRouteContext) {
             put {
                 if (auth.requireSession(call, true) == null) return@put
                 val request = call.receive<SourceWriteRequest>()
-                try { call.respond(database.saveSource(SourceCodec.parse(request.json), request.version)); call.application.log.info("source updated: {}", call.parameters["id"]) }
+                try {
+                    val saved = database.saveSource(SourceCodec.parse(request.json), request.version)
+                    runner.invalidateExploreCache(saved.id)
+                    call.respond(saved)
+                    call.application.log.info("source updated: {}", call.parameters["id"])
+                }
                 catch (_: VersionConflict) { call.respond(HttpStatusCode.Conflict, ApiError("version_conflict", "书源已在其他页面更新，请刷新后重试")) }
                 catch (error: IllegalArgumentException) { call.respond(HttpStatusCode.BadRequest, ApiError("invalid_source", error.message ?: "书源无效")) }
             }
             delete {
                 if (auth.requireSession(call, true) == null) return@delete
-                if (database.deleteSource(call.parameters["id"]!!)) { call.application.log.info("source deleted: {}", call.parameters["id"]); call.respond(HttpStatusCode.NoContent) } else call.respond(HttpStatusCode.NotFound, ApiError("not_found", "书源不存在"))
+                val sourceId = call.parameters["id"]!!
+                if (database.deleteSource(sourceId)) {
+                    runner.invalidateExploreCache(sourceId)
+                    call.application.log.info("source deleted: {}", sourceId)
+                    call.respond(HttpStatusCode.NoContent)
+                } else call.respond(HttpStatusCode.NotFound, ApiError("not_found", "书源不存在"))
             }
             post("/validate") {
                 if (auth.requireSession(call, true) == null) return@post
@@ -439,6 +456,7 @@ internal fun Route.registerSourceRoutes(ctx: ApiRouteContext) {
                 val req = call.receive<SourceVariableRequest>()
                 val cleaned = req.variable?.takeIf { it.isNotEmpty() }
                 database.saveSourceVariable(sourceId, cleaned)
+                runner.invalidateExploreCache(sourceId)
                 val sourceObj = runCatching { Json.parseToJsonElement(source.json).jsonObject }.getOrNull()
                 val comment = (sourceObj?.get("variableComment") as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() }
                 call.respond(SourceVariableResponse(sourceId = sourceId, variable = cleaned, comment = comment))
@@ -489,12 +507,14 @@ internal fun Route.registerSourceRoutes(ctx: ApiRouteContext) {
                 val sourceId = call.parameters["id"]!!
                 val req = call.receive<SourceLoginInfoUpdateRequest>()
                 database.saveSourceLoginInfo(sourceId, req.loginInfo)
+                runner.invalidateExploreCache(sourceId)
                 call.respond(mapOf("ok" to true))
             }
             delete("/login-info") {
                 if (auth.requireSession(call, true) == null) return@delete
                 val sourceId = call.parameters["id"]!!
                 database.removeSourceLoginInfo(sourceId)
+                runner.invalidateExploreCache(sourceId)
                 call.respond(mapOf("ok" to true))
             }
             post("/login-header") {
@@ -502,6 +522,7 @@ internal fun Route.registerSourceRoutes(ctx: ApiRouteContext) {
                 val sourceId = call.parameters["id"]!!
                 val req = call.receive<SourceLoginHeaderUpdateRequest>()
                 database.saveSourceLoginHeader(sourceId, req.loginHeader)
+                runner.invalidateExploreCache(sourceId)
                 call.respond(mapOf("ok" to true))
             }
             post("/login-cookie") {
@@ -524,12 +545,14 @@ internal fun Route.registerSourceRoutes(ctx: ApiRouteContext) {
                     }
                     call.application.log.info("cookie synchronized for source: {}, count: {}", resolvedSourceId, savedCount)
                 }
+                runner.invalidateExploreCache(resolvedSourceId)
                 call.respond(SourceLoginCookieResponse(ok = true, message = "Cookie 同步成功", count = savedCount))
             }
             delete("/login-header") {
                 if (auth.requireSession(call, true) == null) return@delete
                 val sourceId = call.parameters["id"]!!
                 database.removeSourceLoginHeader(sourceId)
+                runner.invalidateExploreCache(sourceId)
                 call.respond(mapOf("ok" to true))
             }
             post("/login-action") {
@@ -563,6 +586,7 @@ internal fun Route.registerSourceRoutes(ctx: ApiRouteContext) {
                 val refresh = if (outcome.success && book != null) {
                     refreshSourceLoginBook(source, book, chapter, targets, previousVariables)
                 } else null
+                runner.invalidateExploreCache(source.id)
                 call.respond(outcome.copy(bookRefresh = refresh))
             }
             get("/login-check") {
@@ -668,6 +692,7 @@ internal fun Route.registerSourceRoutes(ctx: ApiRouteContext) {
                             return@post
                         }
                     database.saveSourceVariable(sourceId, settings.toString())
+                    runner.invalidateExploreCache(sourceId)
                     call.application.log.info(
                         "source settings saved: {} ({} keys, container={})",
                         sourceId, settings.size, req.resultId.ifBlank { "unknown" },

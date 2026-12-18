@@ -21,6 +21,7 @@ import { VerificationPanel } from '../VerificationPanel'
 import '../i18n'
 
 const LibraryPage = lazy(() => import('../features/library/LibraryPage'))
+const ExplorePage = lazy(() => import('../features/explore/ExplorePage'))
 const SourcesPage = lazy(() => import('../features/sources/SourcesPage'))
 const ShelfPage = lazy(() => import('../features/shelf/ShelfPage'))
 const DevicesPage = lazy(() => import('../features/devices/DevicesPage'))
@@ -30,6 +31,7 @@ type Page = AppPage
 const readerStorageKey = 'legado-open-book-v1'
 const PAGE_TITLES: Record<Page, string> = {
   library: '找书 · 阅读',
+  explore: '发现 · 阅读',
   shelf: '书架 · 阅读',
   sources: '书源 · 阅读',
   devices: '设备与任务 · 阅读',
@@ -91,13 +93,13 @@ export default function App() {
     const initial = pageFromPath(location.pathname, location.hash)
     const initialPath = pathForPage(initial)
     if (location.pathname !== initialPath || location.hash) {
-      history.replaceState(null, '', initialPath)
+      history.replaceState(null, '', `${initialPath}${location.search}`)
     }
 
     const sync = () => {
       const routed = pageFromPath(location.pathname, location.hash)
       setPage(routed)
-      if (location.hash) history.replaceState(null, '', pathForPage(routed))
+      if (location.hash) history.replaceState(null, '', `${pathForPage(routed)}${location.search}`)
     }
     addEventListener('popstate', sync)
     addEventListener('hashchange', sync)
@@ -290,6 +292,24 @@ export default function App() {
               <Suspense fallback={loadingFallback}>
                 {page === 'sources' ? (
                   <SourcesPage key={`sources-${dataRefreshVersion}`} selected={selected} onSelect={setSelected} onSourcesChange={setSources} />
+                ) : page === 'explore' ? (
+                  <ExplorePage
+                    key={`explore-${dataRefreshVersion}`}
+                    sources={sources}
+                    onRead={book => openReader(book, book.progress?.chapterIndex ?? 0, 'explore')}
+                    onOpenShelf={() => navigate('shelf')}
+                    onEditSource={source => {
+                      setSelected(source)
+                      navigate('sources')
+                    }}
+                    onSearchSource={source => {
+                      search.setSearchScope([], [source.id])
+                      navigate('library')
+                    }}
+                    onSourcesChange={() => {
+                      void api.sources().then(setSources).catch(() => undefined)
+                    }}
+                  />
                 ) : page === 'shelf' ? (
                   <ShelfPage
                     key={`shelf-${dataRefreshVersion}`}
