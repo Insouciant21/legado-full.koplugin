@@ -114,13 +114,14 @@ fun Database.searchSourcePicker(query: String?, groups: List<String> = emptyList
 }
 
 fun Database.getSource(id: String): SourceRecord? = connect { db ->
-    db.prepareStatement("select id, payload, version, updated_at, source_group from source where id = ?").use {
+    db.prepareStatement("select id, payload, version, updated_at, source_group, enabled from source where id = ?").use {
         it.setString(1, id)
         it.executeQuery().use { rs ->
             if (rs.next()) {
                 val rawPayload = rs.getString(2)
                 val sourceGroup = rs.getString(5)
-                val syncedPayload = SourceCodec.withGroup(rawPayload, sourceGroup)
+                val enabled = rs.getInt(6) == 1
+                val syncedPayload = SourceCodec.withEnabled(SourceCodec.withGroup(rawPayload, sourceGroup), enabled)
                 SourceRecord(rs.getString(1), syncedPayload, rs.getLong(3), rs.getLong(4))
             } else null
         }

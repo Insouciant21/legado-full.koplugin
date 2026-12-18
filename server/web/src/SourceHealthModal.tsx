@@ -1,22 +1,18 @@
-import { useState, useEffect, useRef, useMemo } from 'react'
-import {
-  ActionIcon,
-  Badge,
-  Button,
-  Card,
-  Group,
-  Modal,
-  Progress,
-  ScrollArea,
-  Stack,
-  Tabs,
-  Text,
-  TextInput,
-  Tooltip,
-} from '@mantine/core'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { api, SourceHealthCheckItem, SourceSummary } from './api'
 import { Icon } from './icons'
+import {
+  M3Button,
+  M3Card,
+  M3Dialog,
+  M3IconButton,
+  M3Progress,
+  M3Tabs,
+  M3Tag,
+  M3TextField,
+  type M3TagTone,
+} from './ui/m3'
 
 interface SourceHealthModalProps {
   sources: SourceSummary[]
@@ -53,12 +49,7 @@ export function SourceHealthModal({
       else if (r.statusCategory === 'slow') slow++
       else failed++
     }
-    return {
-      total: results.length,
-      valid,
-      slow,
-      failed,
-    }
+    return { total: results.length, valid, slow, failed }
   }, [results])
 
   const filteredResults = useMemo(() => {
@@ -84,19 +75,14 @@ export function SourceHealthModal({
     setProgress({ total: idsToCheck.length, checked: 0 })
     startTimeRef.current = Date.now()
     if (timerRef.current) clearInterval(timerRef.current)
-    timerRef.current = window.setInterval(() => {
-      setDurationMs(Date.now() - startTimeRef.current)
-    }, 100)
+    timerRef.current = window.setInterval(() => setDurationMs(Date.now() - startTimeRef.current), 100)
 
     try {
       const resp = await api.healthCheckSources(idsToCheck, 5000)
       if (targetIds && targetIds.length < sources.length) {
-        // Merge partial results
         setResults(prev => {
           const map = new Map(prev.map(item => [item.id, item]))
-          for (const item of resp.results) {
-            map.set(item.id, item)
-          }
+          for (const item of resp.results) map.set(item.id, item)
           return Array.from(map.values())
         })
       } else {
@@ -104,17 +90,9 @@ export function SourceHealthModal({
       }
       setDurationMs(resp.durationMs)
       setProgress({ total: idsToCheck.length, checked: idsToCheck.length })
-      onToast(
-        t('source.healthCheckComplete', {
-          success: resp.successCount,
-          slow: resp.slowCount,
-          failed: resp.failedCount,
-          defaultValue: `体检完成：${resp.successCount} 个正常，${resp.slowCount} 个迟缓，${resp.failedCount} 个失效`,
-        }),
-        resp.failedCount > 0 ? 'info' : 'success'
-      )
+      onToast(`体检完成：${resp.successCount} 正常，${resp.slowCount} 迟缓，${resp.failedCount} 失效`, resp.failedCount > 0 ? 'info' : 'success')
     } catch (err) {
-      onToast(err instanceof Error ? err.message : t('source.healthCheckFailed', '体检请求失败'), 'error')
+      onToast(err instanceof Error ? err.message : '体检请求失败', 'error')
     } finally {
       setRunning(false)
       if (timerRef.current) {
@@ -125,26 +103,23 @@ export function SourceHealthModal({
   }
 
   useEffect(() => {
-    // Auto-start on modal mount
     void startCheck()
-    return () => {
-      if (timerRef.current) clearInterval(timerRef.current)
-    }
+    return () => { if (timerRef.current) clearInterval(timerRef.current) }
   }, [])
 
   const handleBatchDisableFailed = async () => {
     const failedItems = results.filter(r => r.statusCategory === 'failed' || r.statusCategory === 'blocked')
     if (failedItems.length === 0) {
-      onToast(t('source.noFailedSourcesToDisable', '当前无失效书源需要停用'), 'info')
+      onToast('当前无失效书源需要停用', 'info')
       return
     }
     setBusyAction('disable_failed')
     try {
       const resp = await api.batchSources('disable', failedItems.map(i => i.id))
-      onToast(t('source.disabledFailedSuccess', { count: resp.affected, defaultValue: `已停用 ${resp.affected} 个失效书源` }), 'success')
+      onToast(`已停用 ${resp.affected} 个失效书源`, 'success')
       onSourcesChange()
     } catch (err) {
-      onToast(err instanceof Error ? err.message : t('source.disableSourcesFailed', '停用失败'), 'error')
+      onToast(err instanceof Error ? err.message : '停用失败', 'error')
     } finally {
       setBusyAction(null)
     }
@@ -153,219 +128,172 @@ export function SourceHealthModal({
   const handleBatchDeleteFailed = async () => {
     const failedItems = results.filter(r => r.statusCategory === 'failed' || r.statusCategory === 'blocked')
     if (failedItems.length === 0) {
-      onToast(t('source.noFailedSourcesToDelete', '当前无失效书源需要删除'), 'info')
+      onToast('当前无失效书源需要删除', 'info')
       return
     }
-    const separator = t('common.separator', '、')
-    const names = failedItems.slice(0, 3).map(i => i.name).join(separator) + (failedItems.length > 3 ? t('source.etcCount', ' 等共 {{count}} 个', { count: failedItems.length }) : '')
-    if (!confirm(t('source.deleteFailedConfirm', {
-      count: failedItems.length,
-      names,
-      defaultValue: `确定要彻底删除以下 ${failedItems.length} 个失效书源吗？\n（${names}）\n删除后不可恢复！`,
-    }))) {
-      return
-    }
+    const names = failedItems.slice(0, 3).map(i => i.name).join('、') + (failedItems.length > 3 ? ` 等共 ${failedItems.length} 个` : '')
+    if (!confirm(`确定彻底删除以下 ${failedItems.length} 个失效书源吗？\n（${names}）\n删除后不可恢复！`)) return
     setBusyAction('delete_failed')
     try {
       const resp = await api.batchSources('delete', failedItems.map(i => i.id))
-      onToast(t('source.deletedFailedSuccess', { count: resp.affected, defaultValue: `已删除 ${resp.affected} 个失效书源` }), 'success')
+      onToast(`已删除 ${resp.affected} 个失效书源`, 'success')
       setResults(prev => prev.filter(r => r.statusCategory !== 'failed' && r.statusCategory !== 'blocked'))
       onSourcesChange()
     } catch (err) {
-      onToast(err instanceof Error ? err.message : t('source.deleteSourcesFailed', '删除失败'), 'error')
+      onToast(err instanceof Error ? err.message : '删除失败', 'error')
     } finally {
       setBusyAction(null)
     }
   }
 
   const handleRetryFailed = () => {
-    const failedIds = results
-      .filter(r => r.statusCategory === 'failed' || r.statusCategory === 'blocked')
-      .map(r => r.id)
+    const failedIds = results.filter(r => r.statusCategory === 'failed' || r.statusCategory === 'blocked').map(r => r.id)
     if (failedIds.length === 0) {
-      onToast(t('source.noFailedSourcesToRetry', '没有失效书源需要重试'), 'info')
+      onToast('没有失效书源需要重试', 'info')
       return
     }
     void startCheck(failedIds)
   }
 
-  const handleRetrySingle = (id: string) => {
-    void startCheck([id])
-  }
-
   return (
-    <Modal
-      opened
+    <M3Dialog
+      open
       onClose={onClose}
       size="xl"
-      withCloseButton={false}
-      padding="lg"
+      headline={
+        <div className="m3-between">
+          <div className="m3-row" style={{ gap: 8 }}>
+            <Icon name="activity" size={18} className={running ? 'spin' : undefined} />
+            <span>{t('source.healthCheckTitle', '书源体检')}</span>
+            <M3Tag tone="neutral" size="xs">
+              {running ? `${(durationMs / 1000).toFixed(1)}s` : `${stats.total} 源 · ${(durationMs / 1000).toFixed(1)}s`}
+            </M3Tag>
+          </div>
+          <M3IconButton size="sm" onClick={onClose} aria-label="关闭">
+            <Icon name="close" size={18} />
+          </M3IconButton>
+        </div>
+      }
     >
-      <Stack gap="md">
-        <Group justify="space-between" align="flex-start" wrap="nowrap" pb="sm" style={{ borderBottom: '1px solid var(--line)' }}>
-          <Group gap="sm" align="center">
-            <Icon name="activity" size={20} className={running ? 'spin' : undefined} />
-            <Stack gap={2}>
-              <Text fw={700} size="lg">{t('source.healthCheckTitle', '书源连通性与健康体检')}</Text>
-              <Text size="xs" c="dimmed">
-                {running
-                  ? t('source.probingHostConnectivity', { time: (durationMs / 1000).toFixed(1), defaultValue: `正在并发探测书源 Host 与入口连通性 (${(durationMs / 1000).toFixed(1)}s)...` })
-                  : t('source.healthSummaryDone', { total: stats.total, time: (durationMs / 1000).toFixed(1), defaultValue: `共检测 ${stats.total} 个书源 · 用时 ${(durationMs / 1000).toFixed(1)}s` })}
-              </Text>
-            </Stack>
-          </Group>
-          <ActionIcon variant="subtle" color="gray" onClick={onClose} aria-label={t('common.close', '关闭')}>
-            <Icon name="close" size={16} />
-          </ActionIcon>
-        </Group>
-
-        <Progress
-          value={running ? 100 : progress.total > 0 ? Math.round((progress.checked / progress.total) * 100) : 100}
-          animated={running}
-          striped={running}
-          color={stats.failed > 0 && !running ? 'gold' : 'brand'}
-          size="sm"
-          radius="xl"
+      <div className="m3-stack" style={{ gap: 12 }}>
+        <M3Progress
+          indeterminate={running}
+          value={progress.total > 0 ? Math.round((progress.checked / progress.total) * 100) : 100}
         />
 
-        <Group justify="space-between" align="center" wrap="wrap" gap="sm">
-          <Tabs value={activeTab} onChange={value => setActiveTab((value as TabFilter) ?? 'all')} variant="pills">
-            <Tabs.List>
-              <Tabs.Tab value="all">
-                {t('source.allCount', { count: stats.total, defaultValue: `全部 (${stats.total})` })}
-              </Tabs.Tab>
-              <Tabs.Tab value="valid" color="teal">
-                {t('source.statusValid', { count: stats.valid, defaultValue: `正常 (${stats.valid})` })}
-              </Tabs.Tab>
-              <Tabs.Tab value="slow" color="gold">
-                {t('source.statusSlow', { count: stats.slow, defaultValue: `迟缓 (${stats.slow})` })}
-              </Tabs.Tab>
-              <Tabs.Tab value="failed" color="red">
-                {t('source.statusFailed', { count: stats.failed, defaultValue: `失效 (${stats.failed})` })}
-              </Tabs.Tab>
-            </Tabs.List>
-          </Tabs>
-
-          <TextInput
-            size="xs"
-            leftSection={<Icon name="search" size={14} />}
-            placeholder={t('source.searchHealthResults', '搜索检测结果...')}
+        <div className="m3-between" style={{ flexWrap: 'wrap', gap: 10 }}>
+          <div style={{ flex: '1 1 300px', minWidth: 0 }}>
+            <M3Tabs
+              value={activeTab}
+              onChange={value => setActiveTab((value as TabFilter) || 'all')}
+              variant="secondary"
+              tabs={[
+                { value: 'all', label: `全部 (${stats.total})` },
+                { value: 'valid', label: `正常 (${stats.valid})` },
+                { value: 'slow', label: `迟缓 (${stats.slow})` },
+                { value: 'failed', label: `失效 (${stats.failed})` },
+              ]}
+            />
+          </div>
+          <M3TextField
+            clearable
+            icon={<Icon name="search" size={15} />}
+            placeholder="筛选结果"
             value={filterQuery}
-            onChange={e => setFilterQuery(e.target.value)}
-            style={{ minWidth: 200 }}
+            onChange={setFilterQuery}
+            style={{ width: 220 }}
           />
-        </Group>
+        </div>
 
-        <Group justify="space-between" wrap="wrap" gap="xs">
-          <Group gap="xs">
-            <Button
+        <div className="m3-between" style={{ flexWrap: 'wrap', gap: 8 }}>
+          <div className="m3-row-wrap">
+            <M3Button
               size="xs"
-              variant="default"
-              leftSection={<Icon name="refresh" size={14} className={running ? 'spin' : ''} />}
+              variant="outlined"
+              tone="neutral"
+              icon={<Icon name="refresh" size={14} className={running ? 'spin' : ''} />}
               onClick={() => void startCheck()}
               disabled={running || busyAction !== null}
             >
-              {running ? t('source.checking', '体检中...') : t('source.recheckAll', '重新全量体检')}
-            </Button>
+              {running ? '体检中…' : '重新全量体检'}
+            </M3Button>
             {stats.failed > 0 && !running && (
-              <Button
-                size="xs"
-                variant="light"
-                color="gold"
-                onClick={handleRetryFailed}
-                disabled={busyAction !== null}
-              >
-                {t('source.retryFailed', { count: stats.failed, defaultValue: `重试失效项 (${stats.failed})` })}
-              </Button>
+              <M3Button size="xs" variant="tonal" onClick={handleRetryFailed} disabled={busyAction !== null}>
+                重试失效项 ({stats.failed})
+              </M3Button>
             )}
-          </Group>
+          </div>
           {stats.failed > 0 && (
-            <Group gap="xs">
-              <Button
+            <div className="m3-row-wrap">
+              <M3Button
                 size="xs"
-                variant="light"
-                color="gray"
+                variant="outlined"
+                tone="neutral"
                 loading={busyAction === 'disable_failed'}
                 onClick={() => void handleBatchDisableFailed()}
                 disabled={running || busyAction !== null}
               >
-                {t('source.disableFailed', { count: stats.failed, defaultValue: `一键停用失效源 (${stats.failed})` })}
-              </Button>
-              <Button
+                停用失效源 ({stats.failed})
+              </M3Button>
+              <M3Button
                 size="xs"
-                variant="light"
-                color="red"
+                variant="tonal"
+                tone="danger"
                 loading={busyAction === 'delete_failed'}
                 onClick={() => void handleBatchDeleteFailed()}
                 disabled={running || busyAction !== null}
               >
-                {t('source.deleteFailed', { count: stats.failed, defaultValue: `一键删除失效源 (${stats.failed})` })}
-              </Button>
-            </Group>
+                删除失效源 ({stats.failed})
+              </M3Button>
+            </div>
           )}
-        </Group>
+        </div>
 
-        <ScrollArea.Autosize mah="54vh" offsetScrollbars>
+        <div className="m3-stack" style={{ gap: 8, maxHeight: '48vh', overflowY: 'auto' }}>
           {filteredResults.length === 0 ? (
-            <Text size="sm" c="dimmed" ta="center" py="xl">
-              {running ? t('source.probingInProgress', '正在努力探测中...') : t('source.noMatchingHealthResults', '无符合筛选条件的结果')}
-            </Text>
+            <div className="m3-body-sm m3-muted" style={{ textAlign: 'center', padding: '28px 0' }}>
+              {running ? '检测中…' : '无匹配结果'}
+            </div>
           ) : (
-            <Stack gap="xs" pr={4}>
-              {filteredResults.map(item => {
-                const isSlow = item.statusCategory === 'slow'
-                const isBlocked = item.statusCategory === 'blocked'
-                const isFailed = item.statusCategory === 'failed'
+            filteredResults.map(item => {
+              let tone: M3TagTone = 'success'
+              let badgeText = '连通正常'
+              if (item.statusCategory === 'slow') {
+                tone = 'warning'
+                badgeText = '响应较慢'
+              } else if (item.statusCategory === 'blocked') {
+                tone = 'warning'
+                badgeText = '访问受限'
+              } else if (item.statusCategory === 'failed') {
+                tone = 'error'
+                badgeText = '连接失效'
+              }
 
-                let badgeColor: 'teal' | 'gold' | 'orange' | 'red' = 'teal'
-                let badgeText = t('source.badgeValid', '连通正常')
-                if (isSlow) {
-                  badgeColor = 'gold'
-                  badgeText = t('source.badgeSlow', '响应较慢')
-                } else if (isBlocked) {
-                  badgeColor = 'orange'
-                  badgeText = t('source.badgeRestricted', '访问受限')
-                } else if (isFailed) {
-                  badgeColor = 'red'
-                  badgeText = t('source.badgeFailed', '连接失效')
-                }
-
-                return (
-                  <Card key={item.id} p="sm" withBorder radius="md">
-                    <Group justify="space-between" align="flex-start" wrap="nowrap" gap="sm">
-                      <Stack gap={4} style={{ flex: 1, minWidth: 0 }}>
-                        <Group gap="xs" wrap="wrap">
-                          <Text size="sm" fw={600} truncate>{item.name}</Text>
-                          <Badge size="xs" variant="light" color={badgeColor}>{badgeText}</Badge>
-                          {item.latencyMs > 0 && (
-                            <Badge size="xs" variant="outline" color="gray">{item.latencyMs}ms</Badge>
-                          )}
-                          {item.statusCode > 0 && (
-                            <Badge size="xs" variant="outline" color="gray">HTTP {item.statusCode}</Badge>
-                          )}
-                        </Group>
-                        <Text size="xs" c="dimmed" truncate title={item.id}>{item.id}</Text>
-                        {item.error && <Text size="xs" c="red">{item.error}</Text>}
-                      </Stack>
-                      <Tooltip label={t('source.singleRetest', '单独重测')}>
-                        <ActionIcon
-                          variant="subtle"
-                          color="gray"
-                          onClick={() => handleRetrySingle(item.id)}
-                          disabled={running}
-                          aria-label={t('source.singleRetest', '单独重测')}
-                        >
-                          <Icon name="refresh" size={14} />
-                        </ActionIcon>
-                      </Tooltip>
-                    </Group>
-                  </Card>
-                )
-              })}
-            </Stack>
+              return (
+                <M3Card key={item.id} variant="outlined" style={{ padding: '10px 12px' }}>
+                  <div className="m3-between">
+                    <div className="m3-stack" style={{ flex: 1, gap: 4 }}>
+                      <div className="m3-row-wrap" style={{ gap: 6 }}>
+                        <span className="m3-title-sm m3-truncate">{item.name}</span>
+                        <M3Tag tone={tone} size="xs">{badgeText}</M3Tag>
+                        {item.latencyMs > 0 && <M3Tag tone="neutral" variant="outlined" size="xs">{item.latencyMs}ms</M3Tag>}
+                        {item.statusCode > 0 && <M3Tag tone="neutral" variant="outlined" size="xs">HTTP {item.statusCode}</M3Tag>}
+                      </div>
+                      <span className="m3-body-xs m3-muted m3-mono m3-truncate" title={item.id}>{item.id}</span>
+                      {item.error && (
+                        <span className="m3-body-xs" style={{ color: 'rgb(var(--mdui-color-error))' }}>{item.error}</span>
+                      )}
+                    </div>
+                    <M3IconButton size="sm" onClick={() => void startCheck([item.id])} disabled={running} title="单独重测">
+                      <Icon name="refresh" size={15} />
+                    </M3IconButton>
+                  </div>
+                </M3Card>
+              )
+            })
           )}
-        </ScrollArea.Autosize>
-      </Stack>
-    </Modal>
+        </div>
+      </div>
+    </M3Dialog>
   )
 }

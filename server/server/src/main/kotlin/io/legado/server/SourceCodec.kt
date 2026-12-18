@@ -201,6 +201,21 @@ object SourceCodec {
         return json.encodeToString(JsonElement.serializer(), JsonObject(mutable))
     }
 
+    /**
+     * 将书源 JSON 中的 `enabled` 字段同步为数据库真实启停状态，
+     * 避免通过批量/行内开关切换启停后，编辑器读到旧的 payload.enabled。
+     */
+    fun withEnabled(jsonText: String, enabled: Boolean): String {
+        val cleanText = jsonText.trim().removePrefix("\uFEFF")
+        val objectValue = try { json.parseToJsonElement(cleanText) as? JsonObject } catch (_: Exception) { null } ?: return jsonText
+        val current = objectValue.boolean("enabled") ?: objectValue.boolean("enable") ?: true
+        if (current == enabled && objectValue.containsKey("enabled") && !objectValue.containsKey("enable")) return jsonText
+        val mutable = objectValue.toMutableMap()
+        mutable.remove("enable")
+        mutable["enabled"] = JsonPrimitive(enabled)
+        return json.encodeToString(JsonElement.serializer(), JsonObject(mutable))
+    }
+
     /** `bookSourceGroup` 的各种历史写法；`keepGroup = false` 时全部删净。 */
     private val GROUP_KEYS = listOf("bookSourceGroup", "sourceGroup", "group")
 }

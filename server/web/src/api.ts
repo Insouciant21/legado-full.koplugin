@@ -375,6 +375,63 @@ export type SourceHealthCheckResponse = {
   results: SourceHealthCheckItem[]
 }
 
+export type SourceVariableResponse = {
+  sourceId: string
+  variable?: string | null
+  comment?: string | null
+}
+
+export type SourceCheckOptions = {
+  keyword?: string | null
+  timeoutMs?: number
+  checkDomain?: boolean
+  checkSearch?: boolean
+  checkDiscovery?: boolean
+  checkInfo?: boolean
+  checkCategory?: boolean
+  checkContent?: boolean
+  applyResult?: boolean
+  writeErrorComment?: boolean
+}
+
+export type SourceCheckStep = {
+  step: string
+  ok: boolean
+  elapsedMs: number
+  message?: string | null
+}
+
+export type SourceCheckBook = {
+  name: string
+  author?: string | null
+  bookUrl: string
+  tocUrl?: string | null
+  firstChapter?: string | null
+  chapterCount: number
+  downloadUrls?: string[]
+}
+
+export type SourceCheckResult = {
+  sourceId: string
+  sourceName?: string | null
+  ok: boolean
+  keyword: string
+  steps: SourceCheckStep[]
+  invalidGroups: string[]
+  respondTimeMs: number
+  book?: SourceCheckBook | null
+  error?: string | null
+  applied: boolean
+}
+
+export type SourceCheckResponse = {
+  total: number
+  passed: number
+  failed: number
+  durationMs: number
+  results: SourceCheckResult[]
+}
+
 
 export type BookRecleanResponse = {
   sourceId: string
@@ -546,12 +603,18 @@ export const api = {
   logout: () => request<void>('/api/auth/logout', { method: 'POST' }),
   sources: (query = '') => request<SourceSummary[]>(`/api/sources?q=${encodeURIComponent(query)}`),
   source: (id: string) => request<SourceRecord>(`/api/sources/${encodeURIComponent(id)}`),
+  createSource: (json: string) => request<SourceRecord>('/api/sources', { method: 'POST', body: JSON.stringify({ json }) }),
   save: (id: string, json: string, version?: number) => request<SourceRecord>(`/api/sources/${encodeURIComponent(id)}`, { method: 'PUT', body: JSON.stringify({ json, version }) }),
   remove: (id: string) => request<void>(`/api/sources/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  getSourceVariable: (id: string) => request<SourceVariableResponse>(`/api/sources/${encodeURIComponent(id)}/variable`),
+  saveSourceVariable: (id: string, variable: string | null) =>
+    request<SourceVariableResponse>(`/api/sources/${encodeURIComponent(id)}/variable`, { method: 'PUT', body: JSON.stringify({ variable }) }),
   batchSources: (action: BatchSourceAction, ids: string[], group?: string) =>
     request<BatchSourceResponse>('/api/sources/batch', { method: 'POST', body: JSON.stringify({ action, ids, group }) }),
   healthCheckSources: (ids?: string[], timeoutMs = 5000) =>
     request<SourceHealthCheckResponse>('/api/sources/health-check', { method: 'POST', body: JSON.stringify({ ids, timeoutMs }) }),
+  checkSources: (ids?: string[], options?: SourceCheckOptions) =>
+    request<SourceCheckResponse>('/api/sources/check', { method: 'POST', body: JSON.stringify({ ids, options: options ?? {} }) }),
   exportSources: (ids?: string[]) =>
     request<string[]>(`/api/sources/export${ids && ids.length > 0 ? `?${ids.map(id => `id=${encodeURIComponent(id)}`).join('&')}` : ''}`),
   /** 浏览器直接上传 Android Legado 备份 ZIP。 */
