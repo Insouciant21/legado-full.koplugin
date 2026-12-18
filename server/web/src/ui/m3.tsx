@@ -3,6 +3,7 @@ import React, {
   useEffect,
   useImperativeHandle,
   useRef,
+  useState,
   type CSSProperties,
   type KeyboardEventHandler,
   type MouseEventHandler,
@@ -390,6 +391,9 @@ export function M3Select({
   const elRef = useRef<MduiSelectEl | null>(null)
   const onChangeRef = useRef(onChange)
   onChangeRef.current = onChange
+  const placementPropRef = useRef(placement)
+  placementPropRef.current = placement
+  const [resolvedPlacement, setResolvedPlacement] = useState<'bottom' | 'top'>('bottom')
   const hasEmptyOption = options.some(opt => opt.value === '')
   const encodeValue = (v: string) => (v === '' && hasEmptyOption ? M3_SELECT_EMPTY_SENTINEL : v)
   const decodeValue = (v: string) => (v === M3_SELECT_EMPTY_SENTINEL ? '' : v)
@@ -410,6 +414,52 @@ export function M3Select({
   useEffect(() => {
     const el = elRef.current
     if (!el) return
+
+    const syncMenuConstraints = () => {
+      const rect = el.getBoundingClientRect()
+      const viewportH = window.innerHeight || document.documentElement.clientHeight || 800
+      const margin = 12
+      const spaceBelow = Math.max(0, viewportH - rect.bottom - margin)
+      const spaceAbove = Math.max(0, rect.top - margin)
+      const requested = placementPropRef.current
+
+      // Always keep select menus anchored directly above or below the trigger; never let
+      // mdui-dropdown's "auto" fallback jump sideways to right/left when lists are long.
+      const nextPlacement: 'bottom' | 'top' =
+        requested === 'bottom' || requested === 'top'
+          ? requested
+          : spaceBelow >= 220 || spaceBelow >= spaceAbove
+            ? 'bottom'
+            : 'top'
+
+      const available = nextPlacement === 'bottom' ? spaceBelow : spaceAbove
+      const maxMenuHeight = Math.max(120, Math.min(360, Math.floor(available)))
+      el.style.setProperty('--m3-select-menu-max-height', `${maxMenuHeight}px`)
+      if (el.placement !== nextPlacement) {
+        el.placement = nextPlacement
+      }
+      setResolvedPlacement(prev => (prev === nextPlacement ? prev : nextPlacement))
+    }
+
+    const scrollSelectedIntoView = () => {
+      const menu = el.shadowRoot?.querySelector('mdui-menu') as HTMLElement | null
+      if (!menu) return
+      const selectedItem = Array.from(el.querySelectorAll('mdui-menu-item')).find(
+        item => item.hasAttribute('selected'),
+      ) as HTMLElement | undefined
+      if (!selectedItem) return
+      const top = selectedItem.offsetTop
+      const bottom = top + selectedItem.offsetHeight
+      if (top < menu.scrollTop || bottom > menu.scrollTop + menu.clientHeight) {
+        menu.scrollTop = Math.max(0, top - menu.clientHeight / 2 + selectedItem.offsetHeight / 2)
+      }
+    }
+
+    const handleOpen = () => {
+      syncMenuConstraints()
+      window.requestAnimationFrame(scrollSelectedIntoView)
+    }
+
     const handleChange = () => {
       const raw = Array.isArray(el.value) ? (el.value[0] ?? '') : (el.value ?? '')
       const { value: curVal, hasEmptyOption: hasEmpty, clearable: isClearable } = stateRef.current
@@ -430,9 +480,27 @@ export function M3Select({
         onChangeRef.current?.(next)
       }
     }
+
+    syncMenuConstraints()
+    el.addEventListener('pointerdown', syncMenuConstraints, { capture: true })
+    el.addEventListener('click', syncMenuConstraints, { capture: true })
+    el.addEventListener('keydown', syncMenuConstraints, { capture: true })
+    el.addEventListener('focus', syncMenuConstraints)
+    el.addEventListener('open', handleOpen)
+    el.addEventListener('opened', scrollSelectedIntoView)
     el.addEventListener('change', handleChange)
-    return () => el.removeEventListener('change', handleChange)
+    return () => {
+      el.removeEventListener('pointerdown', syncMenuConstraints, { capture: true })
+      el.removeEventListener('click', syncMenuConstraints, { capture: true })
+      el.removeEventListener('keydown', syncMenuConstraints, { capture: true })
+      el.removeEventListener('focus', syncMenuConstraints)
+      el.removeEventListener('open', handleOpen)
+      el.removeEventListener('opened', scrollSelectedIntoView)
+      el.removeEventListener('change', handleChange)
+    }
   }, [])
+
+  const effectivePlacement = placement === 'auto' ? resolvedPlacement : placement
 
   return (
     <mdui-select
@@ -443,7 +511,7 @@ export function M3Select({
       value={encodedValue}
       clearable={clearable || undefined}
       disabled={disabled || undefined}
-      placement={placement}
+      placement={effectivePlacement}
       aria-label={ariaLabel ?? label ?? placeholder}
       className={className}
       style={style}

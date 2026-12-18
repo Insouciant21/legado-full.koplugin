@@ -110,8 +110,9 @@ export default function SourcesPage({
       if (statusFilter === 'login' && !source.hasLogin) return false
 
       if (groupFilter) {
-        if (groupFilter === UNGROUPED_SOURCE_GROUP && source.group) return false
-        if (groupFilter !== UNGROUPED_SOURCE_GROUP && (source.group ?? '') !== groupFilter) return false
+        const normalizedGroup = source.group?.trim() ?? ''
+        if (groupFilter === UNGROUPED_SOURCE_GROUP && normalizedGroup) return false
+        if (groupFilter !== UNGROUPED_SOURCE_GROUP && normalizedGroup !== groupFilter) return false
       }
       if (query) {
         const q = query.toLowerCase()
@@ -387,8 +388,14 @@ export default function SourcesPage({
               onChange={setGroupFilter}
               options={[
                 { value: '', label: `全部分组 (${sources.length})` },
-                ...allGroups.map(g => ({ value: g, label: `${g} (${sources.filter(s => s.group === g).length})` })),
-                { value: UNGROUPED_SOURCE_GROUP, label: `未分组 (${sources.filter(s => !s.group).length})` },
+                ...allGroups.map(g => ({
+                  value: g,
+                  label: `${g} (${sources.filter(s => (s.group?.trim() ?? '') === g).length})`,
+                })),
+                {
+                  value: UNGROUPED_SOURCE_GROUP,
+                  label: `未分组 (${sources.filter(s => !(s.group?.trim())).length})`,
+                },
               ]}
             />
           )}
