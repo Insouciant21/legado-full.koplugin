@@ -37,13 +37,23 @@ private fun ApplicationCall.isTrustedOrigin(
     requireOrigin: Boolean,
     trustProxyHeaders: Boolean,
 ): Boolean {
-    val origin = request.headers[HttpHeaders.Origin]?.trim()?.takeIf { it.isNotEmpty() }
-    if (origin == null) return !requireOrigin
+    val rawOrigin = request.headers[HttpHeaders.Origin]
+    if (rawOrigin == null) return !requireOrigin
+    val origin = rawOrigin.trim()
+    if (origin.isEmpty()) return false
 
     val uri = runCatching { URI(origin) }.getOrNull() ?: return false
     val originScheme = uri.scheme?.lowercase() ?: return false
     if (originScheme != "http" && originScheme != "https") return false
+    // Strictly reject paths, query strings, fragments, userinfo, and explicit port 0 / invalid ports.
+    if (uri.rawUserInfo != null || !uri.rawPath.isNullOrEmpty() || uri.rawQuery != null || uri.rawFragment != null) {
+        return false
+    }
     val originHost = uri.host?.lowercase() ?: return false
+    val rawAuthority = uri.rawAuthority ?: return false
+    if (uri.port == 0 || uri.port < -1 || uri.port > 65535) return false
+    val expectedAuthority = if (uri.port == -1) originHost else "$originHost:${uri.port}"
+    if (rawAuthority.lowercase() != expectedAuthority) return false
     val originPort = if (uri.port > 0) uri.port else if (originScheme == "https") 443 else 80
 
     val expectedScheme = (
@@ -65,6 +75,10 @@ private fun ApplicationCall.isTrustedOrigin(
         ?: return false
 
     val parsedHost = runCatching { URI("$expectedScheme://$hostHeader") }.getOrNull() ?: return false
+    if (parsedHost.rawUserInfo != null || !parsedHost.rawPath.isNullOrEmpty() || parsedHost.rawQuery != null || parsedHost.rawFragment != null) {
+        return false
+    }
+    if (parsedHost.port == 0 || parsedHost.port < -1 || parsedHost.port > 65535) return false
     val expectedHost = parsedHost.host?.lowercase() ?: return false
     val expectedPort = if (parsedHost.port > 0) parsedHost.port else if (expectedScheme == "https") 443 else 80
 
@@ -213,12 +227,12 @@ fun Route.kindleSyncRoutes(
                         return@webSocket
                     }
 
-                    realtimeHub.ensureTopicsReady(initialTopics, forceRefresh = false)
+                    val initialFailures = realtimeHub.ensureTopicsReady(initialTopics, forceRefresh = false)
                     val initialSent = sendMutex.withLock {
                         if (subscription.isDisconnected() || auth.csrf(session) != currentCsrf) {
                             return@withLock false
                         }
-                        val initial = realtimeHub.readCachedEnvelope("snapshot", initialTopics)
+                        val initial = realtimeHub.readCachedEnvelope("snapshot", initialTopics, initialFailures)
                         val ok = sendRawLocked(initial.envelope)
                         if (ok) {
                             subscription.markSent(initial.topicRevisions)
@@ -312,10 +326,10 @@ fun Route.kindleSyncRoutes(
                                         val nextTopics = KindleRealtimeTopic.parseList(msg.topics)
                                         val addedTopics = nextTopics - prevTopics
                                         if (addedTopics.isNotEmpty()) {
-                                            realtimeHub.ensureTopicsReady(addedTopics, forceRefresh = false)
+                                            val addedFailures = realtimeHub.ensureTopicsReady(addedTopics, forceRefresh = false)
                                             val sent = sendMutex.withLock {
                                                 if (subscription.isDisconnected()) return@withLock false
-                                                val addedSnapshot = realtimeHub.readCachedEnvelope("snapshot", addedTopics)
+                                                val addedSnapshot = realtimeHub.readCachedEnvelope("snapshot", addedTopics, addedFailures)
                                                 val ok = sendRawLocked(addedSnapshot.envelope)
                                                 if (ok) {
                                                     subscription.updateTopics(nextTopics, addedSnapshot.topicRevisions)

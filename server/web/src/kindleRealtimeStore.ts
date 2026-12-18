@@ -12,6 +12,13 @@ import {
   type KindleRealtimeTopic,
 } from './api'
 
+export type KindleAuthErrorKind = 'unauthorized' | 'forbidden'
+
+export type KindleAuthErrorEvent = {
+  kind: KindleAuthErrorKind
+  message: string
+}
+
 export type KindleRealtimeState = {
   autoStatus: KindleAutoPublishStatus | null
   draft: KindleDraftResponse | null
@@ -19,6 +26,7 @@ export type KindleRealtimeState = {
   conflicts: KindleProgressConflict[]
   loaded: Record<KindleRealtimeTopic, boolean>
   topicRevisions: Record<KindleRealtimeTopic, number>
+  topicErrors: Record<KindleRealtimeTopic, string>
   connected: boolean
   authError: boolean
   epoch: string | null
@@ -37,21 +45,15 @@ const CLOSE_UNAUTHORIZED = 4401
 const CLOSE_FORBIDDEN = 4403
 
 function emptyLoaded(): Record<KindleRealtimeTopic, boolean> {
-  return {
-    auto: false,
-    draft: false,
-    devices: false,
-    conflicts: false,
-  }
+  return { auto: false, draft: false, devices: false, conflicts: false }
 }
 
 function emptyTopicRevisions(): Record<KindleRealtimeTopic, number> {
-  return {
-    auto: 0,
-    draft: 0,
-    devices: 0,
-    conflicts: 0,
-  }
+  return { auto: 0, draft: 0, devices: 0, conflicts: 0 }
+}
+
+function emptyTopicErrors(): Record<KindleRealtimeTopic, string> {
+  return { auto: '', draft: '', devices: '', conflicts: '' }
 }
 
 function initialState(): KindleRealtimeState {
@@ -62,6 +64,7 @@ function initialState(): KindleRealtimeState {
     conflicts: [],
     loaded: emptyLoaded(),
     topicRevisions: emptyTopicRevisions(),
+    topicErrors: emptyTopicErrors(),
     connected: false,
     authError: false,
     epoch: null,
@@ -77,7 +80,7 @@ function isAuthHttpError(err: unknown): err is ApiRequestError {
 class KindleRealtimeStore {
   private state: KindleRealtimeState = initialState()
   private listeners = new Set<() => void>()
-  private authErrorListeners = new Set<() => void>()
+  private authErrorListeners = new Set<(event: KindleAuthErrorEvent) => void>()
   private topicRefs: Record<KindleRealtimeTopic, number> = {
     auto: 0,
     draft: 0,
@@ -86,6 +89,8 @@ class KindleRealtimeStore {
   }
   private socket: WebSocket | null = null
   private lastSentTopicsKey = ''
+  private subscribedOnWire = new Set<KindleRealtimeTopic>()
+  private wsDisabled = false
   private sessionGen = 0
   private connectionGen = 0
   private reconnectAttempt = 0
@@ -111,7 +116,7 @@ class KindleRealtimeStore {
     }
   }
 
-  onAuthError(listener: () => void): () => void {
+  onAuthError(listener: (event: KindleAuthErrorEvent) => void): () => void {
     this.authErrorListeners.add(listener)
     return () => {
       this.authErrorListeners.delete(listener)
@@ -143,6 +148,7 @@ class KindleRealtimeStore {
     const unique = Array.from(new Set(topics))
     if (unique.length === 0) return () => undefined
 
+    const wasInGrace = this.graceTimer !== null
     this.clearGraceTimer()
     const prevKey = this.activeTopics().join(',')
     for (const topic of unique) {
@@ -154,11 +160,13 @@ class KindleRealtimeStore {
     this.bindVisibility()
 
     if (!this.state.authError && getCsrfToken()) {
-      if (this.socket && this.socket.readyState === WebSocket.OPEN) {
-        if (nextKey !== prevKey) {
+      if (this.wsDisabled) {
+        this.startFallbackPolling()
+      } else if (this.socket && this.socket.readyState === WebSocket.OPEN) {
+        if (nextKey !== prevKey || (wasInGrace && nextKey !== this.lastSentTopicsKey)) {
           this.sendSubscribe(this.socket, nextTopics)
         }
-      } else if (!this.socket || this.socket.readyState === WebSocket.CLOSED) {
+      } else if (!this.socket || this.socket.readyState === WebSocket.CLOSED || this.socket.readyState === WebSocket.CLOSING) {
         this.connect()
       }
     }
@@ -181,6 +189,33 @@ class KindleRealtimeStore {
       ) {
         this.sendSubscribe(this.socket, remaining)
       }
+    }
+  }
+
+  /**
+   * Recover when the app re-verifies `/api/auth/session` and confirms the HTTP session is still valid
+   * (even when the CSRF token string did not change).
+   */
+  recoverAuthenticatedSession(mode: 'realtime' | 'fallback_only' = 'realtime') {
+    if (!getCsrfToken()) return
+    if (mode === 'realtime' && !this.state.authError && !this.wsDisabled) return
+    this.sessionGen += 1
+    this.connectionGen += 1
+    this.teardownConnection(false)
+    this.reconnectAttempt = 0
+    this.wsDisabled = mode === 'fallback_only'
+    this.state = {
+      ...initialState(),
+      authError: false,
+      error: '',
+    }
+    this.emit()
+
+    if (!this.hasSubscribers()) return
+    if (this.wsDisabled) {
+      this.startFallbackPolling()
+    } else {
+      this.connect()
     }
   }
 
@@ -207,7 +242,7 @@ class KindleRealtimeStore {
       if (controller.signal.aborted || sGen !== this.sessionGen) return
       if (err instanceof Error && err.name === 'AbortError') return
       if (isAuthHttpError(err)) {
-        this.handleAuthFailure(err.message)
+        this.handleAuthFailure(err.status === 403 ? 'forbidden' : 'unauthorized', err.message)
         return
       }
       const message = err instanceof Error ? err.message : '读取 Kindle 状态失败'
@@ -222,6 +257,7 @@ class KindleRealtimeStore {
   private handleSessionChange(token: string | null) {
     this.sessionGen += 1
     this.connectionGen += 1
+    this.wsDisabled = false
     this.teardownConnection(false)
     this.reconnectAttempt = 0
     this.state = initialState()
@@ -232,7 +268,8 @@ class KindleRealtimeStore {
     }
   }
 
-  private handleAuthFailure(message?: string) {
+  private handleAuthFailure(kind: KindleAuthErrorKind, message?: string) {
+    const resolvedMessage = message || '登录会话已失效，请重新登录'
     this.sessionGen += 1
     this.connectionGen += 1
     this.teardownConnection(false)
@@ -240,12 +277,13 @@ class KindleRealtimeStore {
     this.state = {
       ...initialState(),
       authError: true,
-      error: message || '登录会话已失效，请重新登录',
+      error: resolvedMessage,
     }
     this.emit()
+    const event: KindleAuthErrorEvent = { kind, message: resolvedMessage }
     this.authErrorListeners.forEach(listener => {
       try {
-        listener()
+        listener(event)
       } catch {
         // Ignore listener errors
       }
@@ -261,6 +299,11 @@ class KindleRealtimeStore {
   private handleVisibilityChange = () => {
     if (document.visibilityState !== 'visible') return
     if (!this.hasSubscribers() || this.state.authError || !getCsrfToken()) return
+
+    if (this.wsDisabled) {
+      void this.fetchFallbackSnapshot()
+      return
+    }
 
     if (this.socket && this.socket.readyState === WebSocket.OPEN) {
       this.sendPing(this.socket)
@@ -279,7 +322,7 @@ class KindleRealtimeStore {
     this.pongDeadlineTimer = window.setTimeout(() => {
       this.pongDeadlineTimer = null
       if (sGen !== this.sessionGen || cGen !== this.connectionGen || this.socket !== ws) return
-      // Half-open socket did not respond within deadline: tear down and recover immediately.
+      // Half-open socket did not reply with pong within deadline: tear down and recover immediately.
       this.connectionGen += 1
       this.teardownConnection(true)
       if (!this.hasSubscribers() || this.state.authError || !getCsrfToken()) return
@@ -362,7 +405,7 @@ class KindleRealtimeStore {
 
   private async fetchFallbackSnapshot() {
     if (!this.hasSubscribers() || this.state.authError || !getCsrfToken()) return
-    if (this.socket && this.socket.readyState === WebSocket.OPEN && this.state.connected) return
+    if (!this.wsDisabled && this.socket && this.socket.readyState === WebSocket.OPEN && this.state.connected) return
 
     const topics = this.activeTopics()
     if (topics.length === 0) return
@@ -377,16 +420,35 @@ class KindleRealtimeStore {
       const envelope = await api.kindleSnapshot(topics, { signal: controller.signal })
       if (controller.signal.aborted || sGen !== this.sessionGen || cGen !== this.connectionGen) return
       this.applyEnvelope(envelope, 'http', sGen, cGen)
+      this.setState(prev => (prev.error ? { ...prev, error: '' } : prev))
     } catch (err) {
       if (controller.signal.aborted || sGen !== this.sessionGen) return
       if (err instanceof Error && err.name === 'AbortError') return
       if (isAuthHttpError(err)) {
-        this.handleAuthFailure(err.message)
+        this.handleAuthFailure(err.status === 403 ? 'forbidden' : 'unauthorized', err.message)
+        return
       }
+      const message = err instanceof Error ? err.message : '读取 Kindle 状态失败'
+      this.setState(prev => ({ ...prev, error: message }))
     } finally {
       if (this.fallbackAbort === controller) {
         this.fallbackAbort = null
       }
+    }
+  }
+
+  private detachSocket(existing: WebSocket | null, closeIfActive: boolean) {
+    if (!existing) return
+    try {
+      existing.onopen = null
+      existing.onmessage = null
+      existing.onerror = null
+      existing.onclose = null
+      if (closeIfActive && (existing.readyState === WebSocket.OPEN || existing.readyState === WebSocket.CONNECTING)) {
+        existing.close(1000, 'client_disconnect')
+      }
+    } catch {
+      // Ignore close errors
     }
   }
 
@@ -398,36 +460,39 @@ class KindleRealtimeStore {
     this.stopFallbackPolling()
     this.abortPendingHttp()
     this.lastSentTopicsKey = ''
+    this.subscribedOnWire.clear()
     const existing = this.socket
     this.socket = null
-    if (existing) {
-      try {
-        existing.onopen = null
-        existing.onmessage = null
-        existing.onerror = null
-        existing.onclose = null
-        if (existing.readyState === WebSocket.OPEN || existing.readyState === WebSocket.CONNECTING) {
-          existing.close(1000, 'client_disconnect')
-        }
-      } catch {
-        // Ignore close errors
-      }
-    }
+    this.detachSocket(existing, true)
     if (markDisconnectedState && this.state.connected) {
       this.setState(prev => (prev.connected ? { ...prev, connected: false } : prev))
     }
   }
 
   private connect() {
-    if (typeof window === 'undefined') return
+    if (typeof window === 'undefined' || this.wsDisabled) return
     const csrf = getCsrfToken()
     if (!csrf || this.state.authError || !this.hasSubscribers()) return
     if (this.socket && (this.socket.readyState === WebSocket.OPEN || this.socket.readyState === WebSocket.CONNECTING)) {
       return
     }
 
+    // Reset all connection-scoped state before replacing any CLOSING/CLOSED socket so the new
+    // WebSocket always sends its initial subscribe handshake and never inherits stale state.
     this.clearReconnectTimer()
+    this.clearPingTimer()
+    this.clearPongDeadline()
     this.abortPendingHttp()
+    this.lastSentTopicsKey = ''
+    this.subscribedOnWire.clear()
+    if (this.socket) {
+      this.detachSocket(this.socket, false)
+      this.socket = null
+    }
+    if (this.state.connected) {
+      this.setState(prev => (prev.connected ? { ...prev, connected: false } : prev))
+    }
+
     this.connectionGen += 1
     const sGen = this.sessionGen
     const cGen = this.connectionGen
@@ -468,7 +533,6 @@ class KindleRealtimeStore {
 
     ws.onmessage = event => {
       if (sGen !== this.sessionGen || cGen !== this.connectionGen || this.socket !== ws) return
-      this.clearPongDeadline()
       if (typeof event.data !== 'string') return
       let envelope: KindleRealtimeEnvelope
       try {
@@ -476,7 +540,10 @@ class KindleRealtimeStore {
       } catch {
         return
       }
-      if (envelope.type === 'pong') return
+      if (envelope.type === 'pong') {
+        this.clearPongDeadline()
+        return
+      }
       if (envelope.type === 'error') {
         if (envelope.message) {
           this.setState(prev => ({ ...prev, error: envelope.message ?? prev.error }))
@@ -502,11 +569,15 @@ class KindleRealtimeStore {
       if (sGen !== this.sessionGen || cGen !== this.connectionGen || this.socket !== ws) return
       this.socket = null
       this.lastSentTopicsKey = ''
+      this.subscribedOnWire.clear()
       this.clearPingTimer()
       this.clearPongDeadline()
 
       if (event.code === CLOSE_UNAUTHORIZED || event.code === CLOSE_FORBIDDEN) {
-        this.handleAuthFailure(event.reason || '登录会话已失效，请重新登录')
+        this.handleAuthFailure(
+          event.code === CLOSE_FORBIDDEN ? 'forbidden' : 'unauthorized',
+          event.reason || '登录会话已失效，请重新登录',
+        )
         return
       }
 
@@ -518,7 +589,7 @@ class KindleRealtimeStore {
   }
 
   private scheduleReconnect(sGen: number, cGen: number) {
-    if (typeof window === 'undefined' || this.reconnectTimer !== null) return
+    if (typeof window === 'undefined' || this.reconnectTimer !== null || this.wsDisabled) return
     if (sGen !== this.sessionGen || cGen !== this.connectionGen || this.state.authError || !this.hasSubscribers()) {
       return
     }
@@ -540,10 +611,12 @@ class KindleRealtimeStore {
     const key = topics.join(',')
     if (key === this.lastSentTopicsKey) return
     this.lastSentTopicsKey = key
+    this.subscribedOnWire = new Set(topics)
     try {
       ws.send(JSON.stringify({ type: 'subscribe', csrf, topics }))
     } catch {
       this.lastSentTopicsKey = ''
+      this.subscribedOnWire.clear()
     }
   }
 
@@ -565,9 +638,16 @@ class KindleRealtimeStore {
     if (reqSessionGen !== this.sessionGen || this.state.authError) return
     if (source === 'http' && reqConnectionGen !== this.connectionGen) return
     const data = envelope.data
-    if (!data) return
+    const topicErrors = envelope.topic_errors
+    if (!data && !topicErrors) return
 
-    const activeSet = new Set(this.activeTopics())
+    // During the 1.5s disconnect grace period, retain updates for the open wire subscription so
+    // returning within grace never misses state transitions; once actively subscribed, strictly
+    // filter both snapshot and update frames to active topics so unsubscribed topics never leak back.
+    const active = this.activeTopics()
+    const allowedSet = this.graceTimer !== null && active.length === 0
+      ? this.subscribedOnWire
+      : new Set(active)
 
     this.setState(prev => {
       if (prev.authError) return prev
@@ -579,6 +659,7 @@ class KindleRealtimeStore {
 
       const nextLoaded = sameEpoch ? { ...prev.loaded } : emptyLoaded()
       const nextTopicRevs = sameEpoch ? { ...prev.topicRevisions } : emptyTopicRevisions()
+      const nextTopicErrors = sameEpoch ? { ...prev.topicErrors } : emptyTopicErrors()
 
       let autoStatus = sameEpoch ? prev.autoStatus : null
       let draft = sameEpoch ? prev.draft : null
@@ -587,7 +668,7 @@ class KindleRealtimeStore {
       let appliedAny = !sameEpoch
 
       const canApplyTopic = (topic: KindleRealtimeTopic): number | null => {
-        if (source === 'ws' && envelope.type === 'update' && !activeSet.has(topic)) {
+        if (source === 'ws' && !allowedSet.has(topic)) {
           return null
         }
         const incomingRev = envelope.topic_revisions?.[topic] ?? envelope.revision
@@ -597,40 +678,54 @@ class KindleRealtimeStore {
         return null
       }
 
-      if (data.auto !== undefined) {
+      if (data?.auto !== undefined) {
         const rev = canApplyTopic('auto')
         if (rev !== null) {
           autoStatus = data.auto
           nextLoaded.auto = true
           nextTopicRevs.auto = rev
+          nextTopicErrors.auto = ''
           appliedAny = true
         }
       }
-      if (data.draft !== undefined) {
+      if (data?.draft !== undefined) {
         const rev = canApplyTopic('draft')
         if (rev !== null) {
           draft = data.draft
           nextLoaded.draft = true
           nextTopicRevs.draft = rev
+          nextTopicErrors.draft = ''
           appliedAny = true
         }
       }
-      if (data.devices !== undefined) {
+      if (data?.devices !== undefined) {
         const rev = canApplyTopic('devices')
         if (rev !== null) {
           devices = data.devices
           nextLoaded.devices = true
           nextTopicRevs.devices = rev
+          nextTopicErrors.devices = ''
           appliedAny = true
         }
       }
-      if (data.conflicts !== undefined) {
+      if (data?.conflicts !== undefined) {
         const rev = canApplyTopic('conflicts')
         if (rev !== null) {
           conflicts = data.conflicts
           nextLoaded.conflicts = true
           nextTopicRevs.conflicts = rev
+          nextTopicErrors.conflicts = ''
           appliedAny = true
+        }
+      }
+
+      if (topicErrors) {
+        for (const topic of ALL_TOPICS) {
+          const msg = topicErrors[topic]
+          if (msg && (source === 'http' || allowedSet.has(topic))) {
+            nextTopicErrors[topic] = msg
+            appliedAny = true
+          }
         }
       }
 
@@ -646,6 +741,7 @@ class KindleRealtimeStore {
         conflicts,
         loaded: nextLoaded,
         topicRevisions: nextTopicRevs,
+        topicErrors: nextTopicErrors,
         connected: source === 'ws' ? true : prev.connected,
         epoch: envelope.epoch,
         revision: sameEpoch ? Math.max(prev.revision, envelope.revision) : envelope.revision,

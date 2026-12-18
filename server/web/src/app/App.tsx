@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useState } from 'react'
+import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import '../ui/mduiBoot'
 import { api, BookDetails, BookshelfItem, Chapter, setCsrfToken, SourceSummary } from '../api'
@@ -59,6 +59,7 @@ export default function App() {
     }
   })
   const search = useSearchStore()
+  const authCheckSeqRef = useRef(0)
 
   useEffect(() => {
     saveReaderSettings(settings)
@@ -76,8 +77,10 @@ export default function App() {
   }, [])
 
   useEffect(() => {
+    const seq = ++authCheckSeqRef.current
     void api.session()
       .then(async result => {
+        if (seq !== authCheckSeqRef.current) return
         setAuthenticated(result.authenticated)
         setCsrfToken(result.csrfToken ?? null)
         if (result.authenticated) {
@@ -85,19 +88,33 @@ export default function App() {
         }
       })
       .catch(() => {
+        if (seq !== authCheckSeqRef.current) return
         if (getShelfSnapshot() !== null) setAuthenticated(true)
       })
-      .finally(() => setReady(true))
+      .finally(() => {
+        if (seq === authCheckSeqRef.current) setReady(true)
+      })
   }, [])
 
   useEffect(() => {
-    return kindleRealtimeStore.onAuthError(() => {
+    return kindleRealtimeStore.onAuthError(event => {
+      const seq = ++authCheckSeqRef.current
       void api.session()
         .then(result => {
-          setAuthenticated(result.authenticated)
-          setCsrfToken(result.csrfToken ?? null)
+          if (seq !== authCheckSeqRef.current) return
+          if (result.authenticated && result.csrfToken) {
+            setAuthenticated(true)
+            setCsrfToken(result.csrfToken)
+            kindleRealtimeStore.recoverAuthenticatedSession(
+              event.kind === 'forbidden' ? 'fallback_only' : 'realtime',
+            )
+          } else {
+            setAuthenticated(false)
+            setCsrfToken(null)
+          }
         })
         .catch(() => {
+          if (seq !== authCheckSeqRef.current) return
           setAuthenticated(false)
           setCsrfToken(null)
         })
@@ -245,9 +262,11 @@ export default function App() {
   }
 
   const logout = async () => {
+    authCheckSeqRef.current += 1
     try {
       await api.logout()
     } finally {
+      authCheckSeqRef.current += 1
       setCsrfToken(null)
       setAuthenticated(false)
     }
@@ -271,6 +290,7 @@ export default function App() {
       ) : !authenticated ? (
         <Login
           onLogin={() => {
+            authCheckSeqRef.current += 1
             setAuthenticated(true)
             void api.sources().then(setSources).catch(() => undefined)
           }}

@@ -123,6 +123,7 @@ fun Application.legadoApplication(
     kindleAutoPublish.attachDraftObserver(
         kindleRealtimeHub::currentPlanSignalSeq,
         kindleRealtimeHub::onSchedulerDraftEvaluated,
+        kindleRealtimeHub::withDraftRefreshLock,
     )
     database.setKindleChangeListener(kindleRealtimeHub::onDatabaseChanges)
     // WebDAV 存储区在多个地方用到（WebDAV 服务端 + 「从 WebDAV 导入书籍」+ 定时备份导出），
