@@ -13,9 +13,13 @@ import {
   M3TextField,
 } from '../../ui/m3'
 
+export type RssHistoryChange =
+  | { type: 'deleted'; record: string }
+  | { type: 'cleared' }
+
 type Props = {
   onClose: () => void
-  onChanged?: () => void
+  onChanged?: (change: RssHistoryChange) => void
 }
 
 function formatTime(ms: number): string {
@@ -61,7 +65,7 @@ export function RssHistoryModal({ onClose, onChanged }: Props) {
     try {
       await api.deleteRssHistoryItem(item.id)
       setItems(prev => prev.filter(x => x.id !== item.id))
-      onChanged?.()
+      onChanged?.({ type: 'deleted', record: item.record })
     } catch (err) {
       toast.error(err instanceof Error ? err.message : '删除历史记录失败')
     }
@@ -73,7 +77,7 @@ export function RssHistoryModal({ onClose, onChanged }: Props) {
       await api.clearRssHistory()
       setItems([])
       toast.success('已清空阅读历史')
-      onChanged?.()
+      onChanged?.({ type: 'cleared' })
     } catch (err) {
       toast.error(err instanceof Error ? err.message : '清空历史失败')
     }

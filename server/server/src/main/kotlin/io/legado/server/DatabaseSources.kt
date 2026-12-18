@@ -654,11 +654,39 @@ fun Database.getSourceVariable(sourceId: String, kind: SourceStateKind = SourceS
     }
 }
 
-fun Database.saveSourceKv(sourceId: String, key: String, value: String?, kind: SourceStateKind = SourceStateKind.BOOK): Boolean = write { db ->
+fun Database.saveSourceKv(
+    sourceId: String,
+    key: String,
+    value: String?,
+    kind: SourceStateKind = SourceStateKind.BOOK,
+    expectedEpoch: Long? = null,
+): Boolean = write { db ->
+    if (expectedEpoch != null && sourceKvEpoch(sourceId, kind) != expectedEpoch) {
+        return@write false
+    }
+    if (expectedEpoch != null) {
+        val ownerCheckSql = if (kind == SourceStateKind.RSS) {
+            "select 1 from rss_source where source_url = ?"
+        } else {
+            "select 1 from source where id = ?"
+        }
+        val exists = db.prepareStatement(ownerCheckSql).use { stmt ->
+            stmt.setString(1, sourceId)
+            stmt.executeQuery().next()
+        }
+        if (!exists) return@write false
+    }
     val (table, col) = loginStateTable(kind)
     val now = System.currentTimeMillis()
-    val state = getSourceLoginState(sourceId, kind)
-    val currentKv = state?.sourceKv?.toMutableMap() ?: mutableMapOf()
+    val currentKv = db.prepareStatement("select source_kv from $table where $col = ?").use { stmt ->
+        stmt.setString(1, sourceId)
+        stmt.executeQuery().use { rs ->
+            if (!rs.next()) mutableMapOf()
+            else rs.getString(1)?.let { raw ->
+                runCatching { Json.decodeFromString<Map<String, String>>(raw).toMutableMap() }.getOrElse { mutableMapOf() }
+            } ?: mutableMapOf()
+        }
+    }
     if (value != null) {
         currentKv[key] = value
     } else {

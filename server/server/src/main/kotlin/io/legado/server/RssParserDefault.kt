@@ -319,7 +319,17 @@ object RssParserDefault {
             }
             return "urn:legado:id:${RssSourceCodec.stableId(origin, entryId)}"
         }
-        return "urn:legado:anon:${RssSourceCodec.stableId(origin, sort, index.toString(), raw.title, raw.description.orEmpty())}"
+        return "urn:legado:anon:${
+            RssSourceCodec.stableId(
+                origin,
+                sort,
+                index.toString(),
+                raw.title,
+                raw.pubDate.orEmpty(),
+                raw.description.orEmpty(),
+                raw.contentEncoded.orEmpty(),
+            )
+        }"
     }
 
     private fun framePrefixEquals(prefix: String, target: String): Boolean = prefix.equals(target, ignoreCase = true)
