@@ -1,6 +1,7 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import {
   api,
+  getCsrfToken,
   onCsrfTokenChange,
   type KindleAutoPublishBlocker,
   type KindleAutoPublishStatus,
@@ -133,28 +134,45 @@ export function KindleDevicesModal({ onClose, mode = 'modal' }: Props) {
   const [pairing, setPairing] = useState<KindlePairingCode | null>(null)
   const [copiedCode, setCopiedCode] = useState(false)
   const [activeTab, setActiveTab] = useState<KindleTab>('devices')
+  const sessionGenRef = useRef(0)
+  const copyTimerRef = useRef<number | null>(null)
+
+  const clearPairingState = () => {
+    sessionGenRef.current += 1
+    if (copyTimerRef.current !== null) {
+      window.clearTimeout(copyTimerRef.current)
+      copyTimerRef.current = null
+    }
+    setPairing(null)
+    setCopiedCode(false)
+  }
 
   useEffect(() => {
-    if (authError) {
-      setPairing(null)
-      setCopiedCode(false)
-    }
+    if (authError) clearPairingState()
   }, [authError])
 
   useEffect(() => {
-    return onCsrfTokenChange(() => {
-      setPairing(null)
-      setCopiedCode(false)
+    const off = onCsrfTokenChange(() => {
+      clearPairingState()
     })
+    return () => {
+      off()
+      sessionGenRef.current += 1
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current)
+        copyTimerRef.current = null
+      }
+    }
   }, [])
 
+  const hasCsrf = Boolean(getCsrfToken())
   const activeTopicError = activeTab === 'devices'
     ? topicErrors.devices
     : activeTab === 'sync'
       ? topicErrors.conflicts
       : topicErrors.draft || topicErrors.auto
-  const displayError = error || activeTopicError || realtimeError
-  const hasLoadFailure = authError || Boolean(realtimeError)
+  const displayError = error || activeTopicError || realtimeError || (!hasCsrf && !authError ? '离线模式或未建立会话，暂无法读取设备状态' : '')
+  const hasLoadFailure = authError || !hasCsrf || Boolean(realtimeError)
 
   const devicesLoading = !loaded.devices && !hasLoadFailure && !topicErrors.devices
   const conflictsLoading = !loaded.conflicts && !hasLoadFailure && !topicErrors.conflicts
@@ -171,14 +189,18 @@ export function KindleDevicesModal({ onClose, mode = 'modal' }: Props) {
   )
 
   const createCode = async () => {
+    const gen = sessionGenRef.current
     setBusy('pair')
     setError('')
     try {
-      setPairing(await api.createKindlePairingCode('Kindle'))
+      const result = await api.createKindlePairingCode('Kindle')
+      if (gen !== sessionGenRef.current) return
+      setPairing(result)
     } catch (err) {
+      if (gen !== sessionGenRef.current) return
       setError(err instanceof Error ? err.message : '生成配对码失败')
     } finally {
-      setBusy('')
+      if (gen === sessionGenRef.current) setBusy('')
     }
   }
 
@@ -368,9 +390,15 @@ export function KindleDevicesModal({ onClose, mode = 'modal' }: Props) {
                   variant="filled"
                   icon={<Icon name={copiedCode ? 'check' : 'copy'} size={14} />}
                   onClick={() => {
+                    const gen = sessionGenRef.current
                     void navigator.clipboard?.writeText(pairing.pairing_code).then(() => {
+                      if (gen !== sessionGenRef.current) return
                       setCopiedCode(true)
-                      window.setTimeout(() => setCopiedCode(false), 1800)
+                      if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current)
+                      copyTimerRef.current = window.setTimeout(() => {
+                        copyTimerRef.current = null
+                        if (gen === sessionGenRef.current) setCopiedCode(false)
+                      }, 1800)
                     }).catch(() => undefined)
                   }}
                 >
