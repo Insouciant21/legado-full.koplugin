@@ -1,6 +1,7 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import {
   api,
+  onCsrfTokenChange,
   type KindleAutoPublishBlocker,
   type KindleAutoPublishStatus,
   type KindleDevice,
@@ -117,6 +118,7 @@ export function KindleDevicesModal({ onClose, mode = 'modal' }: Props) {
     draft,
     autoStatus,
     loaded,
+    topicErrors,
     connected,
     authError,
     error: realtimeError,
@@ -132,10 +134,32 @@ export function KindleDevicesModal({ onClose, mode = 'modal' }: Props) {
   const [copiedCode, setCopiedCode] = useState(false)
   const [activeTab, setActiveTab] = useState<KindleTab>('devices')
 
-  const devicesLoading = !loaded.devices && !authError
-  const conflictsLoading = !loaded.conflicts && !authError
-  const draftLoading = !loaded.draft && !authError
-  const autoStatusLoading = !loaded.auto && !authError
+  useEffect(() => {
+    if (authError) {
+      setPairing(null)
+      setCopiedCode(false)
+    }
+  }, [authError])
+
+  useEffect(() => {
+    return onCsrfTokenChange(() => {
+      setPairing(null)
+      setCopiedCode(false)
+    })
+  }, [])
+
+  const activeTopicError = activeTab === 'devices'
+    ? topicErrors.devices
+    : activeTab === 'sync'
+      ? topicErrors.conflicts
+      : topicErrors.draft || topicErrors.auto
+  const displayError = error || activeTopicError || realtimeError
+  const hasLoadFailure = authError || Boolean(realtimeError)
+
+  const devicesLoading = !loaded.devices && !hasLoadFailure && !topicErrors.devices
+  const conflictsLoading = !loaded.conflicts && !hasLoadFailure && !topicErrors.conflicts
+  const draftLoading = !loaded.draft && !hasLoadFailure && !topicErrors.draft
+  const autoStatusLoading = !loaded.auto && !hasLoadFailure && !topicErrors.auto
 
   const activeDevices = devices.filter(item => !item.revoked_at)
   const activeLoading = manualRefreshing || (
@@ -251,7 +275,6 @@ export function KindleDevicesModal({ onClose, mode = 'modal' }: Props) {
   }
 
   const pendingChanges = draft?.changes.length ?? 0
-  const displayError = error || realtimeError
 
   const content = (
     <div className="m3-stack" style={{ gap: 16 }}>

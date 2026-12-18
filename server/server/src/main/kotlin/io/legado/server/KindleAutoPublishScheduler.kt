@@ -54,6 +54,9 @@ class KindleAutoPublishScheduler(
     @Volatile
     private var planSeqProvider: (() -> Long)? = null
 
+    @Volatile
+    private var draftRefreshSerializer: (suspend (suspend () -> KindleAutoPublishPlan) -> KindleAutoPublishPlan)? = null
+
     private val _statusFlow = MutableStateFlow(
         KindleAutoPublishStatus(
             enabled = enabled,
@@ -69,9 +72,11 @@ class KindleAutoPublishScheduler(
     internal fun attachDraftObserver(
         planSeqProvider: () -> Long,
         observer: (KindleDraftResponse, Long) -> Unit,
+        serializer: (suspend (suspend () -> KindleAutoPublishPlan) -> KindleAutoPublishPlan)? = null,
     ) {
         this.planSeqProvider = planSeqProvider
         this.draftObserver = observer
+        this.draftRefreshSerializer = serializer
     }
 
     fun start() {
@@ -207,12 +212,21 @@ class KindleAutoPublishScheduler(
                     cachedPlan == null ||
                     currentMillis - cachedPlanAt >= planRefreshMs
                 if (shouldRecomputePlan) {
-                    val seqBefore = planSeqProvider?.invoke() ?: 0L
                     try {
-                        val freshPlan = service.autoPublishPlan()
+                        val serializer = draftRefreshSerializer
+                        val evaluatePlan: suspend () -> KindleAutoPublishPlan = {
+                            val seqBefore = planSeqProvider?.invoke() ?: 0L
+                            val freshPlan = service.autoPublishPlan()
+                            draftObserver?.invoke(freshPlan.draft, seqBefore)
+                            freshPlan
+                        }
+                        val freshPlan = if (serializer != null) {
+                            serializer(evaluatePlan)
+                        } else {
+                            evaluatePlan()
+                        }
                         cachedPlan = freshPlan
                         cachedPlanAt = currentMillis
-                        draftObserver?.invoke(freshPlan.draft, seqBefore)
                     } catch (error: Throwable) {
                         planDirty.set(true)
                         throw error
