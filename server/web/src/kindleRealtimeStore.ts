@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useSyncExternalStore } from 'react'
 import {
   api,
+  ApiRequestError,
   getCsrfToken,
   onCsrfTokenChange,
   type KindleAutoPublishStatus,
@@ -17,6 +18,7 @@ export type KindleRealtimeState = {
   devices: KindleDevice[]
   conflicts: KindleProgressConflict[]
   loaded: Record<KindleRealtimeTopic, boolean>
+  topicRevisions: Record<KindleRealtimeTopic, number>
   connected: boolean
   authError: boolean
   epoch: string | null
@@ -29,9 +31,28 @@ const RECONNECT_BACKOFF_MS = [1_000, 2_000, 4_000, 8_000, 16_000, 30_000]
 const FALLBACK_POLL_MS = 30_000
 const DISCONNECT_GRACE_MS = 1_500
 const CLIENT_PING_MS = 25_000
+const PONG_DEADLINE_MS = 4_000
 
 const CLOSE_UNAUTHORIZED = 4401
 const CLOSE_FORBIDDEN = 4403
+
+function emptyLoaded(): Record<KindleRealtimeTopic, boolean> {
+  return {
+    auto: false,
+    draft: false,
+    devices: false,
+    conflicts: false,
+  }
+}
+
+function emptyTopicRevisions(): Record<KindleRealtimeTopic, number> {
+  return {
+    auto: 0,
+    draft: 0,
+    devices: 0,
+    conflicts: 0,
+  }
+}
 
 function initialState(): KindleRealtimeState {
   return {
@@ -39,12 +60,8 @@ function initialState(): KindleRealtimeState {
     draft: null,
     devices: [],
     conflicts: [],
-    loaded: {
-      auto: false,
-      draft: false,
-      devices: false,
-      conflicts: false,
-    },
+    loaded: emptyLoaded(),
+    topicRevisions: emptyTopicRevisions(),
     connected: false,
     authError: false,
     epoch: null,
@@ -53,9 +70,14 @@ function initialState(): KindleRealtimeState {
   }
 }
 
+function isAuthHttpError(err: unknown): err is ApiRequestError {
+  return err instanceof ApiRequestError && (err.status === 401 || err.status === 403)
+}
+
 class KindleRealtimeStore {
   private state: KindleRealtimeState = initialState()
   private listeners = new Set<() => void>()
+  private authErrorListeners = new Set<() => void>()
   private topicRefs: Record<KindleRealtimeTopic, number> = {
     auto: 0,
     draft: 0,
@@ -64,13 +86,16 @@ class KindleRealtimeStore {
   }
   private socket: WebSocket | null = null
   private lastSentTopicsKey = ''
-  private generation = 0
+  private sessionGen = 0
+  private connectionGen = 0
   private reconnectAttempt = 0
   private reconnectTimer: number | null = null
   private fallbackTimer: number | null = null
   private graceTimer: number | null = null
   private pingTimer: number | null = null
+  private pongDeadlineTimer: number | null = null
   private fallbackAbort: AbortController | null = null
+  private manualRefreshAbort: AbortController | null = null
   private visibilityBound = false
 
   constructor() {
@@ -83,6 +108,13 @@ class KindleRealtimeStore {
     this.listeners.add(listener)
     return () => {
       this.listeners.delete(listener)
+    }
+  }
+
+  onAuthError(listener: () => void): () => void {
+    this.authErrorListeners.add(listener)
+    return () => {
+      this.authErrorListeners.delete(listener)
     }
   }
 
@@ -157,23 +189,40 @@ class KindleRealtimeStore {
     const targetTopics = topics && topics.length > 0 ? topics : this.activeTopics()
     if (targetTopics.length === 0) return
 
-    const gen = this.generation
+    this.manualRefreshAbort?.abort()
+    const controller = new AbortController()
+    this.manualRefreshAbort = controller
+    const sGen = this.sessionGen
+    const cGen = this.connectionGen
+
     try {
-      const envelope = await api.kindleSnapshot(targetTopics, { refresh: true })
-      if (gen !== this.generation) return
-      this.applyEnvelope(envelope, targetTopics, 'http')
+      const envelope = await api.kindleSnapshot(targetTopics, {
+        refresh: true,
+        signal: controller.signal,
+      })
+      if (controller.signal.aborted || sGen !== this.sessionGen || cGen !== this.connectionGen) return
+      this.applyEnvelope(envelope, 'http', sGen, cGen)
       this.setState(prev => (prev.error ? { ...prev, error: '' } : prev))
     } catch (err) {
-      if (gen !== this.generation) return
+      if (controller.signal.aborted || sGen !== this.sessionGen) return
       if (err instanceof Error && err.name === 'AbortError') return
+      if (isAuthHttpError(err)) {
+        this.handleAuthFailure(err.message)
+        return
+      }
       const message = err instanceof Error ? err.message : '读取 Kindle 状态失败'
       this.setState(prev => ({ ...prev, error: message }))
+    } finally {
+      if (this.manualRefreshAbort === controller) {
+        this.manualRefreshAbort = null
+      }
     }
   }
 
   private handleSessionChange(token: string | null) {
-    this.generation += 1
-    this.teardownConnection()
+    this.sessionGen += 1
+    this.connectionGen += 1
+    this.teardownConnection(false)
     this.reconnectAttempt = 0
     this.state = initialState()
     this.emit()
@@ -181,6 +230,26 @@ class KindleRealtimeStore {
     if (token && this.hasSubscribers()) {
       this.connect()
     }
+  }
+
+  private handleAuthFailure(message?: string) {
+    this.sessionGen += 1
+    this.connectionGen += 1
+    this.teardownConnection(false)
+    this.reconnectAttempt = 0
+    this.state = {
+      ...initialState(),
+      authError: true,
+      error: message || '登录会话已失效，请重新登录',
+    }
+    this.emit()
+    this.authErrorListeners.forEach(listener => {
+      try {
+        listener()
+      } catch {
+        // Ignore listener errors
+      }
+    })
   }
 
   private bindVisibility() {
@@ -195,6 +264,7 @@ class KindleRealtimeStore {
 
     if (this.socket && this.socket.readyState === WebSocket.OPEN) {
       this.sendPing(this.socket)
+      this.armPongDeadline(this.sessionGen, this.connectionGen, this.socket)
       return
     }
     this.reconnectAttempt = 0
@@ -203,14 +273,37 @@ class KindleRealtimeStore {
     void this.fetchFallbackSnapshot()
   }
 
+  private armPongDeadline(sGen: number, cGen: number, ws: WebSocket) {
+    this.clearPongDeadline()
+    if (typeof window === 'undefined') return
+    this.pongDeadlineTimer = window.setTimeout(() => {
+      this.pongDeadlineTimer = null
+      if (sGen !== this.sessionGen || cGen !== this.connectionGen || this.socket !== ws) return
+      // Half-open socket did not respond within deadline: tear down and recover immediately.
+      this.connectionGen += 1
+      this.teardownConnection(true)
+      if (!this.hasSubscribers() || this.state.authError || !getCsrfToken()) return
+      this.reconnectAttempt = 0
+      this.connect()
+      this.startFallbackPolling()
+    }, PONG_DEADLINE_MS)
+  }
+
+  private clearPongDeadline() {
+    if (this.pongDeadlineTimer !== null) {
+      window.clearTimeout(this.pongDeadlineTimer)
+      this.pongDeadlineTimer = null
+    }
+  }
+
   private scheduleDisconnectGrace() {
     this.clearGraceTimer()
     if (typeof window === 'undefined') return
     this.graceTimer = window.setTimeout(() => {
       this.graceTimer = null
       if (!this.hasSubscribers()) {
-        this.generation += 1
-        this.teardownConnection()
+        this.connectionGen += 1
+        this.teardownConnection(true)
       }
     }, DISCONNECT_GRACE_MS)
   }
@@ -233,6 +326,17 @@ class KindleRealtimeStore {
     if (this.pingTimer !== null) {
       window.clearInterval(this.pingTimer)
       this.pingTimer = null
+    }
+  }
+
+  private abortPendingHttp() {
+    if (this.fallbackAbort) {
+      this.fallbackAbort.abort()
+      this.fallbackAbort = null
+    }
+    if (this.manualRefreshAbort) {
+      this.manualRefreshAbort.abort()
+      this.manualRefreshAbort = null
     }
   }
 
@@ -266,22 +370,33 @@ class KindleRealtimeStore {
     this.fallbackAbort?.abort()
     const controller = new AbortController()
     this.fallbackAbort = controller
-    const gen = this.generation
+    const sGen = this.sessionGen
+    const cGen = this.connectionGen
 
     try {
       const envelope = await api.kindleSnapshot(topics, { signal: controller.signal })
-      if (gen !== this.generation || controller.signal.aborted) return
-      this.applyEnvelope(envelope, topics, 'http')
-    } catch {
-      // Silent fallback error; WebSocket reconnect loop handles recovery
+      if (controller.signal.aborted || sGen !== this.sessionGen || cGen !== this.connectionGen) return
+      this.applyEnvelope(envelope, 'http', sGen, cGen)
+    } catch (err) {
+      if (controller.signal.aborted || sGen !== this.sessionGen) return
+      if (err instanceof Error && err.name === 'AbortError') return
+      if (isAuthHttpError(err)) {
+        this.handleAuthFailure(err.message)
+      }
+    } finally {
+      if (this.fallbackAbort === controller) {
+        this.fallbackAbort = null
+      }
     }
   }
 
-  private teardownConnection() {
+  private teardownConnection(markDisconnectedState: boolean) {
     this.clearGraceTimer()
     this.clearReconnectTimer()
     this.clearPingTimer()
+    this.clearPongDeadline()
     this.stopFallbackPolling()
+    this.abortPendingHttp()
     this.lastSentTopicsKey = ''
     const existing = this.socket
     this.socket = null
@@ -298,6 +413,9 @@ class KindleRealtimeStore {
         // Ignore close errors
       }
     }
+    if (markDisconnectedState && this.state.connected) {
+      this.setState(prev => (prev.connected ? { ...prev, connected: false } : prev))
+    }
   }
 
   private connect() {
@@ -309,19 +427,23 @@ class KindleRealtimeStore {
     }
 
     this.clearReconnectTimer()
-    const gen = this.generation
+    this.abortPendingHttp()
+    this.connectionGen += 1
+    const sGen = this.sessionGen
+    const cGen = this.connectionGen
+
     let ws: WebSocket
     try {
       ws = new WebSocket(api.kindleStreamUrl())
     } catch {
-      this.scheduleReconnect(gen)
+      this.scheduleReconnect(sGen, cGen)
       this.startFallbackPolling()
       return
     }
     this.socket = ws
 
     ws.onopen = () => {
-      if (gen !== this.generation || this.socket !== ws) {
+      if (sGen !== this.sessionGen || cGen !== this.connectionGen || this.socket !== ws) {
         try { ws.close(1000) } catch { /* ignore */ }
         return
       }
@@ -333,14 +455,20 @@ class KindleRealtimeStore {
       this.sendSubscribe(ws, topics)
       this.clearPingTimer()
       this.pingTimer = window.setInterval(() => {
-        if (gen === this.generation && this.socket === ws && ws.readyState === WebSocket.OPEN) {
+        if (
+          sGen === this.sessionGen &&
+          cGen === this.connectionGen &&
+          this.socket === ws &&
+          ws.readyState === WebSocket.OPEN
+        ) {
           this.sendPing(ws)
         }
       }, CLIENT_PING_MS)
     }
 
     ws.onmessage = event => {
-      if (gen !== this.generation || this.socket !== ws) return
+      if (sGen !== this.sessionGen || cGen !== this.connectionGen || this.socket !== ws) return
+      this.clearPongDeadline()
       if (typeof event.data !== 'string') return
       let envelope: KindleRealtimeEnvelope
       try {
@@ -358,7 +486,11 @@ class KindleRealtimeStore {
       if (envelope.type === 'snapshot' || envelope.type === 'update') {
         this.reconnectAttempt = 0
         this.stopFallbackPolling()
-        this.applyEnvelope(envelope, this.activeTopics(), 'ws')
+        if (envelope.type === 'snapshot' && this.manualRefreshAbort) {
+          this.manualRefreshAbort.abort()
+          this.manualRefreshAbort = null
+        }
+        this.applyEnvelope(envelope, 'ws', sGen, cGen)
       }
     }
 
@@ -367,34 +499,37 @@ class KindleRealtimeStore {
     }
 
     ws.onclose = event => {
-      if (gen !== this.generation || this.socket !== ws) return
+      if (sGen !== this.sessionGen || cGen !== this.connectionGen || this.socket !== ws) return
       this.socket = null
       this.lastSentTopicsKey = ''
       this.clearPingTimer()
+      this.clearPongDeadline()
 
       if (event.code === CLOSE_UNAUTHORIZED || event.code === CLOSE_FORBIDDEN) {
-        this.stopFallbackPolling()
-        this.clearReconnectTimer()
-        this.setState(prev => ({ ...prev, connected: false, authError: true }))
+        this.handleAuthFailure(event.reason || '登录会话已失效，请重新登录')
         return
       }
 
       this.setState(prev => (prev.connected ? { ...prev, connected: false } : prev))
       if (!this.hasSubscribers()) return
       this.startFallbackPolling()
-      this.scheduleReconnect(gen)
+      this.scheduleReconnect(sGen, cGen)
     }
   }
 
-  private scheduleReconnect(gen: number) {
+  private scheduleReconnect(sGen: number, cGen: number) {
     if (typeof window === 'undefined' || this.reconnectTimer !== null) return
-    if (gen !== this.generation || this.state.authError || !this.hasSubscribers()) return
+    if (sGen !== this.sessionGen || cGen !== this.connectionGen || this.state.authError || !this.hasSubscribers()) {
+      return
+    }
     const baseDelay = RECONNECT_BACKOFF_MS[Math.min(this.reconnectAttempt, RECONNECT_BACKOFF_MS.length - 1)]
     this.reconnectAttempt += 1
     const jitter = baseDelay * (0.8 + Math.random() * 0.4)
     this.reconnectTimer = window.setTimeout(() => {
       this.reconnectTimer = null
-      if (gen !== this.generation || this.state.authError || !this.hasSubscribers()) return
+      if (sGen !== this.sessionGen || cGen !== this.connectionGen || this.state.authError || !this.hasSubscribers()) {
+        return
+      }
       this.connect()
     }, Math.round(jitter))
   }
@@ -423,46 +558,84 @@ class KindleRealtimeStore {
 
   private applyEnvelope(
     envelope: KindleRealtimeEnvelope,
-    requestedTopics: KindleRealtimeTopic[],
     source: 'ws' | 'http',
+    reqSessionGen: number,
+    reqConnectionGen: number,
   ) {
+    if (reqSessionGen !== this.sessionGen || this.state.authError) return
+    if (source === 'http' && reqConnectionGen !== this.connectionGen) return
     const data = envelope.data
     if (!data) return
 
+    const activeSet = new Set(this.activeTopics())
+
     this.setState(prev => {
+      if (prev.authError) return prev
       const sameEpoch = prev.epoch === envelope.epoch
-      const missingRequested = requestedTopics.some(topic => !prev.loaded[topic])
-      if (source === 'http' && sameEpoch && envelope.revision < prev.revision && !missingRequested) {
-        return prev
-      }
-      if (source === 'ws' && envelope.type === 'update' && sameEpoch && envelope.revision < prev.revision) {
+      // An HTTP response from an older server instance must never revert a live WebSocket epoch.
+      if (source === 'http' && !sameEpoch && prev.connected && prev.epoch !== null) {
         return prev
       }
 
-      const nextLoaded = sameEpoch
-        ? { ...prev.loaded }
-        : { auto: false, draft: false, devices: false, conflicts: false }
+      const nextLoaded = sameEpoch ? { ...prev.loaded } : emptyLoaded()
+      const nextTopicRevs = sameEpoch ? { ...prev.topicRevisions } : emptyTopicRevisions()
 
-      let autoStatus = prev.autoStatus
-      let draft = prev.draft
-      let devices = prev.devices
-      let conflicts = prev.conflicts
+      let autoStatus = sameEpoch ? prev.autoStatus : null
+      let draft = sameEpoch ? prev.draft : null
+      let devices = sameEpoch ? prev.devices : []
+      let conflicts = sameEpoch ? prev.conflicts : []
+      let appliedAny = !sameEpoch
+
+      const canApplyTopic = (topic: KindleRealtimeTopic): number | null => {
+        if (source === 'ws' && envelope.type === 'update' && !activeSet.has(topic)) {
+          return null
+        }
+        const incomingRev = envelope.topic_revisions?.[topic] ?? envelope.revision
+        if (!sameEpoch || !nextLoaded[topic] || incomingRev >= nextTopicRevs[topic]) {
+          return incomingRev
+        }
+        return null
+      }
 
       if (data.auto !== undefined) {
-        autoStatus = data.auto
-        nextLoaded.auto = true
+        const rev = canApplyTopic('auto')
+        if (rev !== null) {
+          autoStatus = data.auto
+          nextLoaded.auto = true
+          nextTopicRevs.auto = rev
+          appliedAny = true
+        }
       }
       if (data.draft !== undefined) {
-        draft = data.draft
-        nextLoaded.draft = true
+        const rev = canApplyTopic('draft')
+        if (rev !== null) {
+          draft = data.draft
+          nextLoaded.draft = true
+          nextTopicRevs.draft = rev
+          appliedAny = true
+        }
       }
       if (data.devices !== undefined) {
-        devices = data.devices
-        nextLoaded.devices = true
+        const rev = canApplyTopic('devices')
+        if (rev !== null) {
+          devices = data.devices
+          nextLoaded.devices = true
+          nextTopicRevs.devices = rev
+          appliedAny = true
+        }
       }
       if (data.conflicts !== undefined) {
-        conflicts = data.conflicts
-        nextLoaded.conflicts = true
+        const rev = canApplyTopic('conflicts')
+        if (rev !== null) {
+          conflicts = data.conflicts
+          nextLoaded.conflicts = true
+          nextTopicRevs.conflicts = rev
+          appliedAny = true
+        }
+      }
+
+      if (!appliedAny && (source !== 'ws' || prev.connected)) {
+        return prev
       }
 
       return {
@@ -472,8 +645,8 @@ class KindleRealtimeStore {
         devices,
         conflicts,
         loaded: nextLoaded,
+        topicRevisions: nextTopicRevs,
         connected: source === 'ws' ? true : prev.connected,
-        authError: false,
         epoch: envelope.epoch,
         revision: sameEpoch ? Math.max(prev.revision, envelope.revision) : envelope.revision,
         error: source === 'ws' ? '' : prev.error,

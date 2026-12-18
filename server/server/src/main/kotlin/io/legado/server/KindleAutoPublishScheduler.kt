@@ -160,6 +160,7 @@ class KindleAutoPublishScheduler(
         var draining = false
         var singleBookFallback = false
         var consecutiveScanErrors = 0
+        var scanErrorUntilMs = 0L
         val deferredUntil = mutableMapOf<String, Long>()
         val deferredErrors = mutableMapOf<String, String>()
         val failureCounts = mutableMapOf<String, Int>()
@@ -178,12 +179,22 @@ class KindleAutoPublishScheduler(
         }
 
         while (scope.isActive) {
+            // Respect scan error backoff unless an explicit retryNow() requested immediate wake.
+            if (scanErrorUntilMs > 0L && !retryRequested.get()) {
+                val remainingErr = scanErrorUntilMs - now().toEpochMilli()
+                if (remainingErr > 0L) {
+                    awaitWakeup(remainingErr)
+                    continue
+                }
+                scanErrorUntilMs = 0L
+            }
             // Drain coalesced wakeups before this evaluation pass so any new signal arriving
             // during evaluation will wake the next awaitWakeup immediately.
             while (wakeups.tryReceive().isSuccess) { /* drained */ }
             try {
                 val force = retryRequested.getAndSet(false)
                 if (force) {
+                    scanErrorUntilMs = 0L
                     deferredUntil.clear()
                     deferredErrors.clear()
                     failureCounts.clear()
@@ -207,11 +218,11 @@ class KindleAutoPublishScheduler(
                         throw error
                     }
                 }
-                consecutiveScanErrors = 0
 
                 val plan = checkNotNull(cachedPlan)
                 val draft = plan.draft
                 if (draft.changes.isEmpty()) {
+                    consecutiveScanErrors = 0
                     armedDraftVersion = null
                     draining = false
                     singleBookFallback = false
@@ -237,6 +248,7 @@ class KindleAutoPublishScheduler(
                 }
 
                 val blockers = cacheBlockers(plan.targets)
+                consecutiveScanErrors = 0
                 val blockedIds = blockers.mapTo(hashSetOf()) { it.bookId }
                 val readyTargets = plan.targets.filter { it.bookId !in blockedIds }
                 if (readyTargets.isEmpty()) {
@@ -424,9 +436,7 @@ class KindleAutoPublishScheduler(
                                 ),
                             )
                             log("automatic shelf failed: ${candidate.title}, ${error.code}: ${error.message}")
-                            if (dueTargets.size > 1) continue
-                            val remainingRetry = (nextRetryAt - now().toEpochMilli()).coerceAtLeast(0L)
-                            awaitWakeup(minOf(remainingRetry, scanIntervalMs))
+                            // Re-enter loop so dueTargets / earliest nextRetryAt across ALL ready targets is used.
                             continue
                         }
                     } catch (error: Throwable) {
@@ -456,9 +466,7 @@ class KindleAutoPublishScheduler(
                             ),
                         )
                         log("automatic shelf failed: ${candidate.title}, ${error.message}")
-                        if (dueTargets.size > 1) continue
-                        val remainingRetry = (nextRetryAt - now().toEpochMilli()).coerceAtLeast(0L)
-                        awaitWakeup(minOf(remainingRetry, scanIntervalMs))
+                        // Re-enter loop so dueTargets / earliest nextRetryAt across ALL ready targets is used.
                         continue
                     }
                 } else {
@@ -492,6 +500,7 @@ class KindleAutoPublishScheduler(
                 log("automatic shelf scan failed: ${error.message}")
                 val backoffMs = (SCAN_ERROR_BASE_DELAY_MS shl (consecutiveScanErrors - 1))
                     .coerceAtMost(SCAN_ERROR_MAX_DELAY_MS)
+                scanErrorUntilMs = now().toEpochMilli() + backoffMs
                 awaitWakeup(backoffMs)
             }
         }

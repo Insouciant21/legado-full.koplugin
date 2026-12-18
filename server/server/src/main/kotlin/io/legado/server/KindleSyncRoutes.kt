@@ -33,30 +33,44 @@ private const val KINDLE_WS_CLOSE_TOO_MANY: Short = 4429
 
 private val kindleWireJson = Json { encodeDefaults = true; explicitNulls = false; ignoreUnknownKeys = true }
 
-private fun ApplicationCall.isTrustedWebSocketOrigin(): Boolean {
-    val origin = request.headers[HttpHeaders.Origin]?.trim()?.takeIf { it.isNotEmpty() } ?: return true
+private fun ApplicationCall.isTrustedOrigin(
+    requireOrigin: Boolean,
+    trustProxyHeaders: Boolean,
+): Boolean {
+    val origin = request.headers[HttpHeaders.Origin]?.trim()?.takeIf { it.isNotEmpty() }
+    if (origin == null) return !requireOrigin
+
     val uri = runCatching { URI(origin) }.getOrNull() ?: return false
     val originScheme = uri.scheme?.lowercase() ?: return false
     if (originScheme != "http" && originScheme != "https") return false
     val originHost = uri.host?.lowercase() ?: return false
     val originPort = if (uri.port > 0) uri.port else if (originScheme == "https") 443 else 80
 
-    val hostHeader = request.headers["X-Forwarded-Host"]?.substringBefore(',')?.trim()?.takeIf { it.isNotEmpty() }
-        ?: request.headers[HttpHeaders.Host]?.trim()?.takeIf { it.isNotEmpty() }
-        ?: return false
-    val parsedHost = runCatching { URI("http://$hostHeader") }.getOrNull() ?: return false
-    val expectedHost = parsedHost.host?.lowercase() ?: return false
-    if (originHost != expectedHost) return false
+    val expectedScheme = (
+        if (trustProxyHeaders) {
+            request.headers["X-Forwarded-Proto"]?.substringBefore(',')?.trim()?.lowercase()
+                ?.takeIf { it == "http" || it == "https" }
+        } else {
+            null
+        }
+    ) ?: request.origin.scheme.lowercase().let { if (it == "https") "https" else "http" }
 
-    if (parsedHost.port > 0) {
-        return originPort == parsedHost.port
-    }
-    val forwardedProto = request.headers["X-Forwarded-Proto"]?.substringBefore(',')?.trim()?.lowercase()
-    return when (forwardedProto) {
-        "https" -> originPort == 443
-        "http" -> originPort == 80
-        else -> originPort == 80 || originPort == 443
-    }
+    val hostHeader = (
+        if (trustProxyHeaders) {
+            request.headers["X-Forwarded-Host"]?.substringBefore(',')?.trim()?.takeIf { it.isNotEmpty() }
+        } else {
+            null
+        }
+    ) ?: request.headers[HttpHeaders.Host]?.trim()?.takeIf { it.isNotEmpty() }
+        ?: return false
+
+    val parsedHost = runCatching { URI("$expectedScheme://$hostHeader") }.getOrNull() ?: return false
+    val expectedHost = parsedHost.host?.lowercase() ?: return false
+    val expectedPort = if (parsedHost.port > 0) parsedHost.port else if (expectedScheme == "https") 443 else 80
+
+    return originScheme == expectedScheme &&
+        originHost == expectedHost &&
+        originPort == expectedPort
 }
 
 private suspend inline fun <reified T> ApplicationCall.respondKindle(value: T, status: HttpStatusCode = HttpStatusCode.OK) {
@@ -114,10 +128,14 @@ fun Route.kindleSyncRoutes(
     service: KindleSyncService,
     autoPublish: KindleAutoPublishScheduler,
     realtimeHub: KindleRealtimeHub? = null,
+    trustProxyHeaders: Boolean = false,
 ) {
     route("/api/v1") {
         if (realtimeHub != null) {
             get("/kindle/snapshot") { call.kindleRequest {
+                if (!call.isTrustedOrigin(requireOrigin = false, trustProxyHeaders = trustProxyHeaders)) {
+                    throw KindleSyncException(403, "origin_forbidden", "来源不受信任")
+                }
                 call.requireKindleAdmin(auth)
                 call.response.header(HttpHeaders.CacheControl, "no-store")
                 val rawTopics = call.request.queryParameters["topics"]
@@ -135,13 +153,13 @@ fun Route.kindleSyncRoutes(
                     close(CloseReason(KINDLE_WS_CLOSE_UNAUTHORIZED, "请使用管理会话"))
                     return@webSocket
                 }
-                if (!call.isTrustedWebSocketOrigin()) {
+                if (!call.isTrustedOrigin(requireOrigin = true, trustProxyHeaders = trustProxyHeaders)) {
                     close(CloseReason(KINDLE_WS_CLOSE_FORBIDDEN, "来源不受信任"))
                     return@webSocket
                 }
                 val session = call.sessions.get<UserSession>()
-                val expectedCsrf = session?.let(auth::csrf)
-                if (session == null || expectedCsrf == null) {
+                val initialCsrf = session?.let(auth::csrf)
+                if (session == null || initialCsrf == null) {
                     close(CloseReason(KINDLE_WS_CLOSE_UNAUTHORIZED, "请先登录管理界面"))
                     return@webSocket
                 }
@@ -161,7 +179,7 @@ fun Route.kindleSyncRoutes(
                     close(CloseReason(KINDLE_WS_CLOSE_UNAUTHORIZED, "缺少订阅握手"))
                     return@webSocket
                 }
-                if (handshake.csrf.isNullOrBlank() || handshake.csrf != expectedCsrf) {
+                if (handshake.csrf.isNullOrBlank() || handshake.csrf != initialCsrf) {
                     close(CloseReason(KINDLE_WS_CLOSE_FORBIDDEN, "请求验证失败"))
                     return@webSocket
                 }
@@ -177,35 +195,66 @@ fun Route.kindleSyncRoutes(
                 }
 
                 val sendMutex = Mutex()
-                suspend fun sendEnvelope(envelope: KindleRealtimeEnvelope): Boolean {
+                suspend fun sendRawLocked(envelope: KindleRealtimeEnvelope): Boolean {
+                    if (subscription.isDisconnected()) return false
                     val text = kindleWireJson.encodeToString(envelope)
-                    return sendMutex.withLock {
-                        withTimeoutOrNull(KINDLE_WS_SEND_TIMEOUT_MS) {
-                            send(Frame.Text(text))
-                            true
-                        } ?: false
-                    }
+                    return withTimeoutOrNull(KINDLE_WS_SEND_TIMEOUT_MS) {
+                        send(Frame.Text(text))
+                        true
+                    } ?: false
                 }
 
                 try {
-                    val initial = realtimeHub.buildSnapshot(initialTopics, forceRefresh = false)
-                    if (!sendEnvelope(initial.envelope)) {
-                        close(CloseReason(CloseReason.Codes.GOING_AWAY, "发送超时"))
+                    // Re-verify session AFTER subscription registration so a concurrent logout
+                    // during the 5s handshake window can never slip past disconnectSession().
+                    val currentCsrf = auth.csrf(session)
+                    if (currentCsrf == null || currentCsrf != handshake.csrf || subscription.isDisconnected()) {
+                        close(CloseReason(KINDLE_WS_CLOSE_UNAUTHORIZED, "会话已失效"))
                         return@webSocket
                     }
-                    subscription.markSent(initial.topicRevisions)
+
+                    realtimeHub.ensureTopicsReady(initialTopics, forceRefresh = false)
+                    val initialSent = sendMutex.withLock {
+                        if (subscription.isDisconnected() || auth.csrf(session) != currentCsrf) {
+                            return@withLock false
+                        }
+                        val initial = realtimeHub.readCachedEnvelope("snapshot", initialTopics)
+                        val ok = sendRawLocked(initial.envelope)
+                        if (ok) {
+                            subscription.markSent(initial.topicRevisions)
+                        }
+                        ok
+                    }
+                    if (!initialSent) {
+                        val reason = if (subscription.isDisconnected() || auth.csrf(session) != currentCsrf) {
+                            CloseReason(KINDLE_WS_CLOSE_UNAUTHORIZED, "会话已失效")
+                        } else {
+                            CloseReason(CloseReason.Codes.GOING_AWAY, "发送超时")
+                        }
+                        close(reason)
+                        return@webSocket
+                    }
                     subscription.wakeups.trySend(Unit)
 
                     coroutineScope {
                         val sender = launch {
                             try {
                                 for (_signal in subscription.wakeups) {
-                                    val pending = realtimeHub.buildPendingUpdate(subscription) ?: continue
-                                    if (!sendEnvelope(pending.envelope)) {
-                                        runCatching { wsSession.close(CloseReason(CloseReason.Codes.GOING_AWAY, "发送超时")) }
+                                    val ok = sendMutex.withLock {
+                                        if (subscription.isDisconnected()) return@withLock false
+                                        val pending = realtimeHub.buildPendingUpdate(subscription) ?: return@withLock true
+                                        val sent = sendRawLocked(pending.envelope)
+                                        if (sent) {
+                                            subscription.markSent(pending.topicRevisions)
+                                        }
+                                        sent
+                                    }
+                                    if (!ok) {
+                                        if (!subscription.isDisconnected()) {
+                                            runCatching { wsSession.close(CloseReason(CloseReason.Codes.GOING_AWAY, "发送超时")) }
+                                        }
                                         break
                                     }
-                                    subscription.markSent(pending.topicRevisions)
                                 }
                             } catch (_: CancellationException) {
                                 // Normal disconnect
@@ -218,8 +267,8 @@ fun Route.kindleSyncRoutes(
                             try {
                                 while (isActive) {
                                     delay(KINDLE_WS_SESSION_CHECK_MS)
-                                    if (auth.csrf(session) != expectedCsrf) {
-                                        runCatching { wsSession.close(CloseReason(KINDLE_WS_CLOSE_UNAUTHORIZED, "会话已失效")) }
+                                    if (subscription.isDisconnected() || auth.csrf(session) != currentCsrf) {
+                                        subscription.markDisconnected(CloseReason(KINDLE_WS_CLOSE_UNAUTHORIZED, "会话已失效"))
                                         break
                                     }
                                 }
@@ -230,6 +279,7 @@ fun Route.kindleSyncRoutes(
 
                         try {
                             for (frame in incoming) {
+                                if (subscription.isDisconnected()) break
                                 if (frame !is Frame.Text) continue
                                 val raw = frame.readText()
                                 if (raw.length > KINDLE_WS_MAX_CLIENT_TEXT_BYTES) {
@@ -241,15 +291,19 @@ fun Route.kindleSyncRoutes(
                                 }.getOrNull() ?: continue
                                 when (msg.type) {
                                     "ping" -> {
-                                        if (!sendEnvelope(
+                                        val pongOk = sendMutex.withLock {
+                                            sendRawLocked(
                                                 KindleRealtimeEnvelope(
                                                     type = "pong",
                                                     epoch = realtimeHub.epoch,
                                                     revision = 0L,
                                                 ),
                                             )
-                                        ) {
-                                            close(CloseReason(CloseReason.Codes.GOING_AWAY, "发送超时"))
+                                        }
+                                        if (!pongOk) {
+                                            if (!subscription.isDisconnected()) {
+                                                close(CloseReason(CloseReason.Codes.GOING_AWAY, "发送超时"))
+                                            }
                                             break
                                         }
                                     }
@@ -258,24 +312,26 @@ fun Route.kindleSyncRoutes(
                                         val nextTopics = KindleRealtimeTopic.parseList(msg.topics)
                                         val addedTopics = nextTopics - prevTopics
                                         if (addedTopics.isNotEmpty()) {
-                                            val addedSnapshot = realtimeHub.buildSnapshot(addedTopics, forceRefresh = false)
+                                            realtimeHub.ensureTopicsReady(addedTopics, forceRefresh = false)
                                             val sent = sendMutex.withLock {
-                                                val text = kindleWireJson.encodeToString(addedSnapshot.envelope)
-                                                val ok = withTimeoutOrNull(KINDLE_WS_SEND_TIMEOUT_MS) {
-                                                    send(Frame.Text(text))
-                                                    true
-                                                } ?: false
+                                                if (subscription.isDisconnected()) return@withLock false
+                                                val addedSnapshot = realtimeHub.readCachedEnvelope("snapshot", addedTopics)
+                                                val ok = sendRawLocked(addedSnapshot.envelope)
                                                 if (ok) {
                                                     subscription.updateTopics(nextTopics, addedSnapshot.topicRevisions)
                                                 }
                                                 ok
                                             }
                                             if (!sent) {
-                                                close(CloseReason(CloseReason.Codes.GOING_AWAY, "发送超时"))
+                                                if (!subscription.isDisconnected()) {
+                                                    close(CloseReason(CloseReason.Codes.GOING_AWAY, "发送超时"))
+                                                }
                                                 break
                                             }
                                         } else {
-                                            subscription.updateTopics(nextTopics)
+                                            sendMutex.withLock {
+                                                subscription.updateTopics(nextTopics)
+                                            }
                                         }
                                         realtimeHub.ensureDirtyTopicsRefreshedFor(nextTopics)
                                     }

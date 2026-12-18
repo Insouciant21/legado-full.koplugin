@@ -261,7 +261,13 @@ fun Application.legadoApplication(
         authRoutes(auth) { sessionId ->
             kindleRealtimeHub.disconnectSession(sessionId, CloseReason(4401, "会话已退出"))
         }
-        kindleSyncRoutes(auth, kindleSync, kindleAutoPublish, kindleRealtimeHub)
+        kindleSyncRoutes(
+            auth,
+            kindleSync,
+            kindleAutoPublish,
+            kindleRealtimeHub,
+            trustProxyHeaders = config.trustProxyHeaders,
+        )
         apiRoutes(
             database, auth, runner, coverCache, subscriptions, bookCache,
             config.localBooksDirectory,

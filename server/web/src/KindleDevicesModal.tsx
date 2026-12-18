@@ -118,6 +118,7 @@ export function KindleDevicesModal({ onClose, mode = 'modal' }: Props) {
     autoStatus,
     loaded,
     connected,
+    authError,
     error: realtimeError,
     refresh,
   } = useKindleRealtime()
@@ -131,10 +132,10 @@ export function KindleDevicesModal({ onClose, mode = 'modal' }: Props) {
   const [copiedCode, setCopiedCode] = useState(false)
   const [activeTab, setActiveTab] = useState<KindleTab>('devices')
 
-  const devicesLoading = !loaded.devices
-  const conflictsLoading = !loaded.conflicts
-  const draftLoading = !loaded.draft
-  const autoStatusLoading = !loaded.auto
+  const devicesLoading = !loaded.devices && !authError
+  const conflictsLoading = !loaded.conflicts && !authError
+  const draftLoading = !loaded.draft && !authError
+  const autoStatusLoading = !loaded.auto && !authError
 
   const activeDevices = devices.filter(item => !item.revoked_at)
   const activeLoading = manualRefreshing || (
@@ -186,6 +187,10 @@ export function KindleDevicesModal({ onClose, mode = 'modal' }: Props) {
   }
 
   const refreshActiveTab = async () => {
+    if (authError) {
+      window.location.reload()
+      return
+    }
     setError('')
     setManualRefreshing(true)
     const topics: KindleRealtimeTopic[] = activeTab === 'devices'

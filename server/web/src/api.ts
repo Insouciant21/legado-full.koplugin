@@ -186,6 +186,7 @@ export type KindleRealtimeEnvelope = {
   type: 'snapshot' | 'update' | 'pong' | 'error'
   epoch: string
   revision: number
+  topic_revisions?: Partial<Record<KindleRealtimeTopic, number>>
   data?: KindleRealtimeData
   message?: string
 }

@@ -34,16 +34,15 @@ class Database(private val path: String) : Closeable, AutoCloseable {
     @Volatile private var isClosed = false
     private var _writeConnection: Connection? = null
     @Volatile private var kindleChangeListener: ((Set<KindleChangeSignal>) -> Unit)? = null
-    private val pendingKindleSignals = mutableSetOf<KindleChangeSignal>()
-    private var writeDepth = 0
+    private val pendingKindleSignalFrames = ArrayDeque<MutableSet<KindleChangeSignal>>()
 
     fun setKindleChangeListener(listener: ((Set<KindleChangeSignal>) -> Unit)?) {
         kindleChangeListener = listener
     }
 
     internal fun recordKindleChange(signal: KindleChangeSignal) {
-        if (writeLock.isHeldByCurrentThread) {
-            pendingKindleSignals.add(signal)
+        if (writeLock.isHeldByCurrentThread && pendingKindleSignalFrames.isNotEmpty()) {
+            pendingKindleSignalFrames.last().add(signal)
         } else {
             runCatching { kindleChangeListener?.invoke(setOf(signal)) }
         }
@@ -106,19 +105,21 @@ class Database(private val path: String) : Closeable, AutoCloseable {
         var signalsToEmit: Set<KindleChangeSignal> = emptySet()
         val result = writeLock.withLock {
             check(!isClosed) { "Database is closed" }
-            writeDepth++
+            val frame = mutableSetOf<KindleChangeSignal>()
+            pendingKindleSignalFrames.addLast(frame)
             var succeeded = false
             try {
                 val value = block(getWriteConnection())
                 succeeded = true
                 value
             } finally {
-                writeDepth--
-                if (writeDepth == 0) {
-                    if (succeeded && pendingKindleSignals.isNotEmpty()) {
-                        signalsToEmit = pendingKindleSignals.toSet()
+                val finished = pendingKindleSignalFrames.removeLast()
+                if (succeeded && finished.isNotEmpty()) {
+                    if (pendingKindleSignalFrames.isEmpty()) {
+                        signalsToEmit = finished
+                    } else {
+                        pendingKindleSignalFrames.last().addAll(finished)
                     }
-                    pendingKindleSignals.clear()
                 }
             }
         }
