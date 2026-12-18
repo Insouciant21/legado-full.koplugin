@@ -197,60 +197,6 @@ import kotlinx.serialization.Serializable
     val progress: KindleProgressPosition? = null,
 )
 
-@Serializable data class KindlePushDeliverySummary(
-    @SerialName("delivery_id") val deliveryId: String,
-    @SerialName("book_name") val bookName: String,
-    val format: String,
-    val state: String,
-    @SerialName("file_count") val fileCount: Int,
-    @SerialName("total_bytes") val totalBytes: Long,
-    @SerialName("target_count") val targetCount: Int,
-    @SerialName("delivered_count") val deliveredCount: Int,
-    @SerialName("pending_count") val pendingCount: Int = 0,
-    @SerialName("canceled_count") val canceledCount: Int = 0,
-    @SerialName("created_at") val createdAt: String,
-    @SerialName("updated_at") val updatedAt: String,
-)
-@Serializable data class KindlePushDeliveriesResponse(val deliveries: List<KindlePushDeliverySummary>)
-
-@Serializable data class KindleInboxFile(
-    @SerialName("file_id") val fileId: String,
-    @SerialName("file_name") val fileName: String,
-    @SerialName("content_type") val contentType: String,
-    val sha256: String,
-    @SerialName("size_bytes") val sizeBytes: Long,
-    val url: String,
-)
-@Serializable data class KindleInboxDelivery(
-    @SerialName("delivery_id") val deliveryId: String,
-    @SerialName("book_id") val bookId: String,
-    val title: String,
-    val author: String? = null,
-    val format: String,
-    @SerialName("created_at") val createdAt: String,
-    val files: List<KindleInboxFile>,
-)
-@Serializable data class KindleInboxResponse(
-    @SerialName("protocol_version") val protocolVersion: Int = 1,
-    @SerialName("from_cursor") val fromCursor: String? = null,
-    @SerialName("next_cursor") val nextCursor: String,
-    val reset: Boolean = false,
-    val deliveries: List<KindleInboxDelivery> = emptyList(),
-)
-@Serializable data class KindleInboxAckResult(
-    @SerialName("delivery_id") val deliveryId: String,
-    val status: String,
-    val error: String? = null,
-)
-@Serializable data class KindleInboxAckRequest(
-    val cursor: String,
-    val results: List<KindleInboxAckResult> = emptyList(),
-)
-@Serializable data class KindleInboxAckResponse(
-    val acked: Boolean = true,
-    val cursor: String,
-)
-
 @Serializable data class KindleEpubExport(
     @SerialName("book_id") val bookId: String,
     val title: String,

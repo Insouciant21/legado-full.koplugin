@@ -23,15 +23,11 @@ import java.nio.file.Path
 import java.nio.file.StandardCopyOption
 import java.security.MessageDigest
 import java.time.Instant
-import java.time.ZoneId
 import java.time.temporal.ChronoUnit
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.atomic.AtomicInteger
-import java.util.zip.CRC32
-import java.util.zip.ZipEntry
-import java.util.zip.ZipOutputStream
 
 class BookExportException(
     val status: Int,
@@ -62,7 +58,6 @@ class BookExportService(
     private val illustrationCache: IllustrationCache?,
     private val imageFetcher: MangaImageFetcher,
     private val directory: Path,
-    private val pushHandler: ((KindlePushExportInput) -> KindlePushEnqueueResult)? = null,
     private val now: () -> Instant = Instant::now,
     private val log: (String) -> Unit = {},
 ) {
@@ -82,8 +77,6 @@ class BookExportService(
         val scope: ExportScope?,
         val epubSize: Int,
         val charset: Charset,
-        val pushToKindle: Boolean,
-        val kindleDeviceIds: List<String>,
     )
 
     private data class JobState(
@@ -97,9 +90,6 @@ class BookExportService(
         var completedChapters: Int = 0,
         var failedChapters: Int = 0,
         var imageFailures: Int = 0,
-        var kindleDeliveryId: String? = null,
-        var kindlePushState: String? = null,
-        var kindlePushMessage: String? = null,
         var message: String = "等待导出",
         var artifacts: List<Artifact> = emptyList(),
         val createdAt: String,
@@ -115,33 +105,6 @@ class BookExportService(
         val sha256: String,
     )
 
-    private data class ImageAsset(
-        val entryName: String,
-        val mediaType: String,
-    )
-
-    private data class EpubResource(
-        val id: String,
-        val href: String,
-        val mediaType: String,
-        val bytes: ByteArray? = null,
-        val source: Path? = null,
-    )
-
-    private data class EpubChapterPage(
-        val index: Int,
-        val chapter: AcquiredChapter,
-    )
-
-    private data class AndroidEpubAssets(
-        val chapterTemplate: String,
-        val introTemplate: String,
-        val coverTemplate: String,
-        val mainCss: ByteArray,
-        val fontsCss: ByteArray,
-        val logo: ByteArray,
-    )
-
     private data class AcquiredChapter(
         val selectionIndex: Int,
         val chapterPosition: Int,
@@ -149,8 +112,7 @@ class BookExportService(
         val title: String,
         val bodyFile: Path,
         val missing: Boolean,
-        /** 正文内原始图片 URL → EPUB 资源路径；`null` 表示图片下载失败。 */
-        val imageEntries: Map<String, String?>,
+        val imageEntries: Map<String, ImageAsset?>,
     )
 
     private data class AcquisitionContext(
@@ -160,9 +122,7 @@ class BookExportService(
         val rules: List<ReplaceRule>,
         val useReplace: Boolean,
         val workspace: Path,
-        val imageAssets: ConcurrentHashMap<String, ImageAsset>,
-        val imageFailures: AtomicInteger,
-        val resolveImage: suspend (String, String?, Chapter) -> ImageAsset?,
+        val images: EpubImages,
     )
 
     private data class StartedJob(val jobId: String, val created: Boolean)
@@ -172,17 +132,6 @@ class BookExportService(
     private val jobs = LinkedHashMap<String, JobState>()
     private val activeByBook = HashMap<String, String>()
     private val jobGate = Semaphore(BOOK_CONCURRENCY)
-    private val androidEpubAssets by lazy {
-        AndroidEpubAssets(
-            chapterTemplate = resourceText("/epub/chapter.html"),
-            introTemplate = resourceText("/epub/intro.html"),
-            coverTemplate = resourceText("/epub/cover.html"),
-            mainCss = resourceBytes("/epub/main.css"),
-            fontsCss = resourceBytes("/epub/fonts.css"),
-            logo = resourceBytes("/epub/logo.png"),
-        )
-    }
-
     @Volatile
     private var stopped = false
 
@@ -269,9 +218,6 @@ class BookExportService(
         if (format == "txt" && !request.epubScope.isNullOrBlank()) {
             fail(400, "invalid_epub_scope", "章节范围仅适用于 EPUB 导出")
         }
-        if (request.pushToKindle && format != "epub") {
-            fail(400, "kindle_requires_epub", "Kindle 自动推送仅支持 EPUB")
-        }
         val charset = if (format == "txt") {
             try {
                 Charset.forName(request.charset.ifBlank { "UTF-8" })
@@ -296,8 +242,6 @@ class BookExportService(
             scope = exportScope,
             epubSize = request.epubSize,
             charset = charset,
-            pushToKindle = request.pushToKindle,
-            kindleDeviceIds = request.kindleDeviceIds.map(String::trim).filter(String::isNotEmpty).distinct(),
         )
     }
 
@@ -401,44 +345,11 @@ class BookExportService(
 
             Files.createDirectories(workspace.resolve("processed"))
             Files.createDirectories(workspace.resolve("Images"))
-            val imageAssets = ConcurrentHashMap<String, ImageAsset>()
-            val imageJobs = ConcurrentHashMap<String, Deferred<ImageAsset?>>()
-            val imageFailures = AtomicInteger(0)
             val contentFailures = ConcurrentLinkedQueue<Pair<String, String>>()
             val acquired = arrayOfNulls<AcquiredChapter>(selectedPositions.size)
 
-            coroutineScope {
-                val mediaHeaders = source?.let {
-                    runCatching { runner.mediaHeaders(it.json, item.sourceId) }
-                        .onFailure { error ->
-                            log("book export media headers failed: ${item.bookUrl.take(160)}, ${error.message}")
-                        }
-                        .getOrDefault(emptyMap())
-                }.orEmpty()
-                val imageDecoder = source?.let {
-                    runCatching {
-                        runner.imageDecoder(it.json, isCover = false, book = bookContext)
-                    }.getOrNull()
-                }
-                suspend fun resolveImage(url: String, referer: String?, chapter: Chapter): ImageAsset? {
-                    val deferred = imageJobs.computeIfAbsent(url) {
-                        async {
-                            fetchImage(
-                                url = url,
-                                referer = referer,
-                                item = item,
-                                workspace = workspace,
-                                mediaHeaders = mediaHeaders,
-                                decoder = imageDecoder,
-                                chapter = chapter,
-                            ).also { asset ->
-                                if (asset == null) imageFailures.incrementAndGet()
-                                else imageAssets[url] = asset
-                            }
-                        }
-                    }
-                    return deferred.await()
-                }
+            val imageFailures = coroutineScope {
+                val images = EpubImages(this, item, source?.json, bookContext, workspace)
                 val context = AcquisitionContext(
                     item = item,
                     source = source,
@@ -446,9 +357,7 @@ class BookExportService(
                     rules = rules,
                     useReplace = effectiveReplace,
                     workspace = workspace,
-                    imageAssets = imageAssets,
-                    imageFailures = imageFailures,
-                    resolveImage = ::resolveImage,
+                    images = images,
                 )
                 val gate = Semaphore(chapterConcurrency)
                 selectedPositions.withIndex().chunked(ACQUISITION_BATCH_SIZE).forEach { batch ->
@@ -466,7 +375,7 @@ class BookExportService(
                                 chapterFinished(
                                     jobId = jobId,
                                     success = !result.missing,
-                                    imageFailures = imageFailures.get(),
+                                    imageFailures = images.failures.get(),
                                 )
                                 result
                             }
@@ -475,6 +384,7 @@ class BookExportService(
                         acquired[result.selectionIndex] = result
                     }
                 }
+                images.failures.get()
             }
 
             database.persistBookVariables(bookContext)
@@ -494,17 +404,15 @@ class BookExportService(
             update(jobId) {
                 it.message = if (failed == 0) "正在生成导出文件" else "正文失败 $failed 章，正在生成带章节结构的导出文件"
                 it.failedChapters = failed
-                it.imageFailures = imageFailures.get()
+                it.imageFailures = imageFailures
                 it.updatedAt = now().toString()
             }
-            val cover = fetchCover(item, details, source, bookContext, workspace)
+            val cover = fetchCover(item, details, source?.json, bookContext, workspace)
             val bookMeta = BookMeta(
                 title = item.name,
                 author = formatBookAuthor(details?.author ?: item.author),
                 // fetchBookDetails 已按 Android BookInfo 规则处理简介，导出时不再二次改写。
                 intro = details?.intro.orEmpty(),
-                kind = details?.kind,
-                wordCount = details?.wordCount,
             )
             val artifacts = if (job.request.format == "txt") {
                 listOf(
@@ -524,51 +432,9 @@ class BookExportService(
                     bookMeta = bookMeta,
                     completed = completed,
                     cover = cover,
-                    imageAssets = imageAssets,
                     metadataDate = job.createdAt,
                     workspace = workspace,
                 )
-            }
-            val pushResult = if (!job.request.pushToKindle) {
-                null
-            } else if (failed > 0) {
-                KindlePushEnqueueResult(
-                    deliveryId = "",
-                    state = "skipped",
-                    message = "有 $failed 章正文失败，未自动推送到 Kindle",
-                )
-            } else {
-                runCatching {
-                    val handler = pushHandler ?: error("Kindle 推送服务未启用")
-                    handler(
-                        KindlePushExportInput(
-                            jobId = jobId,
-                            sourceId = item.sourceId,
-                            bookUrl = item.bookUrl,
-                            title = bookMeta.title,
-                            author = bookMeta.author,
-                            format = job.request.format,
-                            targetDeviceIds = job.request.kindleDeviceIds,
-                            files = artifacts.map { artifact ->
-                                KindlePushArtifactInput(
-                                    fileId = artifact.fileId,
-                                    fileName = artifact.fileName,
-                                    contentType = artifact.contentType,
-                                    sha256 = artifact.sha256,
-                                    sizeBytes = artifact.sizeBytes,
-                                    path = artifact.path,
-                                )
-                            },
-                        ),
-                    )
-                }.getOrElse { error ->
-                    log("kindle push enqueue failed: job=$jobId, error=${error.message}")
-                    KindlePushEnqueueResult(
-                        deliveryId = "",
-                        state = "failed",
-                        message = error.message ?: "加入 Kindle 投递失败",
-                    )
-                }
             }
             synchronized(lock) {
                 activeByBook.remove("${item.sourceId}\u0000${item.bookUrl}")
@@ -577,10 +443,7 @@ class BookExportService(
                     state.artifacts = artifacts
                     state.completedChapters = selectedPositions.size - failed
                     state.failedChapters = failed
-                    state.imageFailures = imageFailures.get()
-                    state.kindleDeliveryId = pushResult?.deliveryId?.takeIf { it.isNotBlank() }
-                    state.kindlePushState = pushResult?.state
-                    state.kindlePushMessage = pushResult?.message
+                    state.imageFailures = imageFailures
                     state.message = if (failed == 0) {
                         "导出完成"
                     } else {
@@ -742,48 +605,9 @@ class BookExportService(
             body = ""
         }
 
-        val urls = IllustrationMarkup.urlsIn(body).distinct()
-        if (urls.isNotEmpty()) {
-            illustrationCache?.let { cache ->
-                runCatching {
-                    cache.registerChapter(
-                        sourceId = context.item.sourceId,
-                        bookUrl = context.item.bookUrl,
-                        chapterUrl = chapter.url,
-                        chapterIndex = chapter.index,
-                        upstreamUrls = urls,
-                    )
-                }.onFailure {
-                    log("book export illustration registration failed: ${context.item.bookUrl}, ${it.message}")
-                }
-            }
-        }
-        val images: Map<String, String?> = coroutineScope {
-            urls.map { url ->
-                url to async {
-                    context.resolveImage(
-                        url,
-                        chapter.url.takeIf { it.startsWith("http://", true) || it.startsWith("https://", true) },
-                        chapter,
-                    )
-                }
-            }.associate { (url, result) ->
-                val asset = result.await()
-                url to asset?.entryName
-            }
-        }
+        val images = context.images.acquire(body, chapter)
         val bodyFile = context.workspace.resolve("processed/$selectionIndex.txt")
         Files.writeString(bodyFile, body, Charsets.UTF_8)
-        withContext(Dispatchers.IO) {
-            illustrationCache?.let { cache ->
-                urls.forEach { url ->
-                    val asset = context.imageAssets[url] ?: return@forEach
-                    val row = cache.getByKey(cache.urlHash(context.item.sourceId, url)) ?: return@forEach
-                    val file = cache.fileFor(row) ?: return@forEach
-                    runCatching { Files.copy(file, context.workspace.resolve(asset.entryName), StandardCopyOption.REPLACE_EXISTING) }
-                }
-            }
-        }
         return AcquiredChapter(
             selectionIndex = selectionIndex,
             chapterPosition = chapterPosition,
@@ -846,6 +670,85 @@ class BookExportService(
         return pattern.replaceFirst(content, "")
     }
 
+    private inner class EpubImages(
+        private val scope: CoroutineScope,
+        private val item: BookshelfItem,
+        sourceJson: String?,
+        bookContext: BookContext,
+        private val workspace: Path,
+    ) {
+        val failures = AtomicInteger(0)
+        private val jobs = ConcurrentHashMap<String, Deferred<ImageAsset?>>()
+        private val headers by lazy {
+            sourceJson?.let { runCatching { runner.mediaHeaders(it, item.sourceId) }.getOrNull() }.orEmpty()
+        }
+        private val decoder by lazy {
+            sourceJson?.let { runCatching { runner.imageDecoder(it, isCover = false, book = bookContext) }.getOrNull() }
+        }
+
+        suspend fun acquire(body: String, chapter: Chapter): Map<String, ImageAsset?> {
+            val urls = IllustrationMarkup.urlsIn(body).distinct()
+            if (urls.isEmpty()) return emptyMap()
+            runCatching {
+                illustrationCache?.registerChapter(item.sourceId, item.bookUrl, chapter.url, chapter.index, urls)
+            }.onFailure { log("book export illustration registration failed: ${it.message}") }
+            val referer = chapter.url.takeIf { IllustrationMarkup.isHttpUrl(it) }
+            return urls.associateWith { url ->
+                jobs.computeIfAbsent(url) {
+                    scope.async {
+                        val image = fetchImage(url, referer, item, workspace, headers, decoder, chapter)
+                        if (image == null) failures.incrementAndGet()
+                        image
+                    }
+                }
+            }.mapValues { it.value.await() }
+        }
+    }
+
+    internal suspend fun writePublishedEpub(
+        output: Path,
+        book: KindleBook,
+        sourceId: String,
+        bookUrl: String,
+        sourceJson: String?,
+        chapters: List<Chapter>,
+        previousIntro: String?,
+        readBody: (Int) -> String,
+    ): String? = coroutineScope {
+        val workspace = Files.createTempDirectory(directory, "publication-")
+        try {
+            Files.createDirectories(workspace.resolve("Images"))
+            val item = database.getBookshelf(sourceId, bookUrl)
+                ?: BookshelfItem(sourceId, bookUrl, book.title, book.author, bookUrl, lastReadAt = 0)
+            val context = database.bookContext(sourceId, bookUrl)
+            val details = if (sourceJson != null && previousIntro == null && !BookKind.isLocalRef(sourceId, bookUrl)) {
+                try {
+                    runner.details(sourceJson, bookUrl, context)
+                } catch (error: CancellationException) {
+                    throw error
+                } catch (error: Exception) {
+                    log("published EPUB details unavailable: ${book.bookId}, ${error.javaClass.simpleName}")
+                    null
+                }
+            } else null
+            val intro = details?.intro ?: previousIntro
+            val metadata = BookMeta(book.title, book.author.orEmpty(), intro.orEmpty())
+            val cover = fetchCover(item, details, sourceJson, context, workspace)
+            val images = EpubImages(this, item, sourceJson, context, workspace)
+            EpubWriter.write(
+                output, workspace, metadata, chapters, cover, now().truncatedTo(ChronoUnit.SECONDS).toString(),
+                kindleBookId = book.bookId,
+            ) { index ->
+                val body = readBody(index)
+                EpubBody(body, images.acquire(body, chapters[index]))
+            }
+            if (images.failures.get() > 0) log("published EPUB ${book.bookId}: ${images.failures.get()} missing illustration(s)")
+            intro
+        } finally {
+            deleteTree(workspace)
+        }
+    }
+
     private suspend fun fetchImage(
         url: String,
         referer: String?,
@@ -897,41 +800,23 @@ class BookExportService(
         bytes: ByteArray,
         contentType: String,
     ): ImageAsset {
-        val actualType = ImageBytes.detectImageContentType(bytes)
-            ?: contentType.substringBefore(';').takeIf { it.startsWith("image/") }
-            ?: "image/jpeg"
-        val entryName = expectedImageEntry(url)
-        Files.write(workspace.resolve(entryName), bytes)
-        return ImageAsset(entryName, epubMediaType(entryName, actualType))
-    }
-
-    /**
-     * Android epublib 的 `Resource(data, href)` 按 href 后缀确定媒体类型。
-     * 对它会识别的 EPUB 2 图片后缀沿用这一规则；服务端额外支持的格式继续使用魔数结果。
-     */
-    private fun epubMediaType(entryName: String, detectedType: String): String =
-        when (entryName.substringAfterLast('.', "").lowercase()) {
-            "jpg", "jpeg" -> "image/jpeg"
-            "png" -> "image/png"
-            "gif" -> "image/gif"
-            "svg" -> "image/svg+xml"
-            "webp" -> "image/webp"
-            else -> detectedType
+        val actualType = ImageBytes.detectImageContentType(bytes) ?: contentType.substringBefore(';')
+        val extension = when (actualType) {
+            "image/png" -> "png"
+            "image/webp" -> "webp"
+            "image/gif" -> "gif"
+            "image/bmp" -> "bmp"
+            else -> "jpg"
         }
-
-    private fun expectedImageEntry(url: String): String {
-        val path = runCatching { java.net.URI(url).path.orEmpty() }.getOrDefault(url.substringBefore('?'))
-        val suffix = path.substringAfterLast('.', "jpg")
-            .lowercase()
-            .takeIf { it.length in 2..5 && it.all(Char::isLetterOrDigit) }
-            ?: "jpg"
-        return "Images/${SourceFileStore.md5Encode16(url)}.$suffix"
+        val entryName = "Images/${SourceFileStore.md5Encode16(url)}.$extension"
+        Files.write(workspace.resolve(entryName), bytes)
+        return ImageAsset(entryName, actualType)
     }
 
     private fun fetchCover(
         item: BookshelfItem,
         details: BookDetails?,
-        source: SourceRecord?,
+        sourceJson: String?,
         bookContext: BookContext,
         workspace: Path,
     ): ImageAsset? {
@@ -952,11 +837,9 @@ class BookExportService(
             val cached = runCatching { coverCache.getIfCached(url, ref) }.getOrNull()
             coverBytes = bytesFromKey(cached?.key)
             if (coverBytes != null) break
-            val headers = source?.let { runner.mediaHeaders(it.json, item.sourceId) }.orEmpty()
-            val decoder = source?.let {
-                runCatching {
-                    runner.imageDecoder(it.json, isCover = true, book = bookContext)
-                }.getOrNull()
+            val headers = sourceJson?.let { runCatching { runner.mediaHeaders(it, item.sourceId) }.getOrNull() }.orEmpty()
+            val decoder = sourceJson?.let {
+                runCatching { runner.imageDecoder(it, isCover = true, book = bookContext) }.getOrNull()
             }
             val downloaded = runCatching {
                 coverCache.cache(url, ref, headers, decoder)
@@ -966,23 +849,12 @@ class BookExportService(
             coverBytes = bytesFromKey(downloaded?.key)
         }
         val (bytes, declaredType) = coverBytes ?: return null
-        ImageBytes.detectImageContentType(bytes)
-            ?: declaredType?.takeIf { it.startsWith("image/") }
-            ?: return null
-        // Android epublib 按资源 href 后缀推断 manifest 媒体类型；
-        // ExportBookService 固定使用 Images/cover.jpg，因此它是 JPEG。
+        val contentType = ImageBytes.detectImageContentType(bytes)
+            ?: declaredType?.takeIf { it.startsWith("image/") } ?: return null
         val entryName = "Images/cover.jpg"
         Files.write(workspace.resolve(entryName), bytes)
-        return ImageAsset(entryName, "image/jpeg")
+        return ImageAsset(entryName, contentType)
     }
-
-    private data class BookMeta(
-        val title: String,
-        val author: String,
-        val intro: String,
-        val kind: String?,
-        val wordCount: String?,
-    )
 
     private fun buildTxtArtifact(
         jobId: String,
@@ -1010,13 +882,12 @@ class BookExportService(
         return artifact("file-1", fileName, "text/plain; charset=${charset.name()}", output)
     }
 
-    private fun buildEpubArtifacts(
+    private suspend fun buildEpubArtifacts(
         jobId: String,
         request: ExportRequest,
         bookMeta: BookMeta,
         completed: List<AcquiredChapter>,
         cover: ImageAsset?,
-        imageAssets: Map<String, ImageAsset>,
         metadataDate: String,
         workspace: Path,
     ): List<Artifact> {
@@ -1030,320 +901,16 @@ class BookExportService(
             val indexSuffix = if (request.scope == null) "" else " [${index + 1}]"
             val fileName = exportFileName(bookMeta.title, bookMeta.author, "epub", indexSuffix)
             val output = directory.resolve("$jobId-${index + 1}.epub")
-            buildEpubFile(
-                output = output,
-                jobId = jobId,
-                request = request,
-                book = bookMeta,
-                chapters = chapters,
-                cover = cover,
-                imageAssets = imageAssets,
-                metadataDate = metadataDate,
-                workspace = workspace,
-            )
+            EpubWriter.write(
+                output, workspace, bookMeta, chapters.map { it.chapter.copy(title = it.title) }, cover, metadataDate,
+                hierarchy = request.scope == null,
+            ) { position ->
+                val chapter = chapters[position]
+                EpubBody(Files.readString(chapter.bodyFile), chapter.imageEntries)
+            }
             artifact("file-${index + 1}", fileName, "application/epub+zip", output)
         }
     }
-
-    private fun buildEpubFile(
-        output: Path,
-        jobId: String,
-        request: ExportRequest,
-        book: BookMeta,
-        chapters: List<AcquiredChapter>,
-        cover: ImageAsset?,
-        imageAssets: Map<String, ImageAsset>,
-        metadataDate: String,
-        workspace: Path,
-    ) {
-        val assets = androidEpubAssets
-        val identifier = UUID.randomUUID().toString()
-        val pages = chapters.mapIndexed { index, chapter -> EpubChapterPage(index, chapter) }
-        val usedImageEntries = chapters.flatMap { acquired ->
-            acquired.imageEntries.values.filterNotNull()
-        }.toSet()
-        val epubImages = imageAssets.values.filter { it.entryName in usedImageEntries }
-            .distinctBy { it.entryName }
-            .sortedBy { it.entryName }
-        val chapterHtml = pages.associate { page ->
-            page.index to renderChapter(
-                template = assets.chapterTemplate,
-                // Android 只用去掉锁图标的标题生成正文页；NCX 仍保留目录原标题。
-                title = page.chapter.title.replace(LOCK_ICON, ""),
-                body = Files.readString(page.chapter.bodyFile, Charsets.UTF_8),
-                imageEntries = page.chapter.imageEntries,
-            )
-        }
-        val coverPage = assets.coverTemplate
-            .replace("{name}", book.title)
-            .replace("{author}", book.author)
-            .replace("{kind}", book.kind.orEmpty())
-            .replace("{wordCount}", book.wordCount.orEmpty())
-            .replace("{intro}", "")
-        val introPage = assets.introTemplate
-            .replace("{name}", book.title)
-            .replace("{author}", book.author)
-            .replace("{kind}", book.kind.orEmpty())
-            .replace("{wordCount}", book.wordCount.orEmpty())
-            .replace("{intro}", androidFormatHtml(book.intro))
-        val coverPageId = if (cover == null) "cover" else "item_1"
-        val resources = mutableListOf<EpubResource>()
-        cover?.let {
-            resources += EpubResource(
-                id = "cover",
-                href = it.entryName,
-                mediaType = it.mediaType,
-                source = workspace.resolve(it.entryName),
-            )
-        }
-        resources += EpubResource(
-            id = coverPageId,
-            href = "Text/cover.html",
-            mediaType = "application/xhtml+xml",
-            bytes = coverPage.toByteArray(Charsets.UTF_8),
-        )
-        resources += EpubResource(
-            id = "fonts",
-            href = "Styles/fonts.css",
-            mediaType = "text/css",
-            bytes = assets.fontsCss,
-        )
-        resources += EpubResource(
-            id = "intro",
-            href = "Text/intro.html",
-            mediaType = "application/xhtml+xml",
-            bytes = introPage.toByteArray(Charsets.UTF_8),
-        )
-        resources += EpubResource(
-            id = "logo",
-            href = "Images/logo.png",
-            mediaType = "image/png",
-            bytes = assets.logo,
-        )
-        resources += EpubResource(
-            id = "main",
-            href = "Styles/main.css",
-            mediaType = "text/css",
-            bytes = assets.mainCss,
-        )
-        pages.forEach { page ->
-            resources += EpubResource(
-                id = "chapter_${page.index}",
-                href = "Text/chapter_${page.index}.html",
-                mediaType = "application/xhtml+xml",
-                bytes = chapterHtml.getValue(page.index).toByteArray(Charsets.UTF_8),
-            )
-        }
-        epubImages.forEach { image ->
-            val basename = image.entryName.substringAfterLast('/').substringBeforeLast('.')
-            resources += EpubResource(
-                id = if (basename.firstOrNull()?.isJavaIdentifierStart() == true) basename
-                else "image_$basename",
-                href = image.entryName,
-                mediaType = image.mediaType,
-                source = workspace.resolve(image.entryName),
-            )
-        }
-        val manifestResources = resources.sortedBy { it.id.lowercase() }
-        val manifest = buildString {
-            append("""  <item id="ncx" href="toc.ncx" media-type="application/x-dtbncx+xml"/>
-""")
-            manifestResources.forEach { resource ->
-                append("""  <item id="${xmlEscape(resource.id)}" href="${xmlEscape(resource.href)}" media-type="${xmlEscape(resource.mediaType)}"/>
-""")
-            }
-        }
-        val spine = buildString {
-            append("""  <itemref idref="$coverPageId"/>
-  <itemref idref="intro"/>
-""")
-            pages.forEach { page ->
-                append("""  <itemref idref="chapter_${page.index}"/>
-""")
-            }
-        }
-        val metadataDateValue = runCatching {
-            Instant.parse(metadataDate).atZone(ZoneId.systemDefault()).toLocalDate().toString()
-        }.getOrDefault(metadataDate.take(10))
-        val coverMetadata = if (cover == null) "" else """
-  <meta name="cover" content="cover"/>"""
-        val opf = """<?xml version="1.0" encoding="UTF-8"?>
-<package xmlns="http://www.idpf.org/2007/opf" version="2.0" unique-identifier="duokan-book-id">
- <metadata xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:opf="http://www.idpf.org/2007/opf">
-  <dc:identifier id="duokan-book-id" opf:scheme="UUID">${xmlEscape(identifier)}</dc:identifier>
-  <dc:title>${xmlEscape(book.title)}</dc:title>
-  <dc:description>${xmlEscape(book.intro)}</dc:description>
-  <dc:publisher>Legado</dc:publisher>
-  <dc:creator opf:role="aut" opf:file-as="${xmlEscape(book.author)}, ">${xmlEscape(" ${book.author}")}</dc:creator>
-  <dc:date>${xmlEscape(metadataDateValue)}</dc:date>
-  <dc:language>zh</dc:language>$coverMetadata
-  <meta name="generator" content="Ag2S EpubLib"/>
-  <meta name="duokan-body-font" content="DK-SONGTI"/>
- </metadata>
- <manifest>
-$manifest </manifest>
- <spine toc="ncx">
-$spine </spine>
- <guide>
-  <reference type="cover" title="cover" href="Text/cover.html"/>
- </guide>
-</package>
-"""
-        val ncx = buildNcx(
-            identifier = identifier,
-            bookTitle = book.title,
-            author = book.author,
-            pages = pages,
-            hierarchy = request.scope == null,
-        )
-        val container = """<?xml version="1.0" encoding="UTF-8"?>
-<container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
- <rootfiles>
-  <rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/>
- </rootfiles>
-</container>
-"""
-        val temporary = workspace.resolve("$jobId-${output.fileName}.tmp")
-        ZipOutputStream(Files.newOutputStream(temporary)).use { zip ->
-            fun entry(name: String, bytes: ByteArray, stored: Boolean = false) {
-                val value = ZipEntry(name).apply {
-                    time = 0
-                    method = if (stored) ZipEntry.STORED else ZipEntry.DEFLATED
-                    if (stored) {
-                        size = bytes.size.toLong()
-                        compressedSize = bytes.size.toLong()
-                        crc = CRC32().apply { update(bytes) }.value
-                    }
-                }
-                zip.putNextEntry(value)
-                zip.write(bytes)
-                zip.closeEntry()
-            }
-            fun resource(resource: EpubResource) {
-                zip.putNextEntry(ZipEntry("OEBPS/${resource.href}").apply { time = 0 })
-                when {
-                    resource.bytes != null -> zip.write(resource.bytes)
-                    resource.source != null -> Files.newInputStream(resource.source).use { it.transferTo(zip) }
-                    else -> error("EPUB resource has no content: ${resource.href}")
-                }
-                zip.closeEntry()
-            }
-            entry("mimetype", "application/epub+zip".toByteArray(Charsets.US_ASCII), stored = true)
-            entry("META-INF/container.xml", container.toByteArray(Charsets.UTF_8))
-            manifestResources.forEach(::resource)
-            entry("OEBPS/toc.ncx", ncx.toByteArray(Charsets.UTF_8))
-            entry("OEBPS/content.opf", opf.toByteArray(Charsets.UTF_8))
-        }
-        Files.move(temporary, output, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
-    }
-
-    private fun buildNcx(
-        identifier: String,
-        bookTitle: String,
-        author: String,
-        pages: List<EpubChapterPage>,
-        hierarchy: Boolean,
-    ): String {
-        var playOrder = 0
-        fun nextOrder(): Int = ++playOrder
-        fun leafNavPoint(title: String, href: String): String {
-            val order = nextOrder()
-            return """ <navPoint id="nav-point-$order" playOrder="$order" class="chapter"><navLabel><text>${xmlEscape(title)}</text></navLabel><content src="$href"/></navPoint>"""
-        }
-        fun chapterHref(page: EpubChapterPage): String = "Text/chapter_${page.index}.html"
-        val root = StringBuilder()
-        root.append(leafNavPoint("封面", "Text/cover.html")).append('\n')
-        root.append(leafNavPoint("内容简介", "Text/intro.html")).append('\n')
-        if (!hierarchy) {
-            pages.forEach { page ->
-                root.append(leafNavPoint(page.chapter.title, chapterHref(page))).append('\n')
-            }
-        } else {
-            var index = 0
-            while (index < pages.size) {
-                val page = pages[index]
-                if (!page.chapter.chapter.isVolume) {
-                    root.append(leafNavPoint(page.chapter.title, chapterHref(page))).append('\n')
-                    index++
-                    continue
-                }
-                val volumeOrder = nextOrder()
-                val children = StringBuilder()
-                var child = index + 1
-                while (child < pages.size && !pages[child].chapter.chapter.isVolume) {
-                    val value = pages[child]
-                    children.append("  ")
-                        .append(leafNavPoint(value.chapter.title, chapterHref(value)))
-                        .append('\n')
-                    child++
-                }
-                root.append(""" <navPoint id="nav-point-$volumeOrder" playOrder="$volumeOrder" class="chapter"><navLabel><text>${xmlEscape(page.chapter.title)}</text></navLabel><content src="${chapterHref(page)}"/>
-${children.toString().trimEnd()}
- </navPoint>""").append('\n')
-                index = child
-            }
-        }
-        val depth = if (hierarchy && pages.any { it.chapter.chapter.isVolume }) 2 else 1
-        return """<?xml version="1.0" encoding="UTF-8"?>
-<ncx xmlns="http://www.daisy.org/z3986/2005/ncx/" version="2005-1">
- <head>
-  <meta name="dtb:UUID" content="${xmlEscape(identifier)}"/>
-  <meta name="dtb:generator" content="Ag2S EpubLib"/>
-  <meta name="dtb:depth" content="$depth"/>
-  <meta name="dtb:totalPageCount" content="0"/>
-  <meta name="dtb:maxPageNumber" content="0"/>
- </head>
- <docTitle><text>${xmlEscape(bookTitle)}</text></docTitle>
- <docAuthor><text>${xmlEscape(author)}, </text></docAuthor>
- <navMap>
-${root.toString().trimEnd()}
- </navMap>
-</ncx>
-"""
-    }
-
-    private fun renderChapter(
-        template: String,
-        title: String,
-        body: String,
-        imageEntries: Map<String, String?>,
-    ): String {
-        var rewrittenBody = body
-        imageEntries.forEach { (source, entry) ->
-            rewrittenBody = rewrittenBody.replace(source, "../${entry ?: expectedImageEntry(source)}")
-        }
-        val originalTitle = title.ifBlank { "未命名章节" }
-        var renderedTitle = originalTitle.replaceFirst(Regex("\\s+"), "</span><br />")
-        if (renderedTitle.contains("</span>")) {
-            renderedTitle = "<span class=\"chapter-sequence-number\">$renderedTitle"
-        }
-        return template
-            .replace("{title}", renderedTitle)
-            .replace("{ori_title}", originalTitle)
-            .replace("{content}", androidFormatHtml(rewrittenBody))
-    }
-
-    /** Android `StringUtil.formatHtml`：逐行去首尾空白，图片独占行使用多看单图结构。 */
-    private fun androidFormatHtml(text: String): String = buildString {
-        text.replace("\r\n", "\n").split('\n').forEach { line ->
-            val value = line.trim()
-            if (value.isEmpty()) return@forEach
-            val standaloneImage = STANDALONE_IMAGE.matchEntire(value)
-            if (standaloneImage != null) {
-                append("<div class=\"duokan-image-single\"><img class=\"picture-80\" ")
-                    .append(standaloneImage.groupValues[1])
-                    .append("/></div>")
-            } else {
-                append("<p>").append(value).append("</p>")
-            }
-        }
-    }
-
-    private fun resourceBytes(path: String): ByteArray =
-        BookExportService::class.java.getResourceAsStream(path)?.use { it.readBytes() }
-            ?: fail(500, "epub_asset_missing", "EPUB 资源缺失：$path")
-
-    private fun resourceText(path: String): String = resourceBytes(path).toString(Charsets.UTF_8)
 
     private fun artifact(fileId: String, fileName: String, contentType: String, path: Path): Artifact =
         Artifact(
@@ -1406,9 +973,6 @@ ${root.toString().trimEnd()}
             sizeBytes = first?.sizeBytes,
             sha256 = first?.sha256,
             downloadUrl = first?.downloadUrl,
-            kindleDeliveryId = state.kindleDeliveryId,
-            kindlePushState = state.kindlePushState,
-            kindlePushMessage = state.kindlePushMessage,
             createdAt = state.createdAt,
             updatedAt = state.updatedAt,
         )
@@ -1461,26 +1025,6 @@ ${root.toString().trimEnd()}
         return value.substring(0, value.offsetByCodePoints(0, max))
     }
 
-    private fun xmlEscape(raw: String): String = buildString(raw.length + 16) {
-        var index = 0
-        while (index < raw.length) {
-            val codePoint = raw.codePointAt(index)
-            index += Character.charCount(codePoint)
-            val valid = codePoint == 0x09 || codePoint == 0x0A || codePoint == 0x0D ||
-                codePoint in 0x20..0xD7FF || codePoint in 0xE000..0xFFFD ||
-                codePoint in 0x10000..0x10FFFF
-            if (!valid) continue
-            when (codePoint) {
-                '&'.code -> append("&amp;")
-                '<'.code -> append("&lt;")
-                '>'.code -> append("&gt;")
-                '"'.code -> append("&quot;")
-                '\''.code -> append("&apos;")
-                else -> appendCodePoint(codePoint)
-            }
-        }
-    }
-
     private fun resetDirectory() {
         runCatching { deleteTree(directory) }
         Files.createDirectories(directory)
@@ -1517,10 +1061,8 @@ ${root.toString().trimEnd()}
         const val ANDROID_RETRY_DELAY_MS = 1_000L
         const val MISSING_CONTENT_MARKER = "null"
         const val MAX_FILENAME_LENGTH = 160
-        const val LOCK_ICON = "\uD83D\uDD12"
         val EXPORT_RETENTION = java.time.Duration.ofHours(24)
         val ACTIVE_OR_READY = setOf("queued", "running", "ready")
-        val STANDALONE_IMAGE = Regex("(?i)^<img\\s([^>]+)/?>$")
         val TITLE_LINE_BREAK = Regex("[\\r\\n]")
         val INVALID_FILENAME_CHAR = Regex("[\\\\/:*?\"<>|\\u0000-\\u001F]")
     }

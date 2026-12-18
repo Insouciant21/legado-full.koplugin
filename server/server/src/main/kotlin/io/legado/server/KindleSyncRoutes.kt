@@ -68,7 +68,6 @@ private fun ApplicationCall.requireKindleReaderOrAdmin(
 fun Route.kindleSyncRoutes(
     auth: AuthService,
     service: KindleSyncService,
-    pushService: KindlePushService,
     autoPublish: KindleAutoPublishScheduler,
 ) {
     route("/api/v1") {
@@ -91,35 +90,8 @@ fun Route.kindleSyncRoutes(
                 service.deleteRevoked(deviceId)
             } else {
                 service.revoke(deviceId)
-                pushService.cancelPendingForDevice(deviceId)
             }
             call.respond(HttpStatusCode.NoContent)
-        } }
-        get("/push/deliveries") { call.kindleRequest {
-            call.requireKindleAdmin(auth)
-            call.respondKindle(pushService.deliveries())
-        } }
-        get("/inbox") { call.kindleRequest {
-            val device = call.requireKindleDevice(service)
-            call.respondKindle(pushService.inbox(device, call.request.queryParameters["cursor"]))
-        } }
-        get("/inbox/files/{file_id}") { call.kindleRequest {
-            val device = call.requireKindleDevice(service)
-            val fileId = call.parameters["file_id"]
-                ?: throw KindleSyncException(400, "invalid_request", "缺少推送文件编号")
-            val (descriptor, path) = pushService.file(device, fileId)
-            call.respondFileRange(
-                file = path,
-                contentType = ContentType.parse(descriptor.contentType),
-                etag = descriptor.sha256,
-                cacheControl = "private, max-age=31536000, immutable",
-                strictRange = true,
-                honorIfRange = true,
-            )
-        } }
-        post("/inbox/ack") { call.kindleRequest {
-            val device = call.requireKindleDevice(service)
-            call.respondKindle(pushService.ack(device, call.receive<KindleInboxAckRequest>()))
         } }
         get("/draft") { call.kindleRequest {
             call.requireKindleAdmin(auth)

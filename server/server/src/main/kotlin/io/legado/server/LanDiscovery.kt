@@ -29,7 +29,6 @@ data class LanDiscoveryAnnouncement(
     @SerialName("probe") val probe: String? = null,
     val capabilities: List<String> = listOf(
         "kindle-sync-v1",
-        "kindle-inbox-v1",
         "kindle-progress-v1",
     ),
 )

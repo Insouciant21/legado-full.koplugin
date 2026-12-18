@@ -61,16 +61,6 @@ fun Application.legadoApplication(
         log = { message -> log.info(message) },
     )
     val auth = AuthService(database, config.secureCookies)
-    val kindleSync = KindleSyncService(
-        database,
-        config.coverCacheDirectory.resolveSibling("kindle_sync"),
-        serverId = lanDiscovery.serverId,
-    )
-    val kindlePush = KindlePushService(
-        database = database,
-        kindleSync = kindleSync,
-        directory = config.coverCacheDirectory.resolveSibling("kindle_push"),
-    ) { message -> log.info(message) }
     val subscriptions = SubscriptionService(database) { message -> log.info(message) }
     val browserRuntime = BrowserRuntime(database)
     val runner = RuleRunner(
@@ -98,14 +88,6 @@ fun Application.legadoApplication(
         onCacheQueued = bookCache::wakeAutomaticQueue,
         log = { message -> log.info(message) },
     )
-    val kindleUpdates = KindleUpdateScheduler(kindleSync, runner, bookCache) { message -> log.info(message) }
-    val kindleAutoPublish = KindleAutoPublishScheduler(
-        service = kindleSync,
-        database = database,
-        enabled = config.kindleAutoPublishEnabled,
-        debounceMs = config.kindleAutoPublishDebounceMs,
-        afterPublish = { kindleUpdates.refreshDueNow() },
-    ) { message -> log.info(message) }
     // 封面缓存带库：文件名是 `书名 (书哈希).扩展名`，`file_path` 就是索引里那一列
     // （拿不到库时只能按 key 命名/定位，那是上传接口等"还不知道属于哪本书"的场景）。
     val coverCache = CoverCache(config.coverCacheDirectory, database = database)
@@ -116,9 +98,22 @@ fun Application.legadoApplication(
         illustrationCache = illustrationCache,
         imageFetcher = imageFetcher,
         directory = config.coverCacheDirectory.resolveSibling("book_exports"),
-        pushHandler = { input -> kindlePush.enqueue(input) },
         log = { message -> log.info(message) },
     )
+    val kindleSync = KindleSyncService(
+        database,
+        config.coverCacheDirectory.resolveSibling("kindle_sync"),
+        serverId = lanDiscovery.serverId,
+        bookExport = bookExport,
+    )
+    val kindleUpdates = KindleUpdateScheduler(kindleSync, runner, bookCache) { message -> log.info(message) }
+    val kindleAutoPublish = KindleAutoPublishScheduler(
+        service = kindleSync,
+        database = database,
+        enabled = config.kindleAutoPublishEnabled,
+        debounceMs = config.kindleAutoPublishDebounceMs,
+        afterPublish = { kindleUpdates.refreshDueNow() },
+    ) { message -> log.info(message) }
     // WebDAV 存储区在多个地方用到（WebDAV 服务端 + 「从 WebDAV 导入书籍」+ 定时备份导出），
     // 因此在这里先建好，保证几边看到的是同一个根目录。
     val webDavStorage = WebDavStorage(config.webDavDirectory)
@@ -247,7 +242,7 @@ fun Application.legadoApplication(
             environment.monitor.subscribe(ApplicationStopped) { audioGcJob.cancel() }
         }
         authRoutes(auth)
-        kindleSyncRoutes(auth, kindleSync, kindlePush, kindleAutoPublish)
+        kindleSyncRoutes(auth, kindleSync, kindleAutoPublish)
         apiRoutes(
             database, auth, runner, coverCache, subscriptions, bookCache,
             config.localBooksDirectory,
