@@ -145,6 +145,7 @@ export function KindleDevicesModal({ onClose, mode = 'modal' }: Props) {
     }
     setPairing(null)
     setCopiedCode(false)
+    setBusy(prev => (prev === 'pair' ? '' : prev))
   }
 
   useEffect(() => {

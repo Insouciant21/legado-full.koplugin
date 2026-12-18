@@ -249,6 +249,7 @@ fun Route.kindleSyncRoutes(
                         return@webSocket
                     }
                     subscription.wakeups.trySend(Unit)
+                    realtimeHub.ensureDirtyTopicsRefreshedFor(initialTopics)
 
                     coroutineScope {
                         val sender = launch {
