@@ -1,5 +1,3 @@
-import { Loader } from '@mantine/core'
-
 export interface ButtonSpinnerProps {
   size?: number | 'sm' | 'md' | 'lg'
   className?: string
@@ -7,19 +5,18 @@ export interface ButtonSpinnerProps {
 }
 
 const PRESET_SIZE: Record<'sm' | 'md' | 'lg', number> = {
-  sm: 12,
-  md: 14,
-  lg: 18,
+  sm: 14,
+  md: 16,
+  lg: 20,
 }
 
 export function ButtonSpinner({ size = 'md', className = '', label = 'loading' }: ButtonSpinnerProps) {
   const px = typeof size === 'number' ? size : PRESET_SIZE[size]
   return (
-    <Loader
-      size={px}
-      color="currentColor"
+    <mdui-circular-progress
       className={className || undefined}
       aria-label={label}
+      style={{ width: px, height: px, flexShrink: 0 }}
     />
   )
 }

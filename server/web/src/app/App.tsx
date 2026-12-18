@@ -1,6 +1,7 @@
 import { lazy, Suspense, useEffect, useState } from 'react'
 import { MantineProvider } from '@mantine/core'
 import { useTranslation } from 'react-i18next'
+import '../ui/mduiBoot'
 import { api, BookDetails, BookshelfItem, Chapter, setCsrfToken, SourceSummary } from '../api'
 import { AppHeader } from '../AppHeader'
 import { pageFromPath, pathForPage, type AppPage } from '../appRoutes'

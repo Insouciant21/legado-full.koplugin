@@ -1,23 +1,4 @@
-import { useState } from 'react'
-import {
-  Alert,
-  Badge,
-  Button,
-  Code,
-  Divider,
-  FileButton,
-  Group,
-  Modal,
-  Paper,
-  PasswordInput,
-  ScrollArea,
-  SimpleGrid,
-  Stack,
-  Tabs,
-  Text,
-  TextInput,
-  ThemeIcon,
-} from '@mantine/core'
+import { useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import {
   api,
@@ -26,6 +7,15 @@ import {
   type ExternalWebDavConfig,
 } from './api'
 import { Icon } from './icons'
+import {
+  M3Alert,
+  M3Button,
+  M3Card,
+  M3Dialog,
+  M3Tabs,
+  M3Tag,
+  M3TextField,
+} from './ui/m3'
 
 type Props = {
   theme: string
@@ -86,6 +76,7 @@ export function ConfigImportModal({ onClose, onImported }: Props) {
   const [busy, setBusy] = useState('')
   const [error, setError] = useState('')
   const [summary, setSummary] = useState<BackupImportSummary | null>(null)
+  const fileInputRef = useRef<HTMLInputElement>(null)
 
   const updateConnection = (patch: Partial<ExternalWebDavConfig>) => {
     setConnection(previous => {
@@ -97,7 +88,7 @@ export function ConfigImportModal({ onClose, onImported }: Props) {
           directory: next.directory,
         }))
       } catch {
-        // Private browsing can reject storage without preventing the import.
+        // ignore
       }
       return next
     })
@@ -111,24 +102,21 @@ export function ConfigImportModal({ onClose, onImported }: Props) {
 
   const importFile = async () => {
     if (!selectedFile) {
-      setError(t('webdav.chooseZipFirst', '请先选择备份 ZIP'))
+      setError('请先选择备份 ZIP')
       return
     }
     if (selectedFile.size > MAX_ZIP_BYTES) {
-      setError(t('webdav.zipTooLarge', '备份 ZIP 超过 256 MiB'))
+      setError('备份 ZIP 超过 256 MiB')
       return
     }
-    if (!window.confirm(t('webdav.confirmFileImport', {
-      name: selectedFile.name,
-      defaultValue: `导入“${selectedFile.name}”中的 Android 配置吗？现有数据会按 Android 的合并规则更新。`,
-    }))) return
+    if (!window.confirm(`导入“${selectedFile.name}”中的 Android 配置吗？现有数据会按合并规则更新。`)) return
     setBusy('file')
     setSummary(null)
     setError('')
     try {
       finishImport(await api.importBackupFile(selectedFile))
     } catch (importError) {
-      setError(errorMessage(importError, t('webdav.backupImportFailed', '备份导入失败')))
+      setError(errorMessage(importError, '备份导入失败'))
     } finally {
       setBusy('')
     }
@@ -136,7 +124,7 @@ export function ConfigImportModal({ onClose, onImported }: Props) {
 
   const loadRemoteFiles = async () => {
     if (!connection.url.trim()) {
-      setError(t('webdav.urlRequired', '请填写 WebDAV 地址'))
+      setError('请填写 WebDAV 地址')
       return
     }
     setBusy('list')
@@ -149,243 +137,202 @@ export function ConfigImportModal({ onClose, onImported }: Props) {
     } catch (listError) {
       setFiles([])
       setRootUrl('')
-      setError(errorMessage(listError, t('webdav.readStatusFailed', '读取 WebDAV 失败')))
+      setError(errorMessage(listError, '读取 WebDAV 失败'))
     } finally {
       setBusy('')
     }
   }
 
   const importRemoteFile = async (file: ExternalWebDavBackup) => {
-    if (!window.confirm(t('webdav.confirmRemoteImport', {
-      name: file.name,
-      defaultValue: `从 WebDAV 导入“${file.name}”吗？现有数据会按 Android 的合并规则更新。`,
-    }))) return
+    if (!window.confirm(`从 WebDAV 导入“${file.name}”吗？现有数据会按合并规则更新。`)) return
     setBusy(file.href)
     setSummary(null)
     setError('')
     try {
       finishImport(await api.importExternalWebDavBackup(connection, file.href))
     } catch (importError) {
-      setError(errorMessage(importError, t('webdav.backupImportFailed', '备份导入失败')))
+      setError(errorMessage(importError, '备份导入失败'))
     } finally {
       setBusy('')
     }
   }
 
   return (
-    <Modal
-      opened
+    <M3Dialog
+      open
       onClose={onClose}
       size="lg"
-      title={
-        <Stack gap={2}>
-          <Text fw={700} size="lg">{t('header.webdavTitle', 'Android 备份导入')}</Text>
-          <Text size="xs" c="dimmed">
-            {t('webdav.importIntro', '从本地 ZIP 或任意外部 WebDAV 恢复书源、规则、书架、进度、分组和书签。')}
-          </Text>
-        </Stack>
+      headline={t('header.webdavTitle', 'Android 备份导入')}
+      actions={
+        <M3Button variant="outlined" tone="neutral" onClick={onClose}>
+          关闭
+        </M3Button>
       }
     >
-      <Stack gap="md">
-        <Tabs
+      <div className="m3-stack" style={{ gap: 14 }}>
+        <M3Tabs
           value={mode}
           onChange={value => {
             setMode((value as Mode) || 'file')
             setError('')
             setSummary(null)
           }}
-        >
-          <Tabs.List>
-            <Tabs.Tab value="file" leftSection={<Icon name="importFile" size={15} />}>
-              {t('webdav.localZip', '本地 ZIP')}
-            </Tabs.Tab>
-            <Tabs.Tab value="webdav" leftSection={<Icon name="cloudDownload" size={15} />}>
-              {t('webdav.externalWebdav', '外部 WebDAV')}
-            </Tabs.Tab>
-          </Tabs.List>
+          tabs={[
+            { value: 'file', label: '本地 ZIP', icon: <Icon name="importFile" size={15} /> },
+            { value: 'webdav', label: '外部 WebDAV', icon: <Icon name="cloudDownload" size={15} /> },
+          ]}
+        />
 
-          <Alert mt="md" variant="light" color="brand" icon={<Icon name="bookOpen" size={16} />}>
-            {t('webdav.supportedData', '当前会导入：书源及分组、替换规则、在线书架、阅读进度、书架分组和书签。手机本机文件会被跳过。')}
-          </Alert>
-
-          <Tabs.Panel value="file" pt="md">
-            <Stack gap="md">
-              <Paper p="md" style={{ background: 'var(--surface-muted)' }}>
-                <Group justify="space-between" wrap="nowrap" gap="md">
-                  <Group gap="sm" wrap="nowrap" style={{ minWidth: 0 }}>
-                    <ThemeIcon size="lg" variant="light" color="brand">
-                      <Icon name="file" size={18} />
-                    </ThemeIcon>
-                    <Stack gap={2} style={{ minWidth: 0 }}>
-                      <Text size="sm" fw={600} truncate>
-                        {selectedFile?.name ?? t('webdav.chooseZip', '选择一个 Android 备份 ZIP')}
-                      </Text>
-                      <Text size="xs" c="dimmed">
-                        {selectedFile
-                          ? `${formatBytes(selectedFile.size)} · ${t('webdav.readyToImport', '可以导入')}`
-                          : t('webdav.zipOnlyWarning', '只支持上传 Android Legado 备份 ZIP。')}
-                      </Text>
-                    </Stack>
-                  </Group>
-                  <FileButton
-                    accept=".zip,application/zip,application/x-zip-compressed"
-                    disabled={Boolean(busy)}
-                    onChange={file => {
-                      setSelectedFile(file)
-                      setError('')
-                      setSummary(null)
-                    }}
-                  >
-                    {props => (
-                      <Button {...props} variant="default" leftSection={<Icon name="upload" size={15} />}>
-                        {t('webdav.chooseFile', '选择文件')}
-                      </Button>
-                    )}
-                  </FileButton>
-                </Group>
-              </Paper>
-              <Button
-                fullWidth
-                loading={busy === 'file'}
-                disabled={!selectedFile || Boolean(busy)}
-                leftSection={<Icon name="importFile" size={16} />}
-                onClick={() => void importFile()}
-              >
-                {busy === 'file' ? t('webdav.importing', '导入中…') : t('webdav.startImport', '开始导入')}
-              </Button>
-            </Stack>
-          </Tabs.Panel>
-
-          <Tabs.Panel value="webdav" pt="md">
-            <Stack gap="sm">
-              <TextInput
-                label={t('webdav.url', 'WebDAV 地址')}
-                type="url"
-                value={connection.url}
-                placeholder="https://dav.jianguoyun.com/dav/"
-                onChange={event => updateConnection({ url: event.target.value })}
-              />
-              <SimpleGrid cols={{ base: 1, sm: 2 }} spacing="sm">
-                <TextInput
-                  label={t('webdav.username', '用户名')}
-                  autoComplete="username"
-                  value={connection.username}
-                  onChange={event => updateConnection({ username: event.target.value })}
-                />
-                <PasswordInput
-                  label={t('webdav.password', '密码')}
-                  autoComplete="current-password"
-                  value={connection.password}
-                  onChange={event => updateConnection({ password: event.target.value })}
-                />
-              </SimpleGrid>
-              <TextInput
-                label={t('webdav.directory', '子目录')}
-                value={connection.directory}
-                placeholder="legado"
-                onChange={event => updateConnection({ directory: event.target.value })}
-              />
-              <Text size="xs" c="dimmed">
-                {t('webdav.credentialNote', 'WebDAV 密码只用于本次请求，不会保存到服务器；地址、用户名和子目录会保存在当前浏览器。')}
-              </Text>
-              <Button
-                fullWidth
-                loading={busy === 'list'}
+        {mode === 'file' ? (
+          <div className="m3-stack" style={{ gap: 12 }}>
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept=".zip,application/zip,application/x-zip-compressed"
+              style={{ display: 'none' }}
+              onChange={e => {
+                const file = e.target.files?.[0] ?? null
+                setSelectedFile(file)
+                setError('')
+                setSummary(null)
+              }}
+            />
+            <div className="m3-surface-box m3-between" style={{ flexWrap: 'wrap' }}>
+              <div className="m3-row" style={{ gap: 10, flex: 1 }}>
+                <Icon name="file" size={20} />
+                <div className="m3-stack" style={{ gap: 2 }}>
+                  <span className="m3-title-sm m3-truncate">
+                    {selectedFile?.name ?? '选择 Android 备份 ZIP'}
+                  </span>
+                  {selectedFile && <span className="m3-body-xs m3-muted">{formatBytes(selectedFile.size)}</span>}
+                </div>
+              </div>
+              <M3Button
+                size="sm"
+                variant="outlined"
+                tone="neutral"
                 disabled={Boolean(busy)}
-                leftSection={<Icon name="refresh" size={15} />}
-                onClick={() => void loadRemoteFiles()}
+                icon={<Icon name="upload" size={15} />}
+                onClick={() => fileInputRef.current?.click()}
               >
-                {busy === 'list' ? t('webdav.loadingDirectory', '正在读取备份目录…') : t('webdav.readBackups', '读取备份列表')}
-              </Button>
-              {rootUrl && (
-                <Group gap="xs" wrap="nowrap">
-                  <Text size="xs" c="dimmed">{t('webdav.scanningDirectory', '扫描目录')}：</Text>
-                  <Code style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>{rootUrl}</Code>
-                </Group>
-              )}
-              {(files.length > 0 || rootUrl) && (
-                <ScrollArea mah={220}>
-                  <Stack gap="xs">
-                    {files.map(file => (
-                      <Paper key={file.href} p="xs">
-                        <Group justify="space-between" wrap="nowrap" gap="sm">
-                          <Group gap="xs" wrap="nowrap" style={{ minWidth: 0 }}>
-                            <ThemeIcon variant="light" color="brand" size="md">
-                              <Icon name="file" size={15} />
-                            </ThemeIcon>
-                            <Stack gap={1} style={{ minWidth: 0 }}>
-                              <Text size="sm" fw={600} truncate title={file.name}>{file.name}</Text>
-                              <Text size="xs" c="dimmed">
-                                {formatBytes(file.size)}{file.modifiedAt ? ` · ${formatDate(file.modifiedAt)}` : ''}
-                              </Text>
-                            </Stack>
-                          </Group>
-                          <Button
-                            size="xs"
-                            variant="light"
-                            loading={busy === file.href}
-                            disabled={Boolean(busy)}
-                            leftSection={<Icon name="importFile" size={14} />}
-                            onClick={() => void importRemoteFile(file)}
-                          >
-                            {busy === file.href ? t('webdav.importing', '导入中…') : t('common.import', '导入')}
-                          </Button>
-                        </Group>
-                      </Paper>
-                    ))}
-                    {rootUrl && files.length === 0 && (
-                      <Text size="sm" c="dimmed" ta="center" py="md">
-                        {t('webdav.noBackups', '该目录下没有 backup 开头的 ZIP 备份。')}
-                      </Text>
-                    )}
-                  </Stack>
-                </ScrollArea>
-              )}
-            </Stack>
-          </Tabs.Panel>
-        </Tabs>
+                选择文件
+              </M3Button>
+            </div>
+
+            <M3Button
+              fullWidth
+              variant="filled"
+              loading={busy === 'file'}
+              disabled={!selectedFile || Boolean(busy)}
+              icon={<Icon name="importFile" size={16} />}
+              onClick={() => void importFile()}
+            >
+              {busy === 'file' ? '导入中…' : '开始导入'}
+            </M3Button>
+          </div>
+        ) : (
+          <div className="m3-stack" style={{ gap: 12 }}>
+            <M3TextField
+              label="WebDAV 地址"
+              type="url"
+              value={connection.url}
+              placeholder="https://dav.jianguoyun.com/dav/"
+              onChange={url => updateConnection({ url })}
+            />
+            <div className="m3-grid-2">
+              <M3TextField
+                label="用户名"
+                autoComplete="username"
+                value={connection.username}
+                onChange={username => updateConnection({ username })}
+              />
+              <M3TextField
+                label="密码"
+                type="password"
+                togglePassword
+                autoComplete="current-password"
+                value={connection.password}
+                onChange={password => updateConnection({ password })}
+              />
+            </div>
+            <M3TextField
+              label="子目录"
+              value={connection.directory}
+              placeholder="legado"
+              onChange={directory => updateConnection({ directory })}
+            />
+
+            <M3Button
+              fullWidth
+              variant="filled"
+              loading={busy === 'list'}
+              disabled={Boolean(busy)}
+              icon={<Icon name="refresh" size={15} />}
+              onClick={() => void loadRemoteFiles()}
+            >
+              {busy === 'list' ? '读取中…' : '读取备份列表'}
+            </M3Button>
+
+            {rootUrl && (
+              <div className="m3-row" style={{ gap: 6 }}>
+                <span className="m3-body-xs m3-muted">目录：</span>
+                <span className="m3-body-xs m3-mono m3-truncate">{rootUrl}</span>
+              </div>
+            )}
+
+            {(files.length > 0 || rootUrl) && (
+              <div className="m3-stack" style={{ gap: 8, maxHeight: 220, overflowY: 'auto' }}>
+                {files.map(file => (
+                  <M3Card key={file.href} variant="outlined" style={{ padding: '10px 12px' }}>
+                    <div className="m3-between">
+                      <div className="m3-stack" style={{ gap: 2, flex: 1 }}>
+                        <span className="m3-title-sm m3-truncate">{file.name}</span>
+                        <span className="m3-body-xs m3-muted">
+                          {formatBytes(file.size)}{file.modifiedAt ? ` · ${formatDate(file.modifiedAt)}` : ''}
+                        </span>
+                      </div>
+                      <M3Button
+                        size="xs"
+                        variant="tonal"
+                        loading={busy === file.href}
+                        disabled={Boolean(busy)}
+                        icon={<Icon name="importFile" size={14} />}
+                        onClick={() => void importRemoteFile(file)}
+                      >
+                        {busy === file.href ? '导入中…' : '导入'}
+                      </M3Button>
+                    </div>
+                  </M3Card>
+                ))}
+                {rootUrl && files.length === 0 && (
+                  <div className="m3-body-sm m3-muted" style={{ textAlign: 'center', padding: '16px 0' }}>
+                    该目录下没有 backup 开头的 ZIP 备份
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+        )}
 
         {error && (
-          <Alert color="red" variant="light" icon={<Icon name="alert" size={16} />}>
+          <M3Alert tone="error" icon={<Icon name="alert" size={18} />}>
             {error}
-          </Alert>
+          </M3Alert>
         )}
 
         {summary && (
-          <Paper p="md" style={{ background: 'var(--success-soft)', borderColor: 'var(--success)' }}>
-            <Stack gap="xs">
-              <Group gap="xs">
-                <ThemeIcon color="teal" variant="filled" size="sm" radius="xl">
-                  <Icon name="check" size={12} />
-                </ThemeIcon>
-                <Text size="sm" fw={700}>{t('webdav.importComplete', '配置导入完成')}</Text>
-                <Text size="xs" c="dimmed">{t('webdav.importCompleteHint', '书源、书架和分组已在后台刷新。')}</Text>
-              </Group>
-              <Group gap="xs" wrap="wrap">
-                <Badge variant="white" color="dark">{t('webdav.sourcesCount', '书源')} {summary.sources + summary.sourcesUpdated}</Badge>
-                <Badge variant="white" color="dark">{t('webdav.rulesCount', '替换规则')} {summary.rules + summary.rulesUpdated}</Badge>
-                <Badge variant="white" color="dark">{t('webdav.booksCount', '书籍')} {summary.books + summary.booksUpdated}</Badge>
-                <Badge variant="white" color="dark">{t('webdav.progressCount', '阅读进度')} {summary.progress}</Badge>
-                <Badge variant="white" color="dark">{t('webdav.bookmarksCount', '书签')} {summary.bookmarks}</Badge>
-                <Badge variant="white" color="gray">{t('webdav.skippedLocalCount', '跳过本机书')} {summary.skippedLocal}</Badge>
-              </Group>
-              {(summary.coversQueued > 0 || summary.coversFailed > 0) && (
-                <Text size="xs" c="dimmed">
-                  {summary.coversQueued > 0 && t('webdav.coversQueued', '{{count}} 本书的封面已转入后台补抓。', { count: summary.coversQueued })}
-                  {summary.coversFailed > 0 && t('webdav.coversFailed', ' {{count}} 张封面补抓失败，不影响阅读。', { count: summary.coversFailed })}
-                </Text>
-              )}
-            </Stack>
-          </Paper>
+          <M3Alert tone="success" icon={<Icon name="checkCircle" size={18} />} title="导入完成">
+            <div className="m3-row-wrap" style={{ marginTop: 6, gap: 6 }}>
+              <M3Tag tone="primary">书源 {summary.sources + summary.sourcesUpdated}</M3Tag>
+              <M3Tag tone="neutral">替换规则 {summary.rules + summary.rulesUpdated}</M3Tag>
+              <M3Tag tone="success">书籍 {summary.books + summary.booksUpdated}</M3Tag>
+              <M3Tag tone="neutral">进度 {summary.progress}</M3Tag>
+              <M3Tag tone="neutral">书签 {summary.bookmarks}</M3Tag>
+              {summary.skippedLocal > 0 && <M3Tag tone="warning">跳过本地 {summary.skippedLocal}</M3Tag>}
+            </div>
+          </M3Alert>
         )}
-
-        <Divider />
-
-        <Group justify="space-between" gap="xs">
-          <Text size="xs" c="dimmed">{t('webdav.safeMergeHint', '导入采用增量合并，不删除 Server 中备份包未包含的数据。')}</Text>
-          <Button variant="default" onClick={onClose}>{t('common.close', '关闭')}</Button>
-        </Group>
-      </Stack>
-    </Modal>
+      </div>
+    </M3Dialog>
   )
 }
