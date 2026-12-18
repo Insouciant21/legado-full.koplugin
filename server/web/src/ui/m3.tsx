@@ -424,16 +424,91 @@ export function M3Select({
     let isMenuOpen = false
     let listenersAttached = false
     let relayoutRaf = 0
+    let attachedScrollTargets: EventTarget[] = []
+    let activeClipContainers: HTMLElement[] = []
 
     const getMenu = () => el.shadowRoot?.querySelector('mdui-menu') as HTMLElement | null
     const getDropdown = () =>
       el.shadowRoot?.querySelector('mdui-dropdown') as MduiDropdownEl | null
 
-    const closeDropdown = () => {
+    const blurActiveInsideSelect = () => {
+      const shadowActive = el.shadowRoot?.activeElement as HTMLElement | null
+      if (shadowActive && typeof shadowActive.blur === 'function') {
+        shadowActive.blur()
+      }
+      const active = document.activeElement as HTMLElement | null
+      if (
+        active &&
+        (active === el ||
+          el.contains(active) ||
+          (active.assignedSlot != null && el.contains(active.assignedSlot))) &&
+        typeof active.blur === 'function'
+      ) {
+        active.blur()
+      }
+    }
+
+    const closeDropdown = (blurTrigger = false) => {
+      if (blurTrigger) {
+        blurActiveInsideSelect()
+      }
       const dropdown = getDropdown()
       if (dropdown?.open) {
         dropdown.open = false
       }
+    }
+
+    const collectScrollAncestors = () => {
+      const targets: EventTarget[] = []
+      const clipContainers: HTMLElement[] = []
+      const seen = new Set<EventTarget>()
+
+      const addTarget = (target: EventTarget | null | undefined) => {
+        if (target && !seen.has(target)) {
+          seen.add(target)
+          targets.push(target)
+        }
+      }
+
+      const inspectContainer = (node: HTMLElement) => {
+        if (node === document.documentElement || node === document.body) return
+        const { overflowY, overflowX } = window.getComputedStyle(node)
+        const scrollsY = /(auto|scroll|overlay)/.test(overflowY) && node.scrollHeight > node.clientHeight
+        const scrollsX = /(auto|scroll|overlay)/.test(overflowX) && node.scrollWidth > node.clientWidth
+        if (scrollsY || scrollsX) {
+          addTarget(node)
+          clipContainers.push(node)
+        }
+      }
+
+      let cur: Node | null = el.parentNode
+      while (cur) {
+        if (cur instanceof HTMLElement) {
+          inspectContainer(cur)
+          if (cur.assignedSlot) {
+            let slotCur: Node | null = cur.assignedSlot
+            while (slotCur) {
+              if (slotCur instanceof HTMLElement) {
+                inspectContainer(slotCur)
+              }
+              const slotRoot = slotCur.getRootNode()
+              if (slotRoot instanceof ShadowRoot) {
+                addTarget(slotRoot)
+              }
+              slotCur = slotCur.parentNode
+            }
+          }
+        }
+        const root = cur.getRootNode()
+        if (root instanceof ShadowRoot && cur === root) {
+          addTarget(root)
+          cur = root.host
+          continue
+        }
+        cur = cur.parentNode
+      }
+
+      return { targets, clipContainers }
     }
 
     const syncMenuConstraints = () => {
@@ -468,7 +543,22 @@ export function M3Select({
       }
       setResolvedPlacement(prev => (prev === nextPlacement ? prev : nextPlacement))
 
-      return { available, outOfViewport }
+      return { available, outOfViewport, rect }
+    }
+
+    const isClippedByScrollContainers = (rect: DOMRect) => {
+      if (rect.width === 0 && rect.height === 0) return false
+      return activeClipContainers.some(container => {
+        if (!container.isConnected) return false
+        const cRect = container.getBoundingClientRect()
+        if (cRect.width === 0 && cRect.height === 0) return false
+        return (
+          rect.bottom <= cRect.top ||
+          rect.top >= cRect.bottom ||
+          rect.right <= cRect.left ||
+          rect.left >= cRect.right
+        )
+      })
     }
 
     const schedulePositionSync = () => {
@@ -526,11 +616,11 @@ export function M3Select({
         }
       }
 
-      const { available, outOfViewport } = syncMenuConstraints()
-      if (outOfViewport || available < 16) {
+      const { available, outOfViewport, rect } = syncMenuConstraints()
+      if (outOfViewport || isClippedByScrollContainers(rect) || available < 16) {
         isMenuOpen = false
         detachOpenListeners()
-        closeDropdown()
+        closeDropdown(true)
         return
       }
       schedulePositionSync()
@@ -539,8 +629,14 @@ export function M3Select({
     const attachOpenListeners = () => {
       if (listenersAttached) return
       listenersAttached = true
+      const { targets, clipContainers } = collectScrollAncestors()
+      activeClipContainers = clipContainers
+      attachedScrollTargets = targets
       window.addEventListener('resize', handleOpenLayoutChange)
       window.addEventListener('scroll', handleOpenLayoutChange, { capture: true, passive: true })
+      for (const target of attachedScrollTargets) {
+        target.addEventListener('scroll', handleOpenLayoutChange, { capture: true, passive: true })
+      }
     }
 
     const detachOpenListeners = () => {
@@ -552,6 +648,11 @@ export function M3Select({
       listenersAttached = false
       window.removeEventListener('resize', handleOpenLayoutChange)
       window.removeEventListener('scroll', handleOpenLayoutChange, { capture: true })
+      for (const target of attachedScrollTargets) {
+        target.removeEventListener('scroll', handleOpenLayoutChange, { capture: true })
+      }
+      attachedScrollTargets = []
+      activeClipContainers = []
     }
 
     const handleOpen = (event: Event) => {
@@ -560,7 +661,7 @@ export function M3Select({
         event.preventDefault()
         isMenuOpen = false
         detachOpenListeners()
-        queueMicrotask(closeDropdown)
+        queueMicrotask(() => closeDropdown(true))
         return
       }
       isMenuOpen = true
@@ -691,7 +792,8 @@ export function M3Dialog({
     const frame = window.requestAnimationFrame(() => {
       if (elRef.current) elRef.current.open = true
     })
-    const handleClose = () => {
+    const handleClose = (event: Event) => {
+      if (event.target !== el) return
       onCloseRef.current()
     }
     el.addEventListener('close', handleClose)
@@ -755,7 +857,8 @@ export function M3Drawer({
     const frame = window.requestAnimationFrame(() => {
       if (elRef.current) elRef.current.open = true
     })
-    const handleClose = () => {
+    const handleClose = (event: Event) => {
+      if (event.target !== el) return
       onCloseRef.current()
     }
     el.addEventListener('close', handleClose)
