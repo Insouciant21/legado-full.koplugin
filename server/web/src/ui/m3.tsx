@@ -412,12 +412,34 @@ export function M3Select({
   }, [encodedValue, options])
 
   useEffect(() => {
-    const el = elRef.current
+    const el = elRef.current as (MduiSelectEl & { updateComplete?: Promise<boolean> }) | null
     if (!el) return
+
+    type MduiDropdownEl = HTMLElement & {
+      open?: boolean
+      updateComplete?: Promise<boolean>
+      updatePositioner?: () => void
+    }
+
+    let isMenuOpen = false
+    let listenersAttached = false
+    let relayoutRaf = 0
+
+    const getMenu = () => el.shadowRoot?.querySelector('mdui-menu') as HTMLElement | null
+    const getDropdown = () =>
+      el.shadowRoot?.querySelector('mdui-dropdown') as MduiDropdownEl | null
+
+    const closeDropdown = () => {
+      const dropdown = getDropdown()
+      if (dropdown?.open) {
+        dropdown.open = false
+      }
+    }
 
     const syncMenuConstraints = () => {
       const rect = el.getBoundingClientRect()
       const viewportH = window.innerHeight || document.documentElement.clientHeight || 800
+      const viewportW = window.innerWidth || document.documentElement.clientWidth || 1200
       const margin = 12
       const spaceBelow = Math.max(0, viewportH - rect.bottom - margin)
       const spaceAbove = Math.max(0, rect.top - margin)
@@ -433,31 +455,126 @@ export function M3Select({
             : 'top'
 
       const available = nextPlacement === 'bottom' ? spaceBelow : spaceAbove
-      const maxMenuHeight = Math.max(120, Math.min(360, Math.floor(available)))
+      const maxMenuHeight = Math.max(0, Math.min(360, Math.floor(available)))
+      const outOfViewport =
+        rect.width === 0 && rect.height === 0
+          ? false
+          : rect.bottom <= 0 || rect.top >= viewportH || rect.right <= 0 || rect.left >= viewportW
+
       el.style.setProperty('--m3-select-menu-max-height', `${maxMenuHeight}px`)
+      el.style.setProperty('--m3-select-menu-padding-y', available < 48 ? '0px' : '0.5rem')
       if (el.placement !== nextPlacement) {
         el.placement = nextPlacement
       }
       setResolvedPlacement(prev => (prev === nextPlacement ? prev : nextPlacement))
+
+      return { available, outOfViewport }
+    }
+
+    const schedulePositionSync = () => {
+      if (relayoutRaf) {
+        window.cancelAnimationFrame(relayoutRaf)
+      }
+      relayoutRaf = window.requestAnimationFrame(() => {
+        relayoutRaf = 0
+        void (async () => {
+          if (!isMenuOpen || !el.isConnected) return
+          const dropdown = getDropdown()
+          if (!dropdown?.open) return
+          await el.updateComplete
+          await dropdown.updateComplete
+          if (!isMenuOpen || !el.isConnected || !dropdown.open) return
+          dropdown.updatePositioner?.()
+        })()
+      })
     }
 
     const scrollSelectedIntoView = () => {
-      const menu = el.shadowRoot?.querySelector('mdui-menu') as HTMLElement | null
-      if (!menu) return
+      if (!isMenuOpen || !el.isConnected) return
+      const dropdown = getDropdown()
+      if (dropdown && !dropdown.open) return
+      const menu = getMenu()
+      if (!menu || menu.scrollHeight <= menu.clientHeight) return
       const selectedItem = Array.from(el.querySelectorAll('mdui-menu-item')).find(
         item => item.hasAttribute('selected'),
       ) as HTMLElement | undefined
       if (!selectedItem) return
-      const top = selectedItem.offsetTop
-      const bottom = top + selectedItem.offsetHeight
-      if (top < menu.scrollTop || bottom > menu.scrollTop + menu.clientHeight) {
-        menu.scrollTop = Math.max(0, top - menu.clientHeight / 2 + selectedItem.offsetHeight / 2)
+
+      const menuRect = menu.getBoundingClientRect()
+      const itemRect = selectedItem.getBoundingClientRect()
+      if (menuRect.height <= 0 || itemRect.height <= 0) return
+
+      const edgePad = 4
+      if (itemRect.top < menuRect.top + edgePad || itemRect.bottom > menuRect.bottom - edgePad) {
+        const itemCenter = itemRect.top + itemRect.height / 2
+        const menuCenter = menuRect.top + menuRect.height / 2
+        const maxScroll = Math.max(0, menu.scrollHeight - menu.clientHeight)
+        menu.scrollTop = Math.max(
+          0,
+          Math.min(maxScroll, menu.scrollTop + (itemCenter - menuCenter)),
+        )
       }
     }
 
-    const handleOpen = () => {
+    const handleOpenLayoutChange = (event: Event) => {
+      if (!isMenuOpen || !el.isConnected) return
+      if (event.type === 'scroll') {
+        const menu = getMenu()
+        const target = event.target
+        if (menu && (target === menu || (target instanceof Node && menu.contains(target)))) {
+          return
+        }
+      }
+
+      const { available, outOfViewport } = syncMenuConstraints()
+      if (outOfViewport || available < 16) {
+        isMenuOpen = false
+        detachOpenListeners()
+        closeDropdown()
+        return
+      }
+      schedulePositionSync()
+    }
+
+    const attachOpenListeners = () => {
+      if (listenersAttached) return
+      listenersAttached = true
+      window.addEventListener('resize', handleOpenLayoutChange)
+      window.addEventListener('scroll', handleOpenLayoutChange, { capture: true, passive: true })
+    }
+
+    const detachOpenListeners = () => {
+      if (relayoutRaf) {
+        window.cancelAnimationFrame(relayoutRaf)
+        relayoutRaf = 0
+      }
+      if (!listenersAttached) return
+      listenersAttached = false
+      window.removeEventListener('resize', handleOpenLayoutChange)
+      window.removeEventListener('scroll', handleOpenLayoutChange, { capture: true })
+    }
+
+    const handleOpen = (event: Event) => {
+      const { available, outOfViewport } = syncMenuConstraints()
+      if (outOfViewport || available < 16) {
+        event.preventDefault()
+        isMenuOpen = false
+        detachOpenListeners()
+        queueMicrotask(closeDropdown)
+        return
+      }
+      isMenuOpen = true
+      attachOpenListeners()
+      schedulePositionSync()
+    }
+
+    const handleClose = () => {
+      isMenuOpen = false
+      detachOpenListeners()
+    }
+
+    const handlePreOpenSync = () => {
       syncMenuConstraints()
-      window.requestAnimationFrame(scrollSelectedIntoView)
     }
 
     const handleChange = () => {
@@ -482,20 +599,26 @@ export function M3Select({
     }
 
     syncMenuConstraints()
-    el.addEventListener('pointerdown', syncMenuConstraints, { capture: true })
-    el.addEventListener('click', syncMenuConstraints, { capture: true })
-    el.addEventListener('keydown', syncMenuConstraints, { capture: true })
-    el.addEventListener('focus', syncMenuConstraints)
+    el.addEventListener('pointerdown', handlePreOpenSync, { capture: true })
+    el.addEventListener('click', handlePreOpenSync, { capture: true })
+    el.addEventListener('keydown', handlePreOpenSync, { capture: true })
+    el.addEventListener('focus', handlePreOpenSync)
     el.addEventListener('open', handleOpen)
     el.addEventListener('opened', scrollSelectedIntoView)
+    el.addEventListener('close', handleClose)
+    el.addEventListener('closed', handleClose)
     el.addEventListener('change', handleChange)
     return () => {
-      el.removeEventListener('pointerdown', syncMenuConstraints, { capture: true })
-      el.removeEventListener('click', syncMenuConstraints, { capture: true })
-      el.removeEventListener('keydown', syncMenuConstraints, { capture: true })
-      el.removeEventListener('focus', syncMenuConstraints)
+      isMenuOpen = false
+      detachOpenListeners()
+      el.removeEventListener('pointerdown', handlePreOpenSync, { capture: true })
+      el.removeEventListener('click', handlePreOpenSync, { capture: true })
+      el.removeEventListener('keydown', handlePreOpenSync, { capture: true })
+      el.removeEventListener('focus', handlePreOpenSync)
       el.removeEventListener('open', handleOpen)
       el.removeEventListener('opened', scrollSelectedIntoView)
+      el.removeEventListener('close', handleClose)
+      el.removeEventListener('closed', handleClose)
       el.removeEventListener('change', handleChange)
     }
   }, [])

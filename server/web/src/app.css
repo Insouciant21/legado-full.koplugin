@@ -93,7 +93,10 @@ mdui-dialog {
 
 /* Constrain long mdui-select menus within viewport height with clean scrolling */
 mdui-select::part(menu) {
+  box-sizing: border-box;
   max-height: var(--m3-select-menu-max-height, min(320px, 46dvh));
+  padding-top: var(--m3-select-menu-padding-y, 0.5rem);
+  padding-bottom: var(--m3-select-menu-padding-y, 0.5rem);
   overflow-y: auto;
   overflow-x: hidden;
   overscroll-behavior: contain;
