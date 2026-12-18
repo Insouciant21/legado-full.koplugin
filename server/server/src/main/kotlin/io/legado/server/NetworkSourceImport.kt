@@ -50,6 +50,7 @@ class NetworkSourceImport(
         val url: String,
         val items: List<PreparedItem>,
         val createdAt: Long,
+        val isRss: Boolean = false,
     )
 
     /**
@@ -234,6 +235,96 @@ class NetworkSourceImport(
         }
         tickets.remove(token)
         log("source network import: url=${cached.url}, selected=${chosen.size}, imported=${response.imported}, updated=${response.updated}, group=${targetGroup ?: "(不改动)"}")
+        response
+    }
+
+    suspend fun previewRss(url: String): NetworkImportPreviewResponse = withContext(Dispatchers.IO) {
+        val target = url.trim()
+        if (target.isEmpty()) throw NetworkImportException("import_url_required", "请填写订阅源地址")
+        buildRssPreview(target, download(target))
+    }
+
+    suspend fun previewRssLocal(content: String, label: String = ""): NetworkImportPreviewResponse = withContext(Dispatchers.IO) {
+        if (content.isBlank()) throw NetworkImportException("import_content_empty", "文件内容为空")
+        val bytes = content.toByteArray(Charsets.UTF_8)
+        if (bytes.size > MAX_BYTES) {
+            throw NetworkImportException("import_too_large", "文件超过 ${MAX_BYTES / 1024 / 1024} MiB 上限")
+        }
+        buildRssPreview(label.ifBlank { "本地文件" }, content)
+    }
+
+    private fun buildRssPreview(label: String, body: String): NetworkImportPreviewResponse {
+        val rawList = try {
+            RssSourceCodec.parseSourceList(body)
+        } catch (_: IllegalArgumentException) {
+            throw NetworkImportException("import_content_invalid", "内容不是有效的订阅源 JSON")
+        }
+        if (rawList.isEmpty()) throw NetworkImportException("import_empty", "未解析出任何订阅源")
+
+        val existingByUrl = HashMap<String, RssSourceSummary>()
+        database.listRssSources().forEach { existingByUrl.putIfAbsent(it.sourceUrl.trim().lowercase(), it) }
+
+        val items = rawList.mapIndexed { index, raw ->
+            val parsed = runCatching { RssSourceCodec.parse(raw, keepGroup = true) }
+            parsed.fold(
+                onSuccess = { p ->
+                    val matched = existingByUrl[p.sourceUrl.trim().lowercase()]
+                    PreparedItem(
+                        index = index,
+                        name = p.sourceName,
+                        url = p.sourceUrl,
+                        status = if (matched == null) STATUS_NEW else STATUS_UPDATE,
+                        targetId = p.id,
+                        payload = p.json,
+                    )
+                },
+                onFailure = { error ->
+                    PreparedItem(
+                        index = index,
+                        name = displayName(raw, index),
+                        url = "",
+                        status = STATUS_INVALID,
+                        reason = error.message ?: "订阅源格式无效",
+                    )
+                },
+            )
+        }
+
+        val token = newToken()
+        store(token, CachedPreview(label, items, System.currentTimeMillis(), isRss = true))
+        return NetworkImportPreviewResponse(
+            token = token,
+            url = label,
+            total = items.size,
+            newCount = items.count { it.status == STATUS_NEW },
+            updateCount = items.count { it.status == STATUS_UPDATE },
+            invalidCount = items.count { it.status == STATUS_INVALID },
+            sources = items.map {
+                NetworkImportPreviewItem(
+                    index = it.index,
+                    name = it.name,
+                    url = it.url,
+                    status = it.status,
+                    reason = it.reason,
+                )
+            },
+        )
+    }
+
+    suspend fun commitRss(token: String, selected: List<Int>, group: String?): ImportResponse = withContext(Dispatchers.IO) {
+        purgeExpired()
+        val cached = tickets[token] ?: throw NetworkImportException("import_ticket_expired", "预览已过期，请重新拉取")
+        if (!cached.isRss) throw NetworkImportException("import_ticket_invalid", "票据类型不匹配")
+        val picked = selected.toSet()
+        val chosen = cached.items.filter { it.status != STATUS_INVALID && it.index in picked }
+        if (chosen.isEmpty()) throw NetworkImportException("import_selection_empty", "没有选中任何可导入的订阅源")
+        val payloads = chosen.mapNotNull { it.payload }
+        val response = database.importRssSources(payloads, applyGroups = false)
+        val targetGroup = group?.trim()?.takeIf { it.isNotBlank() }
+        if (targetGroup != null) {
+            database.batchMutateRssSources(RssBatchSourcesRequest(chosen.mapNotNull { it.targetId }, "set_group", targetGroup))
+        }
+        tickets.remove(token)
         response
     }
 

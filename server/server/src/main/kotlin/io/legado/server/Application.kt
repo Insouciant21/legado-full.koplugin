@@ -151,13 +151,23 @@ fun Application.legadoApplication(
             log.warn("published EPUB migration failed: {}", error.message)
         }
     }
+    val rssImageCache = RssImageCache(
+        directory = config.coverCacheDirectory.parent.resolve("rss_images"),
+        database = database,
+        runner = runner,
+    ) { message -> log.info(message) }
+    val rssFeed = RssFeedService(
+        database = database,
+        runner = runner,
+        imageCache = rssImageCache,
+    ) { message -> log.info(message) }
     val stopServices = {
         kindleEpubMigrationJob.cancel()
         lanDiscovery.close()
         database.setKindleChangeListener(null)
         kindleRealtimeHub.stop()
         subscriptions.stop(); bookCache.stop(); bookExport.stop()
-        bookshelfRefresh.stop()
+        bookshelfRefresh.stop(); rssFeed.stop()
         kindleAutoPublish.stop(); kindleUpdates.stop(); backupExportScheduler.stop()
         browserRuntime.close()
         database.close()
@@ -289,6 +299,7 @@ fun Application.legadoApplication(
             kindleSync,
             browserRuntime,
             bookshelfRefresh,
+            rssFeed,
         )
         webDavRoutes(auth, webDavStorage, database, coverCache, runner)
         staticWeb()

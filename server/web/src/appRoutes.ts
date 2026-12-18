@@ -1,53 +1,55 @@
-export type AppPage = 'sources' | 'library' | 'explore' | 'shelf' | 'devices' | 'reader'
+export type AppPage = 'library' | 'explore' | 'rss' | 'shelf' | 'settings' | 'reader'
+export type SettingsTab = 'sources' | 'rss' | 'devices'
 
 const PAGE_PATHS: Record<AppPage, string> = {
   library: '/',
   explore: '/explore/',
+  rss: '/rss/',
   shelf: '/library/',
-  sources: '/sources/',
-  devices: '/devices/',
+  settings: '/settings/',
   reader: '/reader/',
 }
 
-const LEGACY_HASH_PAGES: Record<string, AppPage> = {
-  '#explore': 'explore',
-  '#sources': 'sources',
-  '#shelf': 'shelf',
-  '#devices': 'devices',
-  '#reader': 'reader',
-}
+const LEGACY_HASH_PAGES = new Set<AppPage>(['library', 'explore', 'rss', 'shelf', 'settings', 'reader'])
 
 function normalizePath(pathname: string): string {
-  const normalized = pathname.replace(/\/+$/, '') || '/'
-  if (normalized === '/explore') return '/explore/'
-  if (normalized === '/library') return '/library/'
-  if (normalized === '/sources') return '/sources/'
-  if (normalized === '/devices') return '/devices/'
-  if (normalized === '/reader') return '/reader/'
-  return normalized
+  if (!pathname || pathname === '/') return '/'
+  return pathname.endsWith('/') ? pathname : `${pathname}/`
 }
 
 export function pageFromPath(pathname: string, hash = ''): AppPage {
-  const legacyPage = LEGACY_HASH_PAGES[hash]
-  if (legacyPage) return legacyPage
-
-  switch (normalizePath(pathname)) {
-    case '/explore/':
-      return 'explore'
-    case '/library/':
-      return 'shelf'
-    case '/sources/':
-      return 'sources'
-    case '/devices/':
-      return 'devices'
-    case '/reader/':
-      return 'reader'
-    default:
-      return 'library'
+  const normalized = normalizePath(pathname)
+  if (normalized === '/sources/' || normalized === '/devices/') {
+    return 'settings'
   }
+  const matched = (Object.keys(PAGE_PATHS) as AppPage[]).find(page => PAGE_PATHS[page] === normalized)
+  if (matched) return matched
+
+  const legacy = hash.replace(/^#/, '')
+  if (legacy === 'sources' || legacy === 'devices') return 'settings'
+  if (LEGACY_HASH_PAGES.has(legacy as AppPage)) return legacy as AppPage
+  return 'library'
+}
+
+export function settingsTabFromLocation(pathname: string, search = '', hash = ''): SettingsTab {
+  const params = new URLSearchParams(search)
+  const tabParam = params.get('tab')
+  if (tabParam === 'sources' || tabParam === 'rss' || tabParam === 'devices') {
+    return tabParam
+  }
+  const normalized = normalizePath(pathname)
+  if (normalized === '/devices/') return 'devices'
+  if (normalized === '/sources/') return 'sources'
+  const legacy = hash.replace(/^#/, '')
+  if (legacy === 'devices') return 'devices'
+  if (legacy === 'sources') return 'sources'
+  return 'sources'
 }
 
 export function pathForPage(page: AppPage): string {
   return PAGE_PATHS[page]
 }
 
+export function pathForSettingsTab(tab: SettingsTab): string {
+  return `${PAGE_PATHS.settings}?tab=${encodeURIComponent(tab)}`
+}

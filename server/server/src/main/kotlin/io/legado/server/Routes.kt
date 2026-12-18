@@ -30,6 +30,7 @@ internal class ApiRouteContext(
     val bookshelfRefresh: BookshelfRefreshService,
     val webView: WebViewProxy,
     val networkImport: NetworkSourceImport,
+    val rssFeed: RssFeedService,
 )
 
 fun Route.apiRoutes(
@@ -75,7 +76,13 @@ fun Route.apiRoutes(
     kindleSync: KindleSyncService? = null,
     browserRuntime: BrowserRuntime? = null,
     bookshelfRefresh: BookshelfRefreshService,
+    rssFeed: RssFeedService? = null,
 ) {
+    val effectiveRssFeed = rssFeed ?: RssFeedService(
+        database = database,
+        runner = runner,
+        imageCache = RssImageCache(coverCache.let { localBooksDirectory.resolveSibling("rss_images") }, database, runner),
+    )
     val ctx = ApiRouteContext(
         database = database,
         auth = auth,
@@ -100,10 +107,12 @@ fun Route.apiRoutes(
         bookshelfRefresh = bookshelfRefresh,
         webView = WebViewProxy(database),
         networkImport = NetworkSourceImport(database, log = { message -> application.log.info(message) }),
+        rssFeed = effectiveRssFeed,
     )
     route("/api") {
         registerSourceRoutes(ctx)
         registerExploreRoutes(ctx)
+        registerRssRoutes(ctx)
         registerMediaRoutes(ctx)
         registerBookshelfRoutes(ctx)
         registerVerificationRoutes(ctx)

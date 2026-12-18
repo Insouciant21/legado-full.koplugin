@@ -49,7 +49,7 @@ fun Route.staticWeb() {
         }
     }
     staticResources("/", "static")
-    listOf("explore", "library", "sources", "devices", "reader").forEach { page ->
+    listOf("explore", "rss", "library", "sources", "devices", "settings", "reader").forEach { page ->
         get("/$page") { respondPage(call, page) }
         head("/$page") { respondPage(call, page) }
         get("/$page/") { respondPage(call, page) }

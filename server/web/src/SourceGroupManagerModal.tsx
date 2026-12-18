@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { api, SourceGroupSummary, SourceSummary, UNGROUPED_SOURCE_GROUP } from './api'
+import { api, SourceGroupSummary, UNGROUPED_SOURCE_GROUP } from './api'
 import { i18n } from './i18n'
 import { Icon } from './icons'
 import { toast } from './Toast'
@@ -39,16 +39,21 @@ export function groupInitial(name: string): string {
   return trimmed ? (Array.from(trimmed)[0]?.toUpperCase() ?? '') : ''
 }
 
+type GroupItem = { id: string; name: string; url: string; group?: string | null; enabled: boolean }
+
 interface SourceGroupManagerModalProps {
+  mode?: 'book' | 'rss'
   groups: SourceGroupSummary[]
   onChanged: () => void | Promise<void>
   onClose: () => void
 }
 
-export function SourceGroupManagerModal({ groups, onChanged, onClose }: SourceGroupManagerModalProps) {
+export function SourceGroupManagerModal({ mode = 'book', groups, onChanged, onClose }: SourceGroupManagerModalProps) {
   const { t } = useTranslation()
+  const isRss = mode === 'rss'
+  const itemLabel = isRss ? '订阅源' : '书源'
   const [localGroups, setLocalGroups] = useState<SourceGroupSummary[]>(groups)
-  const [sources, setSources] = useState<SourceSummary[]>([])
+  const [sources, setSources] = useState<GroupItem[]>([])
   const [query, setQuery] = useState('')
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set())
   const [target, setTarget] = useState('')
@@ -58,10 +63,16 @@ export function SourceGroupManagerModal({ groups, onChanged, onClose }: SourceGr
   const [busy, setBusy] = useState(false)
 
   const reload = useCallback(async () => {
-    const [nextGroups, nextSources] = await Promise.all([api.sourceGroups(), api.sources()])
-    setLocalGroups(nextGroups)
-    setSources(nextSources)
-  }, [])
+    if (isRss) {
+      const [nextGroups, nextSources] = await Promise.all([api.rssSourceGroups(), api.rssSources()])
+      setLocalGroups(nextGroups)
+      setSources(nextSources.map(s => ({ id: s.id, name: s.sourceName, url: s.sourceUrl, group: s.group, enabled: s.enabled })))
+    } else {
+      const [nextGroups, nextSources] = await Promise.all([api.sourceGroups(), api.sources()])
+      setLocalGroups(nextGroups)
+      setSources(nextSources.map(s => ({ id: s.id, name: s.name, url: s.url, group: s.group, enabled: s.enabled })))
+    }
+  }, [isRss])
 
   useEffect(() => {
     void reload().catch(error => toast.error(error instanceof Error ? error.message : t('source.loadGroupsFailed', '无法载入分组信息')))
@@ -98,13 +109,15 @@ export function SourceGroupManagerModal({ groups, onChanged, onClose }: SourceGr
 
   const applyGroup = async (group: string | null) => {
     if (selectedIds.size === 0) {
-      toast.info('请先勾选要归类的书源')
+      toast.info(`请先勾选要归类的${itemLabel}`)
       return
     }
     setBusy(true)
     try {
-      const resp = await api.batchSources('set_group', Array.from(selectedIds), group ?? undefined)
-      toast.success(`已更新 ${resp.affected} 个书源的分组`)
+      const resp = isRss
+        ? await api.batchRssSources({ action: 'set_group', ids: Array.from(selectedIds), group: group ?? undefined })
+        : await api.batchSources('set_group', Array.from(selectedIds), group ?? undefined)
+      toast.success(`已更新 ${resp.affected} 个${itemLabel}的分组`)
       setSelectedIds(new Set())
       if (target === NEW_GROUP_OPTION && group) setTarget(group)
       setNewGroupName('')
@@ -143,7 +156,9 @@ export function SourceGroupManagerModal({ groups, onChanged, onClose }: SourceGr
     }
     setBusy(true)
     try {
-      const resp = await api.renameSourceGroup(group.name, next)
+      const resp = isRss
+        ? await api.renameRssSourceGroup(group.name, next)
+        : await api.renameSourceGroup(group.name, next)
       toast.success(resp.message)
       if (target === group.name) setTarget(next)
       setEditingGroup(null)
@@ -160,7 +175,9 @@ export function SourceGroupManagerModal({ groups, onChanged, onClose }: SourceGr
     if (!window.confirm(groupDeleteConfirmMessage(group, t))) return
     setBusy(true)
     try {
-      const resp = await api.clearSourceGroup(group.name)
+      const resp = isRss
+        ? await api.deleteRssSourceGroup(group.name)
+        : await api.clearSourceGroup(group.name)
       toast.success(resp.message)
       if (target === group.name) setTarget('')
       await reload()
