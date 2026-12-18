@@ -1,24 +1,5 @@
 import { useEffect, useState } from 'react'
 import {
-  Accordion,
-  Alert,
-  Badge,
-  Button,
-  Card,
-  Code,
-  Group,
-  Loader,
-  Modal,
-  Paper,
-  Progress,
-  SimpleGrid,
-  Stack,
-  Tabs,
-  Text,
-  ThemeIcon,
-  Title,
-} from '@mantine/core'
-import {
   api,
   KindleAutoPublishBlocker,
   KindleAutoPublishStatus,
@@ -28,9 +9,20 @@ import {
   KindleProgressConflict,
   KindleProgressPosition,
   KindlePublication,
-  KindlePushDelivery,
 } from './api'
 import { Icon } from './icons'
+import {
+  M3Alert,
+  M3Button,
+  M3Card,
+  M3Dialog,
+  M3EmptyState,
+  M3Progress,
+  M3Spinner,
+  M3Tabs,
+  M3Tag,
+  type M3TagTone,
+} from './ui/m3'
 
 type Props = {
   theme: string
@@ -38,21 +30,12 @@ type Props = {
   mode?: 'modal' | 'page'
 }
 
-type KindleTab = 'devices' | 'sync' | 'publish' | 'queue' | 'completed'
-type DeliveryTab = 'queue' | 'completed'
+type KindleTab = 'devices' | 'sync' | 'publish'
 
 function formatSeen(value?: string | null): string {
   if (!value) return '尚未连接'
   const date = new Date(value)
   return Number.isNaN(date.getTime()) ? value : date.toLocaleString('zh-CN')
-}
-
-function formatBytes(value: number): string {
-  if (!Number.isFinite(value) || value <= 0) return '0 B'
-  if (value < 1024) return `${value} B`
-  if (value < 1024 * 1024) return `${(value / 1024).toFixed(1)} KB`
-  if (value < 1024 * 1024 * 1024) return `${(value / 1024 / 1024).toFixed(1)} MB`
-  return `${(value / 1024 / 1024 / 1024).toFixed(2)} GB`
 }
 
 function progressPositionLabel(position?: KindleProgressPosition | null): string {
@@ -67,20 +50,6 @@ function progressPositionMeta(position?: KindleProgressPosition | null): string 
   return `${device} · ${formatSeen(position.recorded_at)}`
 }
 
-function deliveryStateLabel(delivery: KindlePushDelivery): string {
-  if (delivery.state === 'delivered') return '已完成'
-  if (delivery.state === 'canceled') return '已取消'
-  if (delivery.state === 'partial') return '部分已领取'
-  return '等待领取'
-}
-
-function deliveryStateColor(delivery: KindlePushDelivery): string {
-  if (delivery.state === 'delivered') return 'teal'
-  if (delivery.state === 'canceled') return 'gray'
-  if (delivery.state === 'partial') return 'yellow'
-  return 'brand'
-}
-
 function draftOperationLabel(operation: string): string {
   if (operation === 'add_book') return '新增'
   if (operation === 'delete_book') return '移出'
@@ -89,12 +58,12 @@ function draftOperationLabel(operation: string): string {
   return operation
 }
 
-function draftOperationColor(operation: string): string {
-  if (operation === 'add_book') return 'teal'
-  if (operation === 'delete_book') return 'red'
-  if (operation === 'change_source') return 'indigo'
-  if (operation === 'update_book') return 'blue'
-  return 'gray'
+function draftOperationTone(operation: string): M3TagTone {
+  if (operation === 'add_book') return 'success'
+  if (operation === 'delete_book') return 'error'
+  if (operation === 'change_source') return 'tertiary'
+  if (operation === 'update_book') return 'primary'
+  return 'neutral'
 }
 
 function autoBlockerStateLabel(state: string): string {
@@ -110,154 +79,40 @@ function autoBlockerStateLabel(state: string): string {
 
 function autoPublishStateLabel(status: KindleAutoPublishStatus): string {
   if (!status.enabled || status.state === 'disabled') return '自动上架已关闭'
-  if (status.state === 'observing') {
-    return status.changes > 0 ? '正在检查上架条件' : '正在监听书架改动'
-  }
+  if (status.state === 'observing') return status.changes > 0 ? '正在检查上架条件' : '正在监听书架改动'
   if (status.state === 'caching') return '等待书籍完成缓存'
   if (status.state === 'blocked') return '缓存失败，自动上架已暂停'
   if (status.state === 'waiting') {
-    return status.current_book_title
-      ? `《${status.current_book_title}》缓存完成，等待上架`
-      : '缓存已完成，等待上架'
+    return status.current_book_title ? `《${status.current_book_title}》缓存完成，等待上架` : '缓存已完成，等待上架'
   }
   if (status.state === 'publishing') {
-    return status.current_book_title
-      ? `正在将《${status.current_book_title}》上架到 Kindle`
-      : '正在上架到 Kindle 书架'
+    return status.current_book_title ? `正在将《${status.current_book_title}》上架到 Kindle` : '正在上架到 Kindle 书架'
   }
   if (status.state === 'failed') return '自动上架暂时失败'
   return status.state
 }
 
 function autoPublishStateHint(status: KindleAutoPublishStatus): string {
-  if (!status.enabled || status.state === 'disabled') {
-    return '可通过 LEGADO_KINDLE_AUTO_PUBLISH=true 启用。'
-  }
-  if (status.state === 'observing') {
-    return status.changes > 0
-      ? `${status.changes} 项改动正在等待缓存检查。`
-      : '当前书架与已上架版本一致。'
-  }
-  if (status.state === 'caching') {
-    return `缓存完一本就上架一本，其他书不会阻塞；当前共 ${status.changes} 项改动，其中 ${status.blockers.length} 本仍在缓存。`
-  }
-  if (status.state === 'blocked') {
-    return '当前没有可上架书籍；请恢复或重试失败项的缓存。其他已就绪书籍仍会优先上架。'
-  }
-  if (status.state === 'waiting') {
-    return '全书缓存门槛已通过，等待短暂防抖后自动上架；不会等待其他书。'
-  }
-  if (status.state === 'publishing') {
-    return '上架完成后 Kindle 下次联网即可拉取。'
-  }
-  if (status.state === 'failed') {
-    return status.next_retry_at
-      ? `将在 ${formatSeen(status.next_retry_at)} 后重试。`
-      : '可以手动请求立即重试。'
-  }
+  if (!status.enabled || status.state === 'disabled') return 'LEGADO_KINDLE_AUTO_PUBLISH=true'
+  if (status.state === 'caching') return `${status.blockers.length} 本缓存中`
+  if (status.state === 'failed' && status.next_retry_at) return `重试时间：${formatSeen(status.next_retry_at)}`
   return ''
 }
 
 function autoBlockerProgress(blocker: KindleAutoPublishBlocker): number {
   if (blocker.total_chapters <= 0) return 0
-  return Math.max(0, Math.min(100, Math.round(
-    blocker.cached_chapters / blocker.total_chapters * 100,
-  )))
+  return Math.max(0, Math.min(100, Math.round(blocker.cached_chapters / blocker.total_chapters * 100)))
 }
 
 function publishRequestId(): string {
-  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
-    return crypto.randomUUID()
-  }
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') return crypto.randomUUID()
   return `publish_${Date.now()}_${Math.random().toString(36).slice(2)}`
-}
-
-function DeliveryList({
-  deliveries,
-  loading,
-  kind,
-}: {
-  deliveries: KindlePushDelivery[]
-  loading: boolean
-  kind: DeliveryTab
-}) {
-  if (loading) {
-    return (
-      <Group justify="center" py="xl">
-        <Loader size="sm" />
-        <Text size="sm" c="dimmed">正在读取推送记录…</Text>
-      </Group>
-    )
-  }
-  if (deliveries.length === 0) {
-    return (
-      <Paper p="xl" ta="center" style={{ background: 'var(--surface-muted)' }}>
-        <Stack align="center" gap="xs">
-          <ThemeIcon size="lg" variant="light" color="gray" radius="xl">
-            <Icon name={kind === 'queue' ? 'clock' : 'checkCircle'} size={18} />
-          </ThemeIcon>
-          <Text size="sm" c="dimmed">
-            {kind === 'queue' ? '推送队列为空。' : '还没有已完成的推送。'}
-          </Text>
-        </Stack>
-      </Paper>
-    )
-  }
-
-  return (
-    <Stack gap="sm" aria-live="polite">
-      {deliveries.map(delivery => {
-        const progress = delivery.target_count > 0
-          ? Math.min(100, Math.round(delivery.delivered_count / delivery.target_count * 100))
-          : 0
-        const waitingOrCanceled = delivery.pending_count + delivery.canceled_count
-        return (
-          <Card key={delivery.delivery_id} p="md">
-            <Stack gap="xs">
-              <Group justify="space-between" wrap="nowrap">
-                <Group gap="xs" wrap="nowrap" style={{ minWidth: 0 }}>
-                  <ThemeIcon variant="light" color="brand" size="md">
-                    <Icon name="book" size={16} />
-                  </ThemeIcon>
-                  <Text fw={600} truncate>{delivery.book_name}</Text>
-                </Group>
-                <Badge size="sm" variant="light" color={deliveryStateColor(delivery)}>
-                  {deliveryStateLabel(delivery)}
-                </Badge>
-              </Group>
-
-              <Group gap="xs">
-                <Badge size="xs" variant="outline" color="gray">{delivery.format.toUpperCase()}</Badge>
-                <Text size="xs" c="dimmed">{delivery.file_count} 个文件 · {formatBytes(delivery.total_bytes)}</Text>
-              </Group>
-
-              <Progress value={progress} color={deliveryStateColor(delivery)} aria-label={`已领取 ${delivery.delivered_count}/${delivery.target_count} 台`} />
-
-              <Group justify="space-between" wrap="wrap" gap="xs">
-                <Text size="xs" c="dimmed">
-                  已领取 {delivery.delivered_count}/{delivery.target_count} 台
-                  {delivery.pending_count > 0 ? ` · 等待 ${delivery.pending_count} 台` : ''}
-                  {delivery.canceled_count > 0 ? ` · 取消 ${delivery.canceled_count} 台` : ''}
-                  {waitingOrCanceled === 0 ? ' · 全部设备已领取' : ''}
-                </Text>
-                <Text size="xs" c="dimmed" title={`创建于 ${formatSeen(delivery.created_at)}`}>
-                  更新于 {formatSeen(delivery.updated_at)}
-                </Text>
-              </Group>
-            </Stack>
-          </Card>
-        )
-      })}
-    </Stack>
-  )
 }
 
 export function KindleDevicesModal({ onClose, mode = 'modal' }: Props) {
   const [devices, setDevices] = useState<KindleDevice[]>([])
-  const [deliveries, setDeliveries] = useState<KindlePushDelivery[]>([])
   const [conflicts, setConflicts] = useState<KindleProgressConflict[]>([])
   const [devicesLoading, setDevicesLoading] = useState(true)
-  const [deliveriesLoading, setDeliveriesLoading] = useState(true)
   const [conflictsLoading, setConflictsLoading] = useState(true)
   const [draft, setDraft] = useState<KindleDraftResponse | null>(null)
   const [draftLoading, setDraftLoading] = useState(true)
@@ -269,97 +124,62 @@ export function KindleDevicesModal({ onClose, mode = 'modal' }: Props) {
   const [busy, setBusy] = useState('')
   const [error, setError] = useState('')
   const [pairing, setPairing] = useState<KindlePairingCode | null>(null)
+  const [copiedCode, setCopiedCode] = useState(false)
   const [activeTab, setActiveTab] = useState<KindleTab>('devices')
 
   const loadDevices = (silent = false) => {
     if (!silent) setDevicesLoading(true)
     return api.kindleDevices()
       .then(result => setDevices(result.devices))
-      .catch(err => {
-        if (!silent) setError(err instanceof Error ? err.message : '读取 Kindle 设备失败')
-      })
-      .finally(() => {
-        if (!silent) setDevicesLoading(false)
-      })
-  }
-
-  const loadDeliveries = (silent = false) => {
-    if (!silent) setDeliveriesLoading(true)
-    return api.kindlePushDeliveries()
-      .then(result => setDeliveries(result.deliveries))
-      .catch(err => {
-        if (!silent) setError(err instanceof Error ? err.message : '读取推送记录失败')
-      })
-      .finally(() => {
-        if (!silent) setDeliveriesLoading(false)
-      })
+      .catch(err => { if (!silent) setError(err instanceof Error ? err.message : '读取 Kindle 设备失败') })
+      .finally(() => { if (!silent) setDevicesLoading(false) })
   }
 
   const loadDraft = (silent = false) => {
     if (!silent) setDraftLoading(true)
     return api.kindleDraft()
-      .then(result => {
-        setDraft(result)
-      })
-      .catch(err => {
-        if (!silent) setError(err instanceof Error ? err.message : '读取待上架书架失败')
-      })
-      .finally(() => {
-        if (!silent) setDraftLoading(false)
-      })
+      .then(setDraft)
+      .catch(err => { if (!silent) setError(err instanceof Error ? err.message : '读取待上架书架失败') })
+      .finally(() => { if (!silent) setDraftLoading(false) })
   }
 
   const loadAutoStatus = (silent = false) => {
     if (!silent) setAutoStatusLoading(true)
     return api.kindleAutoPublishStatus()
       .then(setAutoStatus)
-      .catch(err => {
-        if (!silent) setError(err instanceof Error ? err.message : '读取自动上架状态失败')
-      })
-      .finally(() => {
-        if (!silent) setAutoStatusLoading(false)
-      })
+      .catch(err => { if (!silent) setError(err instanceof Error ? err.message : '读取自动上架状态失败') })
+      .finally(() => { if (!silent) setAutoStatusLoading(false) })
   }
 
   const loadConflicts = (silent = false) => {
     if (!silent) setConflictsLoading(true)
     return api.kindleProgressConflicts()
       .then(result => setConflicts(result.conflicts))
-      .catch(err => {
-        if (!silent) setError(err instanceof Error ? err.message : '读取阅读进度冲突失败')
-      })
-      .finally(() => {
-        if (!silent) setConflictsLoading(false)
-      })
+      .catch(err => { if (!silent) setError(err instanceof Error ? err.message : '读取阅读进度冲突失败') })
+      .finally(() => { if (!silent) setConflictsLoading(false) })
   }
 
   useEffect(() => {
     void loadDevices()
-    void loadDeliveries()
     void loadDraft()
     void loadAutoStatus()
     void loadConflicts()
-    const deliveryTimer = window.setInterval(() => void loadDeliveries(true), 5_000)
     const autoStatusTimer = window.setInterval(() => void loadAutoStatus(true), 5_000)
     const draftTimer = window.setInterval(() => void loadDraft(true), 10_000)
     const conflictTimer = window.setInterval(() => void loadConflicts(true), 10_000)
     return () => {
-      window.clearInterval(deliveryTimer)
       window.clearInterval(autoStatusTimer)
       window.clearInterval(draftTimer)
       window.clearInterval(conflictTimer)
     }
   }, [])
 
-  const queueDeliveries = deliveries.filter(item => item.state === 'queued' || item.state === 'partial')
-  const completedDeliveries = deliveries.filter(item => item.state === 'delivered' || item.state === 'canceled')
+  const activeDevices = devices.filter(item => !item.revoked_at)
   const activeLoading = activeTab === 'devices'
     ? devicesLoading
     : activeTab === 'sync'
       ? conflictsLoading
-      : activeTab === 'publish'
-        ? draftLoading || autoStatusLoading
-        : deliveriesLoading
+      : draftLoading || autoStatusLoading
 
   const createCode = async () => {
     setBusy('pair')
@@ -374,12 +194,12 @@ export function KindleDevicesModal({ onClose, mode = 'modal' }: Props) {
   }
 
   const revoke = async (device: KindleDevice) => {
-    if (!window.confirm(`撤销设备“${device.device_name}”吗？该设备之后将无法领取推送，尚未领取的投递会取消。`)) return
+    if (!window.confirm(`撤销设备“${device.device_name}”吗？撤销后，该设备将无法同步书架和阅读进度。`)) return
     setBusy(device.device_id)
     setError('')
     try {
       await api.revokeKindleDevice(device.device_id)
-      await Promise.all([loadDevices(), loadDeliveries()])
+      await loadDevices()
     } catch (err) {
       setError(err instanceof Error ? err.message : '撤销设备失败')
     } finally {
@@ -393,7 +213,7 @@ export function KindleDevicesModal({ onClose, mode = 'modal' }: Props) {
     setError('')
     try {
       await api.deleteKindleDevice(device.device_id)
-      await Promise.all([loadDevices(), loadDeliveries()])
+      await loadDevices()
     } catch (err) {
       setError(err instanceof Error ? err.message : '删除设备失败')
     } finally {
@@ -403,20 +223,14 @@ export function KindleDevicesModal({ onClose, mode = 'modal' }: Props) {
 
   const refreshActiveTab = () => {
     setError('')
-    if (activeTab === 'devices') {
-      void loadDevices()
-    } else if (activeTab === 'sync') {
-      void loadConflicts()
-    } else if (activeTab === 'publish') {
-      void Promise.all([loadDraft(), loadAutoStatus()])
-    } else {
-      void loadDeliveries()
-    }
+    if (activeTab === 'devices') void loadDevices()
+    else if (activeTab === 'sync') void loadConflicts()
+    else void Promise.all([loadDraft(), loadAutoStatus()])
   }
 
   const publishDraft = async () => {
     if (!draft || draft.changes.length === 0 || publishing) return
-    if (!window.confirm('手动上架会跳过“等待全书缓存完成”的自动门槛。确定继续吗？')) return
+    if (!window.confirm('立即上架当前改动？书籍需要先完成全本缓存。')) return
     setPublishing(true)
     setError('')
     try {
@@ -449,11 +263,7 @@ export function KindleDevicesModal({ onClose, mode = 'modal' }: Props) {
     setBusy(busyKey)
     setError('')
     try {
-      await api.resolveKindleProgressConflict(
-        conflict.conflict_id,
-        resolution,
-        conflict.current?.progress_version,
-      )
+      await api.resolveKindleProgressConflict(conflict.conflict_id, resolution, conflict.current?.progress_version)
       await loadConflicts()
     } catch (err) {
       setError(err instanceof Error ? err.message : '解决阅读进度冲突失败')
@@ -463,19 +273,31 @@ export function KindleDevicesModal({ onClose, mode = 'modal' }: Props) {
     }
   }
 
+  const pendingChanges = draft?.changes.length ?? 0
+
   const content = (
-    <Stack gap="lg">
+    <div className="m3-stack" style={{ gap: 16 }}>
       {mode === 'page' && (
-        <Stack gap={4}>
-          <Text size="xs" fw={700} c="brand" tt="uppercase" lts={1.2}>Kindle</Text>
-          <Title order={1} fz={{ base: 26, sm: 32 }}>Kindle 同步中心</Title>
-          <Text size="sm" c="dimmed">
-            逐本上架持续同步的书架，处理多端阅读进度冲突，并查看 EPUB 推送记录。
-          </Text>
-        </Stack>
+        <div className="m3-between" style={{ flexWrap: 'wrap', gap: 10 }}>
+          <h1 className="m3-title-lg m3-desktop-title">设备与任务</h1>
+          <div className="m3-row" style={{ gap: 8, marginLeft: 'auto' }}>
+            <M3Tag tone="primary">在线配对 {activeDevices.length} 台</M3Tag>
+            <M3Button
+              size="sm"
+              variant="outlined"
+              tone="neutral"
+              loading={activeLoading}
+              icon={<Icon name="refresh" size={15} />}
+              onClick={refreshActiveTab}
+            >
+              刷新
+            </M3Button>
+          </div>
+        </div>
       )}
 
-      <Tabs
+      {/* Clean MD3 Tabs — badge ONLY when actionable count > 0, never a dot on every tab */}
+      <M3Tabs
         value={activeTab}
         onChange={value => {
           const next = (value as KindleTab) || 'devices'
@@ -483,446 +305,370 @@ export function KindleDevicesModal({ onClose, mode = 'modal' }: Props) {
           if (next === 'sync') void loadConflicts()
           if (next === 'publish') void loadDraft()
         }}
-      >
-        <Tabs.List>
-          <Tabs.Tab
-            value="devices"
-            leftSection={<Icon name="device" size={15} />}
-            rightSection={<Badge size="xs" variant="light" color="gray">{devices.length}</Badge>}
-          >
-            设备
-          </Tabs.Tab>
-          <Tabs.Tab
-            value="sync"
-            leftSection={<Icon name="refresh" size={15} />}
-            rightSection={<Badge size="xs" variant="light" color={conflicts.length > 0 ? 'yellow' : 'gray'}>{conflicts.length}</Badge>}
-          >
-            同步冲突
-          </Tabs.Tab>
-          <Tabs.Tab
-            value="publish"
-            leftSection={<Icon name="send" size={15} />}
-            rightSection={<Badge size="xs" variant="light" color={(draft?.changes.length ?? 0) > 0 ? 'brand' : 'gray'}>{draft?.changes.length ?? 0}</Badge>}
-          >
-            上架
-          </Tabs.Tab>
-          <Tabs.Tab
-            value="queue"
-            leftSection={<Icon name="clock" size={15} />}
-            rightSection={<Badge size="xs" variant="light" color={queueDeliveries.length > 0 ? 'gold' : 'gray'}>{queueDeliveries.length}</Badge>}
-          >
-            队列
-          </Tabs.Tab>
-          <Tabs.Tab
-            value="completed"
-            leftSection={<Icon name="checkCircle" size={15} />}
-            rightSection={<Badge size="xs" variant="light" color="teal">{completedDeliveries.length}</Badge>}
-          >
-            已完成
-          </Tabs.Tab>
-        </Tabs.List>
-
-        <Tabs.Panel value="devices" pt="md">
-          <Stack gap="md">
-            <Group gap="xs">
-              <Button
-                loading={busy === 'pair'}
-                leftSection={<Icon name="plus" size={15} />}
-                onClick={() => void createCode()}
-              >
-                {busy === 'pair' ? '正在生成…' : '生成配对码'}
-              </Button>
-              <Button
-                variant="default"
-                loading={activeLoading}
-                leftSection={<Icon name="refresh" size={15} />}
-                onClick={refreshActiveTab}
-              >
-                刷新状态
-              </Button>
-            </Group>
-
-            {pairing && (
-              <Alert color="brand" variant="light" title="请在 5 分钟内完成配对" icon={<Icon name="wifi" size={18} />}>
-                <Stack gap="xs">
-                  <Text size="sm">
-                    在 KOReader 的 Legado server → Find server on LAN 中选择此服务器并输入配对码；无法自动发现时改用 Pair manually。
-                  </Text>
-                  <Code fz={28} fw={700} p="sm" style={{ letterSpacing: 4, width: 'fit-content' }}>
-                    {pairing.pairing_code}
-                  </Code>
-                  <Text size="xs" c="dimmed">有效期至：{formatSeen(pairing.expires_at)}</Text>
-                </Stack>
-              </Alert>
-            )}
-
-            {devicesLoading ? (
-              <Group justify="center" py="xl">
-                <Loader size="sm" />
-                <Text size="sm" c="dimmed">正在读取设备…</Text>
-              </Group>
-            ) : devices.length === 0 ? (
-              <Paper p="xl" ta="center" style={{ background: 'var(--surface-muted)' }}>
-                <Text size="sm" c="dimmed">还没有配对设备。</Text>
-              </Paper>
-            ) : (
-              <Stack gap="xs">
-                {devices.map(device => (
-                  <Card key={device.device_id} p="md" style={{ opacity: device.revoked_at ? 0.72 : 1 }}>
-                    <Group justify="space-between" wrap="nowrap" gap="md">
-                      <Group gap="sm" wrap="nowrap" style={{ minWidth: 0 }}>
-                        <ThemeIcon size="lg" variant="light" color={device.revoked_at ? 'gray' : 'brand'}>
-                          <Icon name="device" size={18} />
-                        </ThemeIcon>
-                        <Stack gap={2} style={{ minWidth: 0 }}>
-                          <Group gap="xs">
-                            <Text fw={600} truncate>{device.device_name}</Text>
-                            <Badge size="xs" variant="light" color={device.revoked_at ? 'gray' : 'teal'}>
-                              {device.revoked_at ? '已撤销' : '已配对'}
-                            </Badge>
-                          </Group>
-                          <Text size="xs" c="dimmed">
-                            {device.revoked_at ? `撤销于 ${formatSeen(device.revoked_at)}` : `最后连接：${formatSeen(device.last_seen_at)}`}
-                          </Text>
-                        </Stack>
-                      </Group>
-                      <Button
-                        size="xs"
-                        variant="light"
-                        color="red"
-                        loading={busy === device.device_id}
-                        leftSection={<Icon name="trash" size={14} />}
-                        onClick={() => void (device.revoked_at ? deleteRevoked(device) : revoke(device))}
-                      >
-                        {device.revoked_at ? '删除' : '撤销'}
-                      </Button>
-                    </Group>
-                  </Card>
-                ))}
-              </Stack>
-            )}
-          </Stack>
-        </Tabs.Panel>
-
-        <Tabs.Panel value="sync" pt="md">
-          <Stack gap="md">
-            <Group justify="space-between" wrap="wrap" gap="xs">
-              <Button
-                variant="default"
-                loading={activeLoading}
-                leftSection={<Icon name="refresh" size={15} />}
-                onClick={refreshActiveTab}
-              >
-                刷新冲突
-              </Button>
-              <Text size="xs" c="dimmed">Kindle 联网后会自动上传进度并拉取新章节；并发修改会保留在这里。</Text>
-            </Group>
-
-            {conflictsLoading ? (
-              <Group justify="center" py="xl">
-                <Loader size="sm" />
-                <Text size="sm" c="dimmed">正在读取阅读进度…</Text>
-              </Group>
-            ) : conflicts.length === 0 ? (
-              <Paper p="xl" ta="center" style={{ background: 'var(--surface-muted)' }}>
-                <Stack align="center" gap="xs">
-                  <ThemeIcon size="lg" radius="xl" variant="light" color="teal">
-                    <Icon name="checkCircle" size={18} />
-                  </ThemeIcon>
-                  <Text fw={600}>阅读进度已同步</Text>
-                  <Text size="xs" c="dimmed">当前没有需要人工处理的位置冲突。</Text>
-                </Stack>
-              </Paper>
-            ) : (
-              <Stack gap="sm" aria-live="polite">
-                {conflicts.map(conflict => {
-                  const serverBusy = busy === `${conflict.conflict_id}:server`
-                  const kindleBusy = busy === `${conflict.conflict_id}:kindle`
-                  return (
-                    <Card key={conflict.conflict_id} p="md">
-                      <Stack gap="sm">
-                        <Group justify="space-between">
-                          <Stack gap={2}>
-                            <Text fw={700}>{conflict.title}</Text>
-                            <Text size="xs" c="dimmed">创建于 {formatSeen(conflict.created_at)}</Text>
-                          </Stack>
-                          <Badge color="yellow" variant="light">待处理</Badge>
-                        </Group>
-                        <SimpleGrid cols={{ base: 1, sm: 2 }} spacing="sm">
-                          <Paper p="sm" style={{ background: 'var(--surface-muted)' }}>
-                            <Stack gap={2}>
-                              <Text size="xs" c="dimmed">服务端当前位置</Text>
-                              <Text size="sm" fw={600}>{progressPositionLabel(conflict.current)}</Text>
-                              <Text size="xs" c="dimmed">{progressPositionMeta(conflict.current)}</Text>
-                            </Stack>
-                          </Paper>
-                          <Paper p="sm" style={{ background: 'var(--surface-muted)' }}>
-                            <Stack gap={2}>
-                              <Text size="xs" c="dimmed">Kindle 上报位置</Text>
-                              <Text size="sm" fw={600}>{progressPositionLabel(conflict.candidate)}</Text>
-                              <Text size="xs" c="dimmed">{progressPositionMeta(conflict.candidate)}</Text>
-                            </Stack>
-                          </Paper>
-                        </SimpleGrid>
-                        <Group justify="flex-end" gap="xs">
-                          <Button
-                            size="xs"
-                            variant="default"
-                            loading={serverBusy}
-                            disabled={Boolean(busy)}
-                            leftSection={<Icon name="check" size={14} />}
-                            onClick={() => void resolveConflict(conflict, 'server')}
-                          >
-                            保留服务端
-                          </Button>
-                          <Button
-                            size="xs"
-                            loading={kindleBusy}
-                            disabled={Boolean(busy)}
-                            leftSection={<Icon name="download" size={14} />}
-                            onClick={() => void resolveConflict(conflict, 'kindle')}
-                          >
-                            使用 Kindle
-                          </Button>
-                        </Group>
-                      </Stack>
-                    </Card>
-                  )
-                })}
-              </Stack>
-            )}
-          </Stack>
-        </Tabs.Panel>
-
-        <Tabs.Panel value="publish" pt="md">
-          <Stack gap="md">
-            <Group justify="space-between" wrap="wrap" gap="xs">
-              <Button
-                variant="default"
-                loading={activeLoading}
-                disabled={publishing}
-                leftSection={<Icon name="refresh" size={15} />}
-                onClick={refreshActiveTab}
-              >
-                刷新上架状态
-              </Button>
-              <Text size="xs" c="dimmed">自动上架每 5 秒刷新；Kindle 只负责阅读书架内容</Text>
-            </Group>
-
-            {autoStatusLoading && !autoStatus ? (
-              <Group justify="center" py="xl">
-                <Loader size="sm" />
-                <Text size="sm" c="dimmed">正在读取自动上架状态…</Text>
-              </Group>
-            ) : autoStatus ? (
-              <Card p="md" aria-live="polite">
-                <Stack gap="sm">
-                  <Group justify="space-between" wrap="nowrap" align="flex-start">
-                    <Group gap="sm" wrap="nowrap" align="flex-start">
-                      <ThemeIcon
-                        size="lg"
-                        variant="light"
-                        color={autoStatus.state === 'failed' || autoStatus.state === 'blocked' ? 'red' : autoStatus.enabled ? 'brand' : 'gray'}
-                      >
-                        <Icon name="activity" size={18} />
-                      </ThemeIcon>
-                      <Stack gap={2}>
-                        <Text fw={700}>{autoPublishStateLabel(autoStatus)}</Text>
-                        <Text size="xs" c="dimmed">{autoPublishStateHint(autoStatus)}</Text>
-                      </Stack>
-                    </Group>
-                    <Badge variant="light" color={autoStatus.enabled ? 'teal' : 'gray'}>
-                      {autoStatus.enabled ? '自动' : '关闭'}
-                    </Badge>
-                  </Group>
-
-                  {autoStatus.blockers.length > 0 && (
-                    <Stack gap="xs">
-                      {autoStatus.blockers.map(blocker => {
-                        const progress = autoBlockerProgress(blocker)
-                        return (
-                          <Paper key={blocker.book_id} p="sm" style={{ background: 'var(--surface-muted)' }}>
-                            <Stack gap={6}>
-                              <Group justify="space-between" wrap="nowrap">
-                                <Text size="sm" fw={600} truncate>{blocker.title}</Text>
-                                <Text size="xs" c="dimmed">
-                                  {autoBlockerStateLabel(blocker.state)}
-                                  {blocker.total_chapters > 0 ? ` · ${blocker.cached_chapters}/${blocker.total_chapters}` : ''}
-                                </Text>
-                              </Group>
-                              {blocker.total_chapters > 0 && (
-                                <Progress value={progress} size="sm" aria-label={`缓存进度 ${blocker.cached_chapters}/${blocker.total_chapters}`} />
-                              )}
-                              {blocker.last_error && <Text size="xs" c="red">{blocker.last_error}</Text>}
-                            </Stack>
-                          </Paper>
-                        )
-                      })}
-                    </Stack>
-                  )}
-
-                  {(autoStatus.last_published_at || autoStatus.last_error) && (
-                    <Group gap="md" wrap="wrap">
-                      {autoStatus.last_published_at && (
-                        <Text size="xs" c="dimmed">上次自动上架：{formatSeen(autoStatus.last_published_at)}</Text>
-                      )}
-                      {autoStatus.last_error && <Text size="xs" c="red">{autoStatus.last_error}</Text>}
-                    </Group>
-                  )}
-
-                  {autoStatus.enabled && autoStatus.blockers.length === 0 &&
-                    (autoStatus.state === 'waiting' || autoStatus.state === 'failed') && (
-                      <Group justify="space-between" wrap="wrap" gap="xs">
-                        <Text size="xs" c="dimmed">该操作只会跳过防抖，不会绕过全书缓存门槛。</Text>
-                        <Button
-                          size="xs"
-                          loading={autoRetrying}
-                          leftSection={<Icon name="upload" size={14} />}
-                          onClick={() => void retryAutoPublish()}
-                        >
-                          {autoRetrying ? '正在请求…' : '立即上架已就绪书籍'}
-                        </Button>
-                      </Group>
-                    )}
-                </Stack>
-              </Card>
-            ) : null}
-
-            {draftLoading ? (
-              <Group justify="center" py="xl">
-                <Loader size="sm" />
-                <Text size="sm" c="dimmed">正在读取书架改动…</Text>
-              </Group>
-            ) : !draft ? (
-              <Paper p="lg" ta="center" style={{ background: 'var(--surface-muted)' }}>
-                <Text size="sm" c="dimmed">暂时无法读取待上架书架。</Text>
-              </Paper>
-            ) : draft.changes.length === 0 ? (
-              <Paper p="xl" ta="center" style={{ background: 'var(--surface-muted)' }}>
-                <Stack align="center" gap="xs">
-                  <ThemeIcon size="lg" radius="xl" variant="light" color="teal">
-                    <Icon name="checkCircle" size={18} />
-                  </ThemeIcon>
-                  <Text fw={600}>已上架书架与当前书架一致</Text>
-                  <Text size="xs" c="dimmed">
-                    {autoStatus?.last_published_at
-                      ? `上次自动上架：${formatSeen(autoStatus.last_published_at)}`
-                      : lastPublication
-                        ? `刚刚上架：${formatSeen(lastPublication.published_at)}`
-                        : draft.base_publication_id
-                          ? `当前上架版本：${draft.base_publication_id}`
-                          : '还没有需要上架的书架改动。'}
-                  </Text>
-                </Stack>
-              </Paper>
-            ) : (
-              <Card p="md">
-                <Stack gap="md">
-                  <Group justify="space-between" wrap="nowrap">
-                    <Stack gap={2}>
-                      <Text fw={700}>{draft.base_publication_id ? '待上架书架改动' : '首次上架书架'}</Text>
-                      <Text size="xs" c="dimmed">
-                        {draft.changes.length} 项改动 · {draft.base_publication_id ? '更新已有上架版本' : '建立第一份 Kindle 上架版本'}
-                      </Text>
-                    </Stack>
-                    <Badge size="lg" variant="light">{draft.changes.length}</Badge>
-                  </Group>
-
-                  <Text size="xs" c="dimmed">
-                    一本书的全文缓存成功后，Server 会立即为这本书生成独立上架版本。其他书仍在缓存或失败不会阻塞它，也不会把未完成的书上架给 Kindle。
-                  </Text>
-
-                  <Stack gap="xs" aria-label="待上架书架改动">
-                    {draft.changes.map(change => (
-                      <Paper key={`${change.operation}:${change.book_id}`} p="xs" style={{ background: 'var(--surface-muted)' }}>
-                        <Group justify="space-between" wrap="nowrap" gap="sm">
-                          <Group gap="xs" wrap="nowrap" style={{ minWidth: 0 }}>
-                            <Badge size="xs" variant="light" color={draftOperationColor(change.operation)}>
-                              {draftOperationLabel(change.operation)}
-                            </Badge>
-                            <Text size="sm" fw={600} truncate>{change.title}</Text>
-                          </Group>
-                          <Text size="xs" c="dimmed" truncate maw={220} title={change.book_id}>{change.book_id}</Text>
-                        </Group>
-                      </Paper>
-                    ))}
-                  </Stack>
-
-                  <Accordion variant="contained">
-                    <Accordion.Item value="manual-publish">
-                      <Accordion.Control>高级操作：手动上架</Accordion.Control>
-                      <Accordion.Panel>
-                        <Stack gap="xs">
-                          <Text size="xs" c="dimmed">仅用于排障。手动上架会跳过全书缓存完成检查。</Text>
-                          <Button
-                            size="xs"
-                            variant="default"
-                            w="fit-content"
-                            loading={publishing}
-                            disabled={publishing || autoStatus?.state === 'publishing'}
-                            leftSection={<Icon name="upload" size={14} />}
-                            onClick={() => void publishDraft()}
-                          >
-                            {publishing ? '正在上架…' : '强制上架当前改动'}
-                          </Button>
-                        </Stack>
-                      </Accordion.Panel>
-                    </Accordion.Item>
-                  </Accordion>
-                </Stack>
-              </Card>
-            )}
-          </Stack>
-        </Tabs.Panel>
-
-        <Tabs.Panel value="queue" pt="md">
-          <Stack gap="md">
-            <Group justify="space-between">
-              <Button
-                variant="default"
-                loading={activeLoading}
-                leftSection={<Icon name="refresh" size={15} />}
-                onClick={refreshActiveTab}
-              >
-                刷新记录
-              </Button>
-              <Text size="xs" c="dimmed">队列每 5 秒自动刷新</Text>
-            </Group>
-            <DeliveryList deliveries={queueDeliveries} loading={deliveriesLoading} kind="queue" />
-          </Stack>
-        </Tabs.Panel>
-
-        <Tabs.Panel value="completed" pt="md">
-          <Stack gap="md">
-            <Group justify="space-between">
-              <Button
-                variant="default"
-                loading={activeLoading}
-                leftSection={<Icon name="refresh" size={15} />}
-                onClick={refreshActiveTab}
-              >
-                刷新记录
-              </Button>
-              <Text size="xs" c="dimmed">队列每 5 秒自动刷新</Text>
-            </Group>
-            <DeliveryList deliveries={completedDeliveries} loading={deliveriesLoading} kind="completed" />
-          </Stack>
-        </Tabs.Panel>
-      </Tabs>
+        tabs={[
+          { value: 'devices', label: '设备', icon: <Icon name="device" size={16} /> },
+          { value: 'sync', label: '冲突', icon: <Icon name="refresh" size={16} />, badge: conflicts.length },
+          { value: 'publish', label: '上架', icon: <Icon name="send" size={16} />, badge: pendingChanges },
+        ]}
+      />
 
       {error && (
-        <Alert color="red" variant="light" icon={<Icon name="alert" size={16} />}>
+        <M3Alert tone="error" icon={<Icon name="alert" size={18} />}>
           {error}
-        </Alert>
+        </M3Alert>
       )}
-    </Stack>
+
+      {activeTab === 'devices' && (
+        <div className="m3-stack" style={{ gap: 14 }}>
+          <div className="m3-row-wrap">
+            <M3Button
+              size="sm"
+              variant="filled"
+              loading={busy === 'pair'}
+              icon={<Icon name="plus" size={15} />}
+              onClick={() => void createCode()}
+            >
+              {busy === 'pair' ? '生成中…' : '生成配对码'}
+            </M3Button>
+            {mode === 'modal' && (
+              <M3Button
+                size="sm"
+                variant="outlined"
+                tone="neutral"
+                loading={activeLoading}
+                icon={<Icon name="refresh" size={15} />}
+                onClick={refreshActiveTab}
+              >
+                刷新
+              </M3Button>
+            )}
+          </div>
+
+          {pairing && (
+            <div
+              className="m3-stack"
+              style={{
+                padding: 16,
+                borderRadius: 16,
+                backgroundColor: 'rgb(var(--mdui-color-primary-container))',
+                color: 'rgb(var(--mdui-color-on-primary-container))',
+                gap: 10,
+              }}
+            >
+              <div className="m3-between">
+                <div className="m3-row" style={{ gap: 8 }}>
+                  <Icon name="wifi" size={17} />
+                  <span className="m3-title-sm" style={{ color: 'inherit' }}>配对码</span>
+                </div>
+                <M3Button
+                  size="xs"
+                  variant="filled"
+                  icon={<Icon name={copiedCode ? 'check' : 'copy'} size={14} />}
+                  onClick={() => {
+                    void navigator.clipboard?.writeText(pairing.pairing_code).then(() => {
+                      setCopiedCode(true)
+                      window.setTimeout(() => setCopiedCode(false), 1800)
+                    }).catch(() => undefined)
+                  }}
+                >
+                  {copiedCode ? '已复制' : '复制'}
+                </M3Button>
+              </div>
+              <div
+                className="m3-mono"
+                style={{
+                  fontSize: '1.75rem',
+                  fontWeight: 700,
+                  letterSpacing: 5,
+                  padding: '8px 14px',
+                  borderRadius: 12,
+                  width: 'fit-content',
+                  backgroundColor: 'rgb(var(--mdui-color-surface-container-lowest))',
+                  color: 'rgb(var(--mdui-color-on-surface))',
+                }}
+              >
+                {pairing.pairing_code}
+              </div>
+              <span className="m3-body-xs" style={{ opacity: 0.85 }}>
+                有效期至 {formatSeen(pairing.expires_at)}
+              </span>
+            </div>
+          )}
+
+          {devicesLoading ? (
+            <div className="m3-row" style={{ justifyContent: 'center', padding: '32px 0' }}>
+              <M3Spinner size={24} />
+            </div>
+          ) : devices.length === 0 ? (
+            <M3EmptyState icon={<Icon name="device" size={22} />} title="暂无配对设备" />
+          ) : (
+            <div className="m3-stack" style={{ gap: 10 }}>
+              {devices.map(device => (
+                <M3Card key={device.device_id} variant="outlined" style={{ padding: 14, opacity: device.revoked_at ? 0.72 : 1 }}>
+                  <div className="m3-between" style={{ flexWrap: 'wrap', gap: 10 }}>
+                    <div className="m3-row" style={{ gap: 12, flex: '1 1 200px', minWidth: 0 }}>
+                      <div
+                        style={{
+                          width: 40,
+                          height: 40,
+                          borderRadius: 9999,
+                          display: 'grid',
+                          placeItems: 'center',
+                          flexShrink: 0,
+                          backgroundColor: device.revoked_at
+                            ? 'rgb(var(--mdui-color-surface-container-high))'
+                            : 'rgb(var(--mdui-color-primary-container))',
+                          color: device.revoked_at
+                            ? 'rgb(var(--mdui-color-on-surface-variant))'
+                            : 'rgb(var(--mdui-color-on-primary-container))',
+                        }}
+                      >
+                        <Icon name="device" size={18} />
+                      </div>
+                      <div className="m3-stack" style={{ gap: 4, flex: 1, minWidth: 0 }}>
+                        <div className="m3-row-wrap" style={{ gap: 6 }}>
+                          <span className="m3-title-sm" style={{ wordBreak: 'break-word' }}>{device.device_name}</span>
+                          <M3Tag tone={device.revoked_at ? 'neutral' : 'success'} size="xs">
+                            {device.revoked_at ? '已撤销' : '已配对'}
+                          </M3Tag>
+                        </div>
+                        <span className="m3-body-xs m3-muted">
+                          {device.revoked_at ? `撤销于 ${formatSeen(device.revoked_at)}` : `最后连接 ${formatSeen(device.last_seen_at)}`}
+                        </span>
+                      </div>
+                    </div>
+                    <M3Button
+                      size="xs"
+                      variant="tonal"
+                      tone="danger"
+                      loading={busy === device.device_id}
+                      icon={<Icon name="trash" size={14} />}
+                      onClick={() => void (device.revoked_at ? deleteRevoked(device) : revoke(device))}
+                    >
+                      {device.revoked_at ? '删除' : '撤销'}
+                    </M3Button>
+                  </div>
+                </M3Card>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
+      {activeTab === 'sync' && (
+        <div className="m3-stack" style={{ gap: 12 }}>
+          {conflictsLoading ? (
+            <div className="m3-row" style={{ justifyContent: 'center', padding: '32px 0' }}>
+              <M3Spinner size={24} />
+            </div>
+          ) : conflicts.length === 0 ? (
+            <M3EmptyState icon={<Icon name="checkCircle" size={22} />} title="无进度冲突" />
+          ) : (
+            <div className="m3-stack" style={{ gap: 10 }} aria-live="polite">
+              {conflicts.map(conflict => {
+                const serverBusy = busy === `${conflict.conflict_id}:server`
+                const kindleBusy = busy === `${conflict.conflict_id}:kindle`
+                return (
+                  <M3Card key={conflict.conflict_id} variant="outlined" style={{ padding: 14 }}>
+                    <div className="m3-stack" style={{ gap: 12 }}>
+                      <div className="m3-between">
+                        <div className="m3-stack" style={{ gap: 2 }}>
+                          <span className="m3-title-sm m3-truncate">{conflict.title}</span>
+                          <span className="m3-body-xs m3-muted">{formatSeen(conflict.created_at)}</span>
+                        </div>
+                        <M3Tag tone="warning">待处理</M3Tag>
+                      </div>
+                      <div className="m3-grid-2">
+                        <div className="m3-surface-box m3-stack" style={{ gap: 3, padding: 12 }}>
+                          <span className="m3-body-xs m3-muted">服务端</span>
+                          <span className="m3-title-sm">{progressPositionLabel(conflict.current)}</span>
+                          <span className="m3-body-xs m3-muted">{progressPositionMeta(conflict.current)}</span>
+                        </div>
+                        <div className="m3-surface-box m3-stack" style={{ gap: 3, padding: 12 }}>
+                          <span className="m3-body-xs m3-muted">Kindle</span>
+                          <span className="m3-title-sm">{progressPositionLabel(conflict.candidate)}</span>
+                          <span className="m3-body-xs m3-muted">{progressPositionMeta(conflict.candidate)}</span>
+                        </div>
+                      </div>
+                      <div className="m3-row" style={{ justifyContent: 'flex-end' }}>
+                        <M3Button
+                          size="xs"
+                          variant="outlined"
+                          tone="neutral"
+                          loading={serverBusy}
+                          disabled={Boolean(busy)}
+                          icon={<Icon name="check" size={14} />}
+                          onClick={() => void resolveConflict(conflict, 'server')}
+                        >
+                          保留服务端
+                        </M3Button>
+                        <M3Button
+                          size="xs"
+                          variant="filled"
+                          loading={kindleBusy}
+                          disabled={Boolean(busy)}
+                          icon={<Icon name="download" size={14} />}
+                          onClick={() => void resolveConflict(conflict, 'kindle')}
+                        >
+                          使用 Kindle
+                        </M3Button>
+                      </div>
+                    </div>
+                  </M3Card>
+                )
+              })}
+            </div>
+          )}
+        </div>
+      )}
+
+      {activeTab === 'publish' && (
+        <div className="m3-stack" style={{ gap: 12 }}>
+          {autoStatusLoading && !autoStatus ? (
+            <div className="m3-row" style={{ justifyContent: 'center', padding: '24px 0' }}>
+              <M3Spinner size={22} />
+            </div>
+          ) : autoStatus ? (
+            <M3Card variant="outlined" style={{ padding: 14 }} aria-live="polite">
+              <div className="m3-stack" style={{ gap: 10 }}>
+                <div className="m3-between">
+                  <div className="m3-row" style={{ gap: 10 }}>
+                    <Icon name="activity" size={18} />
+                    <div className="m3-stack" style={{ gap: 2 }}>
+                      <span className="m3-title-sm">{autoPublishStateLabel(autoStatus)}</span>
+                      {autoPublishStateHint(autoStatus) && (
+                        <span className="m3-body-xs m3-muted">{autoPublishStateHint(autoStatus)}</span>
+                      )}
+                    </div>
+                  </div>
+                  <M3Tag tone={autoStatus.enabled ? 'success' : 'neutral'}>
+                    {autoStatus.enabled ? '自动' : '关闭'}
+                  </M3Tag>
+                </div>
+
+                {autoStatus.blockers.length > 0 && (
+                  <div className="m3-stack" style={{ gap: 8 }}>
+                    {autoStatus.blockers.map(blocker => (
+                      <div key={blocker.book_id} className="m3-surface-box m3-stack" style={{ gap: 6, padding: 12 }}>
+                        <div className="m3-between">
+                          <span className="m3-body-sm m3-truncate" style={{ fontWeight: 500 }}>{blocker.title}</span>
+                          <span className="m3-body-xs m3-muted" style={{ flexShrink: 0 }}>
+                            {autoBlockerStateLabel(blocker.state)}
+                            {blocker.total_chapters > 0 ? ` · ${blocker.cached_chapters}/${blocker.total_chapters}` : ''}
+                          </span>
+                        </div>
+                        {blocker.total_chapters > 0 && <M3Progress value={autoBlockerProgress(blocker)} />}
+                        {blocker.last_error && (
+                          <span className="m3-body-xs" style={{ color: 'rgb(var(--mdui-color-error))' }}>
+                            {blocker.last_error}
+                          </span>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                {(autoStatus.last_published_at || autoStatus.last_error) && (
+                  <div className="m3-row-wrap" style={{ gap: 12 }}>
+                    {autoStatus.last_published_at && (
+                      <span className="m3-body-xs m3-muted">上次上架 {formatSeen(autoStatus.last_published_at)}</span>
+                    )}
+                    {autoStatus.last_error && (
+                      <span className="m3-body-xs" style={{ color: 'rgb(var(--mdui-color-error))' }}>
+                        {autoStatus.last_error}
+                      </span>
+                    )}
+                  </div>
+                )}
+
+                {autoStatus.enabled && autoStatus.blockers.length === 0 &&
+                  (autoStatus.state === 'waiting' || autoStatus.state === 'failed') && (
+                    <div className="m3-row" style={{ justifyContent: 'flex-end' }}>
+                      <M3Button
+                        size="xs"
+                        variant="filled"
+                        loading={autoRetrying}
+                        icon={<Icon name="upload" size={14} />}
+                        onClick={() => void retryAutoPublish()}
+                      >
+                        {autoRetrying ? '请求中…' : '立即上架'}
+                      </M3Button>
+                    </div>
+                  )}
+              </div>
+            </M3Card>
+          ) : null}
+
+          {draftLoading ? (
+            <div className="m3-row" style={{ justifyContent: 'center', padding: '24px 0' }}>
+              <M3Spinner size={22} />
+            </div>
+          ) : !draft ? (
+            <M3EmptyState icon={<Icon name="alert" size={22} />} title="无法读取待上架改动" />
+          ) : draft.changes.length === 0 ? (
+            <M3EmptyState
+              icon={<Icon name="checkCircle" size={22} />}
+              title={
+                <span>
+                  已上架书架已是最新
+                  {(autoStatus?.last_published_at || lastPublication) && (
+                    <span className="m3-body-xs m3-muted" style={{ display: 'block', marginTop: 4 }}>
+                      {formatSeen(autoStatus?.last_published_at ?? lastPublication?.published_at)}
+                    </span>
+                  )}
+                </span>
+              }
+            />
+          ) : (
+            <M3Card variant="outlined" style={{ padding: 14 }}>
+              <div className="m3-stack" style={{ gap: 12 }}>
+                <div className="m3-between">
+                  <span className="m3-title-sm">待上架改动</span>
+                  <M3Tag tone="primary">{draft.changes.length} 项</M3Tag>
+                </div>
+
+                <div className="m3-stack" style={{ gap: 6 }}>
+                  {draft.changes.map(change => (
+                    <div key={`${change.operation}:${change.book_id}`} className="m3-surface-box m3-row" style={{ padding: '8px 12px' }}>
+                      <M3Tag tone={draftOperationTone(change.operation)} size="xs">
+                        {draftOperationLabel(change.operation)}
+                      </M3Tag>
+                      <span className="m3-body-sm m3-truncate" style={{ fontWeight: 500 }}>{change.title}</span>
+                    </div>
+                  ))}
+                </div>
+
+                <mdui-collapse>
+                  <mdui-collapse-item value="manual">
+                    <mdui-list-item slot="header" rounded>手动上架</mdui-list-item>
+                    <div style={{ padding: '8px 16px 12px' }}>
+                      <M3Button
+                        size="xs"
+                        variant="outlined"
+                        tone="neutral"
+                        loading={publishing}
+                        disabled={publishing || autoStatus?.state === 'publishing'}
+                        icon={<Icon name="upload" size={14} />}
+                        onClick={() => void publishDraft()}
+                      >
+                        {publishing ? '上架中…' : '立即上架当前改动'}
+                      </M3Button>
+                    </div>
+                  </mdui-collapse-item>
+                </mdui-collapse>
+              </div>
+            </M3Card>
+          )}
+        </div>
+      )}
+    </div>
   )
 
   if (mode === 'page') return content
 
   return (
-    <Modal opened onClose={onClose ?? (() => undefined)} size="xl" title="Kindle 同步中心">
+    <M3Dialog open onClose={onClose ?? (() => undefined)} size="xl" headline="Kindle 同步中心">
       {content}
-    </Modal>
+    </M3Dialog>
   )
 }

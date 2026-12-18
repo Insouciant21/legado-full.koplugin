@@ -1,7 +1,6 @@
 import { useState } from 'react'
-import { Alert, Button, Group, Modal, SegmentedControl, Slider, Stack, Text } from '@mantine/core'
 import { useTranslation } from 'react-i18next'
-import { Icon } from './icons'
+import { M3Button, M3Dialog, M3Segmented, M3Slider, M3Tag } from './ui/m3'
 
 export const MIN_BOOK_CACHE_CONCURRENCY = 1
 export const MAX_BOOK_CACHE_CONCURRENCY = 9
@@ -32,7 +31,7 @@ export function savePreferredCacheConcurrency(value: number) {
   try {
     window.localStorage.setItem(CACHE_CONCURRENCY_STORAGE_KEY, String(normalized))
   } catch {
-    // Storage can be disabled in private browsing. The current server-side task still keeps its value.
+    // ignore storage errors
   }
 }
 
@@ -51,14 +50,14 @@ export function CacheConcurrencyDialog({
 }) {
   const { t } = useTranslation()
   const [chapterConcurrency, setChapterConcurrency] = useState(() =>
-    normalizeConcurrency(initialConcurrency ?? loadPreferredCacheConcurrency())
+    normalizeConcurrency(initialConcurrency ?? loadPreferredCacheConcurrency()),
   )
 
-  const speedHint = chapterConcurrency <= 2
-    ? t('shelf.cacheConcurrencyStable', '更稳妥，适合容易限流或封禁的书源')
+  const levelLabel = chapterConcurrency <= 2
+    ? '稳妥'
     : chapterConcurrency <= 5
-      ? t('shelf.cacheConcurrencyBalanced', '速度与稳定性平衡')
-      : t('shelf.cacheConcurrencyFast', '下载更快，但更容易触发书源限流')
+      ? '均衡'
+      : '高速'
 
   const confirm = () => {
     const normalized = normalizeConcurrency(chapterConcurrency)
@@ -67,78 +66,50 @@ export function CacheConcurrencyDialog({
   }
 
   return (
-    <Modal
-      opened
-      onClose={() => {
-        if (!busy) onCancel()
-      }}
-      closeOnClickOutside={!busy}
-      closeOnEscape={!busy}
-      zIndex={320}
-      size="md"
-      title={
-        <Group gap="xs">
-          <Icon name="sliders" size={18} />
-          <Text fw={700}>{t('shelf.cacheConcurrencyTitle', '选择章节并发')}</Text>
-        </Group>
+    <M3Dialog
+      open
+      onClose={() => { if (!busy) onCancel() }}
+      closeOnEsc={!busy}
+      closeOnOverlayClick={!busy}
+      zIndex={2600}
+      size="sm"
+      headline={t('shelf.cacheConcurrencyTitle', '章节并发数')}
+      actions={
+        <>
+          <M3Button variant="text" tone="neutral" disabled={busy} onClick={onCancel}>
+            {t('common.cancel', '取消')}
+          </M3Button>
+          <M3Button variant="filled" loading={busy} onClick={confirm}>
+            {busy ? t('shelf.startingCache', '启动中…') : '开始缓存'}
+          </M3Button>
+        </>
       }
     >
-      <Stack gap="md">
-        <Text size="sm" c="dimmed">
-          {t('shelf.cacheConcurrencyDescription', '《{{name}}》本次最多同时下载 {{count}} 章。并发越高，下载越快，也越容易触发书源限流。', {
-            name: bookName,
-            count: chapterConcurrency,
-          })}
-        </Text>
+      <div className="m3-stack" style={{ gap: 16 }}>
+        <div className="m3-between">
+          <span className="m3-body-sm m3-truncate" style={{ fontWeight: 500 }}>{bookName}</span>
+          <M3Tag tone="primary">{chapterConcurrency} 并发 · {levelLabel}</M3Tag>
+        </div>
 
-        <Group justify="space-between" align="baseline">
-          <Text size="sm" fw={600}>{t('shelf.cacheConcurrencySliderLabel', '章节并发数')}</Text>
-          <Text size="xl" fw={700} c="brand">
-            {chapterConcurrency} {t('shelf.cacheConcurrencyUnit', '章并发')}
-          </Text>
-        </Group>
-
-        <Slider
+        <M3Slider
           min={MIN_BOOK_CACHE_CONCURRENCY}
           max={MAX_BOOK_CACHE_CONCURRENCY}
           step={1}
           value={chapterConcurrency}
           disabled={busy}
           onChange={setChapterConcurrency}
-          marks={PRESETS.map(v => ({ value: v, label: String(v) }))}
-          mb="xs"
+          aria-label="章节并发数"
         />
 
-        <SegmentedControl
+        <M3Segmented
           fullWidth
-          disabled={busy}
           value={PRESETS.includes(chapterConcurrency as (typeof PRESETS)[number]) ? String(chapterConcurrency) : ''}
           onChange={value => {
-            if (value) setChapterConcurrency(Number(value))
+            if (!busy && value) setChapterConcurrency(Number(value))
           }}
-          data={PRESETS.map(v => ({ value: String(v), label: `${v} 并发` }))}
+          options={PRESETS.map(v => ({ value: String(v), label: `${v}`, disabled: busy }))}
         />
-
-        <Alert color={chapterConcurrency <= 2 ? 'teal' : chapterConcurrency <= 5 ? 'blue' : 'yellow'} variant="light" icon={<Icon name="activity" size={16} />}>
-          <Stack gap={2}>
-            <Text size="sm" fw={500}>{speedHint}</Text>
-            <Text size="xs" c="dimmed">
-              {t('shelf.cacheConcurrencyGlobalHint', '服务端全局同时最多抓取 9 章；多本书同时缓存时会共享这 9 个槽位。')}
-            </Text>
-          </Stack>
-        </Alert>
-
-        <Group justify="flex-end" gap="xs">
-          <Button variant="default" disabled={busy} onClick={onCancel}>
-            {t('common.cancel', '取消')}
-          </Button>
-          <Button loading={busy} onClick={confirm}>
-            {busy
-              ? t('shelf.startingCache', '启动缓存...')
-              : t('shelf.cacheConcurrencyStart', '按 {{count}} 并发开始', { count: chapterConcurrency })}
-          </Button>
-        </Group>
-      </Stack>
-    </Modal>
+      </div>
+    </M3Dialog>
   )
 }
