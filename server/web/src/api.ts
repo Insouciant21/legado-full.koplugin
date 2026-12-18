@@ -173,6 +173,23 @@ export type KindleAutoPublishStatus = {
   next_retry_at?: string | null
 }
 
+export type KindleRealtimeTopic = 'auto' | 'draft' | 'devices' | 'conflicts'
+
+export type KindleRealtimeData = {
+  auto?: KindleAutoPublishStatus
+  draft?: KindleDraftResponse
+  devices?: KindleDevice[]
+  conflicts?: KindleProgressConflict[]
+}
+
+export type KindleRealtimeEnvelope = {
+  type: 'snapshot' | 'update' | 'pong' | 'error'
+  epoch: string
+  revision: number
+  data?: KindleRealtimeData
+  message?: string
+}
+
 export type KindleProgressPosition = {
   progress_version?: string | null
   chapter_id: string
@@ -620,7 +637,28 @@ const responseErrorMessage = async (response: Response) => {
 }
 
 let csrfToken: string | null = null
-export const setCsrfToken = (token: string | null) => { csrfToken = token }
+const csrfListeners = new Set<(token: string | null) => void>()
+
+export const getCsrfToken = () => csrfToken
+
+export const onCsrfTokenChange = (listener: (token: string | null) => void) => {
+  csrfListeners.add(listener)
+  return () => {
+    csrfListeners.delete(listener)
+  }
+}
+
+export const setCsrfToken = (token: string | null) => {
+  if (csrfToken === token) return
+  csrfToken = token
+  csrfListeners.forEach(listener => {
+    try {
+      listener(token)
+    } catch {
+      // Ignore listener errors so session state propagation stays reliable
+    }
+  })
+}
 
 export class ApiRequestError extends Error {
   constructor(message: string, public readonly status: number, public readonly code?: string) {
@@ -940,6 +978,23 @@ export const api = {
   kindleAutoPublishStatus: () => request<KindleAutoPublishStatus>('/api/v1/publish/auto-status'),
   retryKindleAutoPublish: () =>
     request<KindleAutoPublishStatus>('/api/v1/publish/auto-retry', { method: 'POST' }),
+  kindleSnapshot: (
+    topics?: KindleRealtimeTopic[],
+    options?: { refresh?: boolean; signal?: AbortSignal },
+  ) => {
+    const params = new URLSearchParams()
+    if (topics && topics.length > 0) params.set('topics', topics.join(','))
+    if (options?.refresh) params.set('refresh', '1')
+    const query = params.toString()
+    return request<KindleRealtimeEnvelope>(
+      `/api/v1/kindle/snapshot${query ? `?${query}` : ''}`,
+      { signal: options?.signal },
+    )
+  },
+  kindleStreamUrl: () => {
+    const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:'
+    return `${protocol}//${window.location.host}/api/v1/kindle/stream`
+  },
   publishKindleDraft: (draftVersion: string, requestId: string) =>
     request<KindlePublication>('/api/v1/publish', {
       method: 'POST',

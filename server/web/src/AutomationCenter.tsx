@@ -1,11 +1,11 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useMemo } from 'react'
 import {
-  api,
   type BookshelfItem,
   type BookshelfRefreshStatus,
   type KindleAutoPublishStatus,
 } from './api'
 import { Icon } from './icons'
+import { useKindleAutoStatus } from './kindleRealtimeStore'
 import { M3Button, M3Tag, type M3TagTone } from './ui/m3'
 
 type AutomationCenterProps = {
@@ -40,17 +40,7 @@ export function AutomationCenter({
   onOpenBook,
   onOpenTasks,
 }: AutomationCenterProps) {
-  const [autoStatus, setAutoStatus] = useState<KindleAutoPublishStatus | null>(null)
-
-  const loadKindle = useCallback(async () => {
-    await api.kindleAutoPublishStatus().then(setAutoStatus).catch(() => undefined)
-  }, [])
-
-  useEffect(() => {
-    void loadKindle()
-    const timer = window.setInterval(() => void loadKindle(), 5000)
-    return () => window.clearInterval(timer)
-  }, [loadKindle])
+  const autoStatus = useKindleAutoStatus()
 
   const cacheTasks = useMemo(() => items.filter(item => item.cacheState === 'pending' || item.cacheState === 'caching'), [items])
   const problemItems = useMemo(

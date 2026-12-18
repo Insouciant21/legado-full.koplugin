@@ -115,7 +115,10 @@ export default defineConfig({
         navigateFallbackDenylist: [/^\/api\//],
         runtimeCaching: [
           {
-            urlPattern: ({ url }) => url.pathname.startsWith('/api/search/stream'),
+            urlPattern: ({ url }) =>
+              url.pathname.startsWith('/api/search/stream') ||
+              url.pathname.startsWith('/api/v1/kindle/stream') ||
+              url.pathname.startsWith('/api/v1/kindle/snapshot'),
             handler: 'NetworkOnly',
           },
           {
@@ -137,7 +140,10 @@ export default defineConfig({
     plugins: [pwaActivateReloadPlugin()],
     server: {
       proxy: {
-        '/api': process.env.LEGADO_BACKEND_URL || 'http://localhost:8080',
+        '/api': {
+          target: process.env.LEGADO_BACKEND_URL || 'http://localhost:8080',
+          ws: true,
+        },
       },
     },
   },
