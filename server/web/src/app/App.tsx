@@ -105,6 +105,11 @@ export default function App() {
           if (result.authenticated && result.csrfToken) {
             setAuthenticated(true)
             setCsrfToken(result.csrfToken)
+            if (event.source === 'http' && event.kind === 'forbidden') {
+              // HTTP snapshot itself returned 403 while session is valid (e.g. proxy Origin mismatch):
+              // keep fallback mode armed on periodic timer without firing an immediate retry loop.
+              return
+            }
             kindleRealtimeStore.recoverAuthenticatedSession(
               event.kind === 'forbidden' ? 'fallback_only' : 'realtime',
             )

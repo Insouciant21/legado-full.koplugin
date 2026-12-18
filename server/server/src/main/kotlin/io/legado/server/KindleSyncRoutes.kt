@@ -227,12 +227,12 @@ fun Route.kindleSyncRoutes(
                         return@webSocket
                     }
 
-                    val initialFailures = realtimeHub.ensureTopicsReady(initialTopics, forceRefresh = false)
+                    realtimeHub.ensureTopicsReady(initialTopics, forceRefresh = false)
                     val initialSent = sendMutex.withLock {
                         if (subscription.isDisconnected() || auth.csrf(session) != currentCsrf) {
                             return@withLock false
                         }
-                        val initial = realtimeHub.readCachedEnvelope("snapshot", initialTopics, initialFailures)
+                        val initial = realtimeHub.readCachedEnvelope("snapshot", initialTopics)
                         val ok = sendRawLocked(initial.envelope)
                         if (ok) {
                             subscription.markSent(initial.topicRevisions)
@@ -326,10 +326,10 @@ fun Route.kindleSyncRoutes(
                                         val nextTopics = KindleRealtimeTopic.parseList(msg.topics)
                                         val addedTopics = nextTopics - prevTopics
                                         if (addedTopics.isNotEmpty()) {
-                                            val addedFailures = realtimeHub.ensureTopicsReady(addedTopics, forceRefresh = false)
+                                            realtimeHub.ensureTopicsReady(addedTopics, forceRefresh = false)
                                             val sent = sendMutex.withLock {
                                                 if (subscription.isDisconnected()) return@withLock false
-                                                val addedSnapshot = realtimeHub.readCachedEnvelope("snapshot", addedTopics, addedFailures)
+                                                val addedSnapshot = realtimeHub.readCachedEnvelope("snapshot", addedTopics)
                                                 val ok = sendRawLocked(addedSnapshot.envelope)
                                                 if (ok) {
                                                     subscription.updateTopics(nextTopics, addedSnapshot.topicRevisions)

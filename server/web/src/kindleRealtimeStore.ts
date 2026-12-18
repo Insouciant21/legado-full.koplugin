@@ -13,9 +13,11 @@ import {
 } from './api'
 
 export type KindleAuthErrorKind = 'unauthorized' | 'forbidden'
+export type KindleAuthErrorSource = 'ws' | 'http'
 
 export type KindleAuthErrorEvent = {
   kind: KindleAuthErrorKind
+  source: KindleAuthErrorSource
   message: string
 }
 
@@ -161,13 +163,26 @@ class KindleRealtimeStore {
 
     if (!this.state.authError && getCsrfToken()) {
       if (this.wsDisabled) {
-        this.startFallbackPolling()
+        if (this.fallbackTimer === null) {
+          this.startFallbackPolling()
+        } else if (nextKey !== prevKey) {
+          // Immediately fetch newly added topics instead of waiting up to 30s for the next poll tick.
+          void this.fetchFallbackSnapshot()
+        }
       } else if (this.socket && this.socket.readyState === WebSocket.OPEN) {
         if (nextKey !== prevKey || (wasInGrace && nextKey !== this.lastSentTopicsKey)) {
           this.sendSubscribe(this.socket, nextTopics)
         }
-      } else if (!this.socket || this.socket.readyState === WebSocket.CLOSED || this.socket.readyState === WebSocket.CLOSING) {
-        this.connect()
+      } else {
+        if (this.fallbackTimer !== null && nextKey !== prevKey) {
+          void this.fetchFallbackSnapshot()
+        }
+        if (
+          this.reconnectTimer === null &&
+          (!this.socket || this.socket.readyState === WebSocket.CLOSED || this.socket.readyState === WebSocket.CLOSING)
+        ) {
+          this.connect()
+        }
       }
     }
 
@@ -242,7 +257,12 @@ class KindleRealtimeStore {
       if (controller.signal.aborted || sGen !== this.sessionGen) return
       if (err instanceof Error && err.name === 'AbortError') return
       if (isAuthHttpError(err)) {
-        this.handleAuthFailure(err.status === 403 ? 'forbidden' : 'unauthorized', err.message)
+        if (err.status === 403 && this.wsDisabled) {
+          // Already confirmed valid session in HTTP-only fallback mode; surface error without re-triggering session loop.
+          this.setState(prev => ({ ...prev, error: err.message || '访问被拒绝' }))
+          return
+        }
+        this.handleAuthFailure(err.status === 403 ? 'forbidden' : 'unauthorized', 'http', err.message)
         return
       }
       const message = err instanceof Error ? err.message : '读取 Kindle 状态失败'
@@ -268,7 +288,7 @@ class KindleRealtimeStore {
     }
   }
 
-  private handleAuthFailure(kind: KindleAuthErrorKind, message?: string) {
+  private handleAuthFailure(kind: KindleAuthErrorKind, source: KindleAuthErrorSource, message?: string) {
     const resolvedMessage = message || '登录会话已失效，请重新登录'
     this.sessionGen += 1
     this.connectionGen += 1
@@ -280,7 +300,7 @@ class KindleRealtimeStore {
       error: resolvedMessage,
     }
     this.emit()
-    const event: KindleAuthErrorEvent = { kind, message: resolvedMessage }
+    const event: KindleAuthErrorEvent = { kind, source, message: resolvedMessage }
     this.authErrorListeners.forEach(listener => {
       try {
         listener(event)
@@ -425,7 +445,12 @@ class KindleRealtimeStore {
       if (controller.signal.aborted || sGen !== this.sessionGen) return
       if (err instanceof Error && err.name === 'AbortError') return
       if (isAuthHttpError(err)) {
-        this.handleAuthFailure(err.status === 403 ? 'forbidden' : 'unauthorized', err.message)
+        if (err.status === 403 && this.wsDisabled) {
+          // Already confirmed valid session in HTTP-only fallback mode; surface error without re-triggering session loop.
+          this.setState(prev => ({ ...prev, error: err.message || '访问被拒绝' }))
+          return
+        }
+        this.handleAuthFailure(err.status === 403 ? 'forbidden' : 'unauthorized', 'http', err.message)
         return
       }
       const message = err instanceof Error ? err.message : '读取 Kindle 状态失败'
@@ -576,6 +601,7 @@ class KindleRealtimeStore {
       if (event.code === CLOSE_UNAUTHORIZED || event.code === CLOSE_FORBIDDEN) {
         this.handleAuthFailure(
           event.code === CLOSE_FORBIDDEN ? 'forbidden' : 'unauthorized',
+          'ws',
           event.reason || '登录会话已失效，请重新登录',
         )
         return
@@ -724,6 +750,10 @@ class KindleRealtimeStore {
           const msg = topicErrors[topic]
           if (msg && (source === 'http' || allowedSet.has(topic))) {
             nextTopicErrors[topic] = msg
+            const incomingRev = envelope.topic_revisions?.[topic]
+            if (incomingRev !== undefined && (!sameEpoch || incomingRev >= nextTopicRevs[topic])) {
+              nextTopicRevs[topic] = incomingRev
+            }
             appliedAny = true
           }
         }
