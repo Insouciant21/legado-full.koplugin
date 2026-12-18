@@ -20,7 +20,9 @@ import java.security.SecureRandom
 import java.sql.Connection
 import java.sql.ResultSet
 import java.util.Base64
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ConcurrentLinkedQueue
+import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.locks.ReentrantLock
 import javax.crypto.SecretKeyFactory
 import javax.crypto.spec.PBEKeySpec
@@ -35,6 +37,21 @@ class Database(private val path: String) : Closeable, AutoCloseable {
     private var _writeConnection: Connection? = null
     @Volatile private var kindleChangeListener: ((Set<KindleChangeSignal>) -> Unit)? = null
     private val pendingKindleSignalFrames = ArrayDeque<MutableSet<KindleChangeSignal>>()
+    private val sourceKvEpochs = ConcurrentHashMap<String, AtomicLong>()
+    private val pendingKvInvalidationFrames = ArrayDeque<MutableSet<Pair<SourceStateKind, String>>>()
+
+    internal fun sourceKvEpoch(sourceId: String, kind: SourceStateKind): Long =
+        sourceKvEpochs["${kind.name}:$sourceId"]?.get() ?: 0L
+
+    internal fun recordSourceKvInvalidation(kind: SourceStateKind, sourceId: String) {
+        if (sourceId.isBlank()) return
+        val key = kind to sourceId
+        if (writeLock.isHeldByCurrentThread && pendingKvInvalidationFrames.isNotEmpty()) {
+            pendingKvInvalidationFrames.last().add(key)
+        } else {
+            sourceKvEpochs.computeIfAbsent("${kind.name}:$sourceId") { AtomicLong(0) }.incrementAndGet()
+        }
+    }
 
     fun setKindleChangeListener(listener: ((Set<KindleChangeSignal>) -> Unit)?) {
         kindleChangeListener = listener
@@ -103,10 +120,13 @@ class Database(private val path: String) : Closeable, AutoCloseable {
 
     internal fun <T> write(block: (Connection) -> T): T {
         var signalsToEmit: Set<KindleChangeSignal> = emptySet()
+        var kvToInvalidate: Set<Pair<SourceStateKind, String>> = emptySet()
         val result = writeLock.withLock {
             check(!isClosed) { "Database is closed" }
             val frame = mutableSetOf<KindleChangeSignal>()
+            val kvFrame = mutableSetOf<Pair<SourceStateKind, String>>()
             pendingKindleSignalFrames.addLast(frame)
+            pendingKvInvalidationFrames.addLast(kvFrame)
             var succeeded = false
             try {
                 val value = block(getWriteConnection())
@@ -114,14 +134,27 @@ class Database(private val path: String) : Closeable, AutoCloseable {
                 value
             } finally {
                 val finished = pendingKindleSignalFrames.removeLast()
-                if (succeeded && finished.isNotEmpty()) {
-                    if (pendingKindleSignalFrames.isEmpty()) {
-                        signalsToEmit = finished
-                    } else {
-                        pendingKindleSignalFrames.last().addAll(finished)
+                val finishedKv = pendingKvInvalidationFrames.removeLast()
+                if (succeeded) {
+                    if (finished.isNotEmpty()) {
+                        if (pendingKindleSignalFrames.isEmpty()) {
+                            signalsToEmit = finished
+                        } else {
+                            pendingKindleSignalFrames.last().addAll(finished)
+                        }
+                    }
+                    if (finishedKv.isNotEmpty()) {
+                        if (pendingKvInvalidationFrames.isEmpty()) {
+                            kvToInvalidate = finishedKv
+                        } else {
+                            pendingKvInvalidationFrames.last().addAll(finishedKv)
+                        }
                     }
                 }
             }
+        }
+        kvToInvalidate.forEach { (kind, sourceId) ->
+            sourceKvEpochs.computeIfAbsent("${kind.name}:$sourceId") { AtomicLong(0) }.incrementAndGet()
         }
         if (signalsToEmit.isNotEmpty()) {
             runCatching { kindleChangeListener?.invoke(signalsToEmit) }

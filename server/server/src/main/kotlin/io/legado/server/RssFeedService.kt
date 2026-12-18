@@ -49,6 +49,7 @@ class RssFeedService(
         val isPageTemplate: Boolean,
         val searchKey: String?,
         val pinnedMinOrder: Long?,
+        val nextStartOrder: Long,
         val expiresAt: Long,
     )
 
@@ -248,6 +249,7 @@ class RssFeedService(
             page = cursor.page,
             searchKey = cursor.searchKey,
             pinnedMinOrder = cursor.pinnedMinOrder,
+            startingOrder = cursor.nextStartOrder,
         )
         cursors.remove(cursorToken)
         return resp
@@ -261,6 +263,7 @@ class RssFeedService(
         page: Int,
         searchKey: String?,
         pinnedMinOrder: Long?,
+        startingOrder: Long = System.currentTimeMillis(),
     ): Pair<RssArticlesResponse, String> {
         fetchGate.acquire()
         try {
@@ -289,7 +292,7 @@ class RssFeedService(
                         xml = response.body,
                         baseUrl = response.url,
                         articleType = source.type,
-                    )
+                    ).mapIndexed { idx, draft -> draft.copy(order = startingOrder - idx) }
                 } else {
                     val result = parseArticlesByRule(
                         source = source,
@@ -300,6 +303,7 @@ class RssFeedService(
                         page = page,
                         ruleArticles = ruleArticles,
                         ruleNextPage = ruleNextPage,
+                        startingOrder = startingOrder,
                     )
                     drafts = result.first
                     nextUrl = result.second
@@ -319,6 +323,7 @@ class RssFeedService(
             val nextPinnedMinOrder = drafts.lastOrNull()?.order?.let { lastOrder ->
                 if (pinnedMinOrder == null) lastOrder else minOf(pinnedMinOrder, lastOrder)
             } ?: pinnedMinOrder
+            val nextCursorOrder = (drafts.lastOrNull()?.order ?: startingOrder) - 1L
 
             if (page == 1) {
                 database.replaceRssArticlesFirstPage(
@@ -352,13 +357,17 @@ class RssFeedService(
                         isPageTemplate = isPageTemplate,
                         searchKey = searchKey,
                         pinnedMinOrder = nextPinnedMinOrder,
+                        nextStartOrder = nextCursorOrder,
                         expiresAt = System.currentTimeMillis() + CURSOR_TTL_MS,
                     ),
                 )
             } else null
 
-            val listWithProxy = database.listRssArticles(source.sourceUrl, sortName, limit = 500)
-                .map { it.withImageProxy(source.id, source.sourceUrl, hasRuleContent) }
+            val listWithProxy = if (page == 1) {
+                database.listRssArticles(source.sourceUrl, sortName, limit = 500)
+            } else {
+                database.listRssArticlesByLinks(source.sourceUrl, sortName, drafts.map { it.link }.distinct())
+            }.map { it.withImageProxy(source.id, source.sourceUrl, hasRuleContent) }
 
             return RssArticlesResponse(
                 sourceId = source.id,
@@ -423,6 +432,7 @@ class RssFeedService(
         page: Int,
         ruleArticles: String,
         ruleNextPage: String,
+        startingOrder: Long,
     ): Pair<List<RssArticleDraft>, String?> {
         val reverse = ruleArticles.startsWith("-")
         val listRule = ruleArticles.removePrefix("-").trim()
@@ -442,29 +452,33 @@ class RssFeedService(
         val ruleImage = sourceObj.str("ruleImage")
         val ruleLink = sourceObj.str("ruleLink")
 
-        val nowBase = System.currentTimeMillis() - ((page - 1).coerceAtLeast(0) * 10_000L)
-        val varJson = if (sharedVariables.isEmpty()) null else json.encodeToString(sharedVariables)
-
         val articles = orderedNodes.mapIndexedNotNull { index, node ->
-            val title = safeRuleString(node, ruleTitle, body, responseUrl, sharedVariables)?.trim().orEmpty()
+            // 按 Android RssParserByRule.getItem 语义为每条独立克隆列表变量并最后求值链接
+            val itemVariables = sharedVariables.toMutableMap()
+            val title = safeRuleString(node, ruleTitle, body, responseUrl, itemVariables)?.trim().orEmpty()
             if (title.isBlank()) return@mapIndexedNotNull null
-            val rawLink = safeRuleString(node, ruleLink, body, responseUrl, sharedVariables, urlMode = NodeValue.UrlExtractionMode.FIRST_HTML)?.trim().orEmpty()
-            val link = if (rawLink.isNotBlank()) runner.absoluteUrl(responseUrl, rawLink) else responseUrl
-            val pubDate = safeRuleString(node, rulePubDate, body, responseUrl, sharedVariables)?.trim()?.takeIf { it.isNotEmpty() }
-            val desc = if (ruleDescription.isNullOrBlank()) null else safeRuleString(node, ruleDescription, body, responseUrl, sharedVariables)
-            val rawImg = safeRuleString(node, ruleImage, body, source.sourceUrl, sharedVariables, urlMode = NodeValue.UrlExtractionMode.FIRST_HTML)?.trim()?.takeIf { it.isNotEmpty() }
+            val pubDate = safeRuleString(node, rulePubDate, body, responseUrl, itemVariables)?.trim()?.takeIf { it.isNotEmpty() }
+            val desc = if (ruleDescription.isNullOrBlank()) null else safeRuleString(node, ruleDescription, body, responseUrl, itemVariables)
+            val rawImg = safeRuleString(node, ruleImage, body, source.sourceUrl, itemVariables, urlMode = NodeValue.UrlExtractionMode.FIRST_HTML)?.trim()?.takeIf { it.isNotEmpty() }
             val img = rawImg?.let { runner.absoluteUrl(source.sourceUrl, it) }
+            val rawLink = safeRuleString(node, ruleLink, body, responseUrl, itemVariables, urlMode = NodeValue.UrlExtractionMode.FIRST_HTML)?.trim().orEmpty()
+            val link = if (rawLink.isNotBlank()) {
+                runner.absoluteUrl(responseUrl, rawLink)
+            } else {
+                "urn:legado:item:${sha256Hex("${source.sourceUrl}\u0000$sortName\u0000$page\u0000$index\u0000$title")}"
+            }
+            val itemVarJson = if (itemVariables.isEmpty()) null else json.encodeToString(itemVariables)
 
             RssArticleDraft(
                 origin = source.sourceUrl,
                 link = link,
                 sort = sortName,
                 title = title,
-                order = nowBase - index,
+                order = startingOrder - index,
                 pubDate = pubDate,
                 description = desc,
                 image = img,
-                variable = varJson,
+                variable = itemVarJson,
                 type = source.type,
             )
         }
@@ -561,12 +575,17 @@ class RssFeedService(
         }
 
         // 网页/阅读型（type == 0）
+        val (storedDesc, storedContent) = database.getRssArticleRawBody(source.sourceUrl, article.id)
         var rawHtml: String? = if (!forceRefresh) {
-            article.description?.takeIf { it.isNotBlank() } ?: existingStar?.description?.takeIf { it.isNotBlank() }
+            storedContent?.takeIf { it.isNotBlank() }
+                ?: existingStar?.content?.takeIf { it.isNotBlank() }
+                ?: storedDesc?.takeIf { it.isNotBlank() }
+                ?: existingStar?.description?.takeIf { it.isNotBlank() }
         } else null
         var degradedReason: String? = null
+        val isHttpLink = article.link.startsWith("http://", true) || article.link.startsWith("https://", true)
 
-        if (rawHtml.isNullOrBlank() && ruleContent.isNotBlank()) {
+        if (rawHtml.isNullOrBlank() && ruleContent.isNotBlank() && isHttpLink) {
             fetchGate.acquire()
             try {
                 val vars = parseVarMap(article.variable)
@@ -596,7 +615,7 @@ class RssFeedService(
             }
         }
 
-        if (rawHtml.isNullOrBlank() && ruleContent.isBlank()) {
+        if (rawHtml.isNullOrBlank() && ruleContent.isBlank() && isHttpLink) {
             fetchGate.acquire()
             try {
                 val execContext = runner.sourceContext(sourceObj, source.sourceUrl, stateKind = SourceStateKind.RSS)
@@ -674,7 +693,7 @@ class RssFeedService(
     fun fetchStarContent(starId: String): RssArticleContentResponse {
         val star = database.getRssStarById(starId) ?: throw NoSuchElementException("收藏条目不存在")
         val source = database.findRssSourceIdByUrl(star.origin)?.let { database.getRssSource(it) }
-        val rawHtml = star.description?.takeIf { it.isNotBlank() } ?: star.content?.takeIf { it.isNotBlank() }
+        val rawHtml = star.content?.takeIf { it.isNotBlank() } ?: star.description?.takeIf { it.isNotBlank() }
         val srcId = source?.id ?: RssSourceCodec.stableSourceId(star.origin)
 
         if (rawHtml == null) {
@@ -696,10 +715,11 @@ class RssFeedService(
             )
         }
         val customStyle = source?.json?.let { RssSourceCodec.extractStringField(it, "style") }
+        val loadWithBaseUrl = source?.json?.let { RssSourceCodec.extractBooleanField(it, "loadWithBaseUrl") } ?: true
         val sanitized = RssHtmlSanitizer.sanitizeAndWrap(
             rawHtml = rawHtml,
             articleUrl = star.link,
-            loadWithBaseUrl = true,
+            loadWithBaseUrl = loadWithBaseUrl,
             customStyle = customStyle,
         ) { imgUrl ->
             if (source != null) {

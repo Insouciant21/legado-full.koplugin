@@ -41,11 +41,11 @@ object RssHtmlSanitizer {
         customStyle: String?,
         rewriteImageUrl: (String) -> String?,
     ): String {
-        val base = if (loadWithBaseUrl) articleUrl else articleUrl
-        val dirty = Jsoup.parse(rawHtml, base)
+        val resolveBase = if (loadWithBaseUrl) articleUrl.takeIf { it.isNotBlank() } else null
+        val dirty = Jsoup.parse(rawHtml, resolveBase.orEmpty())
         dirty.select("script, style, iframe, frame, frameset, object, embed, applet, form, input, button, textarea, select, meta, link, base, noscript").remove()
 
-        // 1) 在 Cleaner 之前展开受支持白名单内的懒加载属性，使有效图片 URL 经过 Cleaner 后仍可被重写
+        // 1) 在 Cleaner 之前展开受支持白名单内的懒加载属性
         dirty.select("img").forEach { img ->
             val currentSrc = img.attr("src").trim()
             if (currentSrc.isEmpty() || currentSrc.startsWith("data:image/svg", ignoreCase = true) || currentSrc.contains("blank", ignoreCase = true)) {
@@ -64,8 +64,7 @@ object RssHtmlSanitizer {
             }
         }
 
-        // 2) 解析相对链接为绝对地址并校验 URL scheme
-        val resolveBase = articleUrl
+        // 2) 解析链接为受许可的绝对地址（loadWithBaseUrl=false 时不按 articleUrl 补全相对路径）
         dirty.select("a[href]").forEach { a ->
             val resolved = resolveHttpUrl(resolveBase, a.attr("href"))
             if (resolved == null) {
@@ -79,24 +78,36 @@ object RssHtmlSanitizer {
             if (resolved == null) {
                 img.removeAttr("src")
             } else {
-                val proxied = if (resolved.startsWith("data:", ignoreCase = true)) resolved else rewriteImageUrl(resolved)
-                if (proxied != null) img.attr("src", proxied) else img.removeAttr("src")
+                img.attr("src", resolved)
             }
-            rewriteSrcsetAttr(img, resolveBase, rewriteImageUrl)
+            val cleanedSet = filterSrcsetUrls(img.attr("srcset"), resolveBase)
+            if (cleanedSet == null) img.removeAttr("srcset") else img.attr("srcset", cleanedSet)
         }
         dirty.select("picture source").forEach { srcEl ->
-            rewriteSrcsetAttr(srcEl, resolveBase, rewriteImageUrl)
+            val cleanedSet = filterSrcsetUrls(srcEl.attr("srcset"), resolveBase)
+            if (cleanedSet == null) srcEl.removeAttr("srcset") else srcEl.attr("srcset", cleanedSet)
         }
 
-        // 3) 白名单清理
+        // 3) 白名单清理（先于本地代理路径重写执行，防止 Cleaner 用 articleUrl baseUri 改写 `/api/rss/images/...`）
         val cleanDoc: Document = Cleaner(RSS_SAFELIST).clean(dirty)
         cleanDoc.outputSettings().prettyPrint(false)
+
+        // 4) 将清理存活的外部图片重写为受控本地代理路径 `/api/rss/images/{token}`
+        cleanDoc.select("img").forEach { img ->
+            val src = img.attr("src").trim()
+            if (src.isNotEmpty() && !src.startsWith("data:", ignoreCase = true)) {
+                val proxied = rewriteImageUrl(src)
+                if (proxied != null) img.attr("src", proxied) else img.removeAttr("src")
+            }
+            rewriteSrcsetAttr(img, rewriteImageUrl)
+            if (!img.hasAttr("loading")) img.attr("loading", "lazy")
+        }
+        cleanDoc.select("picture source").forEach { srcEl ->
+            rewriteSrcsetAttr(srcEl, rewriteImageUrl)
+        }
         cleanDoc.select("a[href]").forEach { a ->
             a.attr("target", "_blank")
             a.attr("rel", "noopener noreferrer")
-        }
-        cleanDoc.select("img").forEach { img ->
-            if (!img.hasAttr("loading")) img.attr("loading", "lazy")
         }
 
         val safeCustomCss = sanitizeCustomCss(customStyle)
@@ -118,33 +129,49 @@ object RssHtmlSanitizer {
         }
     }
 
-    private fun rewriteSrcsetAttr(el: Element, baseUrl: String, rewriteImageUrl: (String) -> String?) {
+    private fun filterSrcsetUrls(raw: String, baseUrl: String?): String? {
+        val trimmed = raw.trim()
+        if (trimmed.isEmpty()) return null
+        val candidates = trimmed.split(',').mapNotNull { part ->
+            val tokens = part.trim().split(Regex("\\s+"), limit = 2)
+            val candidateUrl = tokens.firstOrNull()?.takeIf { it.isNotEmpty() } ?: return@mapNotNull null
+            val resolved = resolveHttpUrl(baseUrl, candidateUrl) ?: return@mapNotNull null
+            val descriptor = tokens.getOrNull(1)?.takeIf { it.isNotBlank() }
+            if (descriptor != null) "$resolved $descriptor" else resolved
+        }
+        return candidates.takeIf { it.isNotEmpty() }?.joinToString(", ")
+    }
+
+    private fun rewriteSrcsetAttr(el: Element, rewriteImageUrl: (String) -> String?) {
         val raw = el.attr("srcset").trim()
         if (raw.isEmpty()) return
         val candidates = raw.split(',').mapNotNull { part ->
             val tokens = part.trim().split(Regex("\\s+"), limit = 2)
             val candidateUrl = tokens.firstOrNull()?.takeIf { it.isNotEmpty() } ?: return@mapNotNull null
-            val resolved = resolveHttpUrl(baseUrl, candidateUrl) ?: return@mapNotNull null
-            val proxied = rewriteImageUrl(resolved) ?: return@mapNotNull null
+            val proxied = rewriteImageUrl(candidateUrl) ?: return@mapNotNull null
             val descriptor = tokens.getOrNull(1)?.takeIf { it.isNotBlank() }
             if (descriptor != null) "$proxied $descriptor" else proxied
         }
         if (candidates.isEmpty()) el.removeAttr("srcset") else el.attr("srcset", candidates.joinToString(", "))
     }
 
-    private fun resolveHttpUrl(baseUrl: String, raw: String): String? {
+    private fun resolveHttpUrl(baseUrl: String?, raw: String): String? {
         val trimmed = raw.trim()
         if (trimmed.isEmpty()) return null
         val lower = trimmed.lowercase()
         if (lower.startsWith("javascript:") || lower.startsWith("vbscript:") || lower.startsWith("data:")) {
             return null
         }
-        val uri = runCatching { URI(baseUrl).resolve(trimmed) }.getOrNull() ?: return null
+        val uri = if (baseUrl.isNullOrBlank()) {
+            runCatching { URI(trimmed) }.getOrNull()
+        } else {
+            runCatching { URI(baseUrl).resolve(trimmed) }.getOrNull()
+        } ?: return null
         val scheme = uri.scheme?.lowercase() ?: return null
         return if (scheme == "http" || scheme == "https") uri.toString() else null
     }
 
-    private fun resolveImageCandidate(baseUrl: String, raw: String): String? {
+    private fun resolveImageCandidate(baseUrl: String?, raw: String): String? {
         val trimmed = raw.trim()
         if (trimmed.isEmpty()) return null
         if (trimmed.startsWith("data:image/", ignoreCase = true) && !trimmed.startsWith("data:image/svg", ignoreCase = true)) {

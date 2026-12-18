@@ -175,7 +175,9 @@ class JsSandbox(private val runner: RuleRunner? = null) {
      * 读写都走内存、写入再穿透到 `source_login_state.source_kv`。
      * 源头少（每源一张小表），`java.get` 在高频 SVG/正文脚本里也不会变成逐次查库。
      */
-    private val sourceKvCache = ConcurrentHashMap<String, MutableMap<String, String>>()
+    private data class SourceKvCacheEntry(val epoch: Long, val map: MutableMap<String, String>)
+    private val sourceKvCache = ConcurrentHashMap<String, SourceKvCacheEntry>()
+    private val sourceKvLocks = ConcurrentHashMap<String, Any>()
     // Android CacheManager 是进程级共享；这里按沙箱实例共享，保证
     // 登录阶段 cache.put 的值在后续详情/正文 eval 中可读。
     private val cacheMemory = ConcurrentHashMap<String, Any>()
@@ -1212,6 +1214,7 @@ class JsSandbox(private val runner: RuleRunner? = null) {
                         source = execContext?.sourceJson,
                         database = execContext?.database,
                         callTimeoutMillis = callTimeoutMillis,
+                        stateKind = execContext?.stateKind ?: SourceStateKind.BOOK,
                     )
                         ?.body ?: ""
                 } catch (error: Throwable) {
@@ -1244,6 +1247,7 @@ class JsSandbox(private val runner: RuleRunner? = null) {
                         firstResponseOnly = true,
                         formEncodeBody = false,
                         hostnamePolicy = SourceHostnamePolicy.ANDROID_JSOUP,
+                        stateKind = execContext?.stateKind ?: SourceStateKind.BOOK,
                     )
                         ?.let { toJsResponse(it, scope) } ?: ""
                 } catch (error: Throwable) {
@@ -1287,6 +1291,7 @@ class JsSandbox(private val runner: RuleRunner? = null) {
                         } ?: 30_000L,
                         firstResponseOnly = true,
                         hostnamePolicy = SourceHostnamePolicy.ANDROID_JSOUP,
+                        stateKind = execContext?.stateKind ?: SourceStateKind.BOOK,
                     )
                         ?.let { toJsResponse(it, scope) } ?: ""
                 } catch (error: Throwable) {
@@ -1929,6 +1934,7 @@ class JsSandbox(private val runner: RuleRunner? = null) {
                         firstResponseOnly = true,
                         formEncodeBody = false,
                         hostnamePolicy = SourceHostnamePolicy.ANDROID_JSOUP,
+                        stateKind = execContext?.stateKind ?: SourceStateKind.BOOK,
                     )?.let { toJsResponse(it, scope) } ?: ""
                 } catch (error: Throwable) {
                     throw normalizeScriptThrowable(error)
@@ -2368,6 +2374,7 @@ class JsSandbox(private val runner: RuleRunner? = null) {
                         source = execContext?.sourceJson,
                         database = execContext?.database,
                         callTimeoutMillis = callTimeoutMillis,
+                        stateKind = execContext?.stateKind ?: SourceStateKind.BOOK,
                     )?.body ?: ""
                     JsStrResponseBridge(JsStrResponse(url, body))
                 } catch (error: Throwable) {
@@ -2969,30 +2976,50 @@ class JsSandbox(private val runner: RuleRunner? = null) {
      * `java.get` 最后一层回退：Android `BaseSource.get(key)` = CacheManager 的
      * `v_<bookSourceUrl>_<key>`；服务端对应 `source_login_state.source_kv`（每个书源一张表）。
      */
-    /** 取某个书源级 KV 的内存镜像（首次访问时从库里整表载入一次）。 */
-    private fun sourceKvMap(sourceId: String, db: Database?, stateKind: SourceStateKind = SourceStateKind.BOOK): MutableMap<String, String> =
-        sourceKvCache.computeIfAbsent("${stateKind.name}:$sourceId") {
-            db?.getSourceLoginState(sourceId, stateKind)?.sourceKv?.toMutableMap() ?: mutableMapOf()
+    private fun sourceKvLock(cacheKey: String): Any =
+        sourceKvLocks.computeIfAbsent(cacheKey) { Any() }
+
+    /** 取某个书源级 KV 的内存镜像（按 epoch 校验并在锁内按需重载，防止删/改源后读到过期缓存）。 */
+    private fun sourceKvEntryLocked(sourceId: String, db: Database?, stateKind: SourceStateKind): SourceKvCacheEntry {
+        val cacheKey = "${stateKind.name}:$sourceId"
+        val currentEpoch = db?.sourceKvEpoch(sourceId, stateKind) ?: 0L
+        val existing = sourceKvCache[cacheKey]
+        if (existing != null && existing.epoch == currentEpoch) {
+            return existing
         }
+        val reloaded = db?.getSourceLoginState(sourceId, stateKind)?.sourceKv?.toMutableMap() ?: mutableMapOf()
+        val refreshed = SourceKvCacheEntry(epoch = db?.sourceKvEpoch(sourceId, stateKind) ?: currentEpoch, map = reloaded)
+        sourceKvCache[cacheKey] = refreshed
+        return refreshed
+    }
 
     private fun sourceKvGet(sourceId: String?, db: Database?, key: String, stateKind: SourceStateKind = SourceStateKind.BOOK): String? {
         if (sourceId.isNullOrBlank()) return null
-        return sourceKvMap(sourceId, db, stateKind)[key]?.takeIf { it.isNotEmpty() }
+        val cacheKey = "${stateKind.name}:$sourceId"
+        return synchronized(sourceKvLock(cacheKey)) {
+            sourceKvEntryLocked(sourceId, db, stateKind).map[key]?.takeIf { it.isNotEmpty() }
+        }
     }
 
-    /** 删库源级 KV（内存 + 落库）。没有书源 id 时返回 false，调用方退到 session store。 */
+    /** 删库源级 KV（锁内串联内存与落库，保证并发更新最终一致）。没有书源 id 时返回 false，调用方退到 session store。 */
     private fun sourceKvRemove(sourceId: String?, db: Database?, key: String, stateKind: SourceStateKind = SourceStateKind.BOOK): Boolean {
         if (sourceId.isNullOrBlank()) return false
-        sourceKvMap(sourceId, db, stateKind).remove(key)
-        db?.saveSourceKv(sourceId, key, null, stateKind)
+        val cacheKey = "${stateKind.name}:$sourceId"
+        synchronized(sourceKvLock(cacheKey)) {
+            sourceKvEntryLocked(sourceId, db, stateKind).map.remove(key)
+            db?.saveSourceKv(sourceId, key, null, stateKind)
+        }
         return true
     }
 
-    /** 写库源级 KV（内存先行 + 落库）。没有书源 id 时返回 false，调用方退到 session store。 */
+    /** 写库源级 KV（锁内串联内存与落库，保证并发更新最终一致）。没有书源 id 时返回 false，调用方退到 session store。 */
     private fun sourceKvPut(sourceId: String?, db: Database?, key: String, value: String, stateKind: SourceStateKind = SourceStateKind.BOOK): Boolean {
         if (sourceId.isNullOrBlank()) return false
-        sourceKvMap(sourceId, db, stateKind)[key] = value
-        db?.saveSourceKv(sourceId, key, value, stateKind)
+        val cacheKey = "${stateKind.name}:$sourceId"
+        synchronized(sourceKvLock(cacheKey)) {
+            sourceKvEntryLocked(sourceId, db, stateKind).map[key] = value
+            db?.saveSourceKv(sourceId, key, value, stateKind)
+        }
         return true
     }
 

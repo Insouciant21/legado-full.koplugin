@@ -191,6 +191,8 @@ internal fun Route.registerRssRoutes(ctx: ApiRouteContext) {
                 try {
                     val saved = database.saveRssSource(RssSourceCodec.parse(req.json), req.version, existingId = id)
                     call.respond(saved)
+                } catch (_: NoSuchElementException) {
+                    call.respondApiError(HttpStatusCode.NotFound, "not_found", "订阅源不存在或已重命名，请刷新后重试")
                 } catch (_: VersionConflict) {
                     call.respondApiError(HttpStatusCode.Conflict, "version_conflict", "订阅源版本冲突，请刷新后重试")
                 } catch (error: IllegalArgumentException) {
@@ -368,7 +370,13 @@ internal fun Route.registerRssRoutes(ctx: ApiRouteContext) {
                 if (auth.requireSession(call) == null) return@get
                 val source = database.getRssSource(call.parameters["id"]!!)
                     ?: return@get call.respondApiError(HttpStatusCode.NotFound, "not_found", "订阅源不存在")
-                val items = runCatching { runner.parseLoginUi(source.json) }.getOrElse { error ->
+                val items = runCatching {
+                    runner.parseLoginUi(
+                        sourceJson = source.json,
+                        stateKindOverride = SourceStateKind.RSS,
+                        sourceUrlOverride = source.sourceUrl,
+                    )
+                }.getOrElse { error ->
                     return@get call.respondApiError(HttpStatusCode.BadRequest, "login_ui_invalid", error.message ?: "登录界面解析失败")
                 }
                 val state = database.getSourceLoginState(source.sourceUrl, SourceStateKind.RSS)
@@ -460,6 +468,8 @@ internal fun Route.registerRssRoutes(ctx: ApiRouteContext) {
                         loginData = req.loginData,
                         isLongClick = req.isLongClick,
                         refreshTargets = targets,
+                        stateKindOverride = SourceStateKind.RSS,
+                        sourceUrlOverride = source.sourceUrl,
                     )
                 }
                 database.clearRssSortCache(source.sourceUrl)
@@ -470,7 +480,13 @@ internal fun Route.registerRssRoutes(ctx: ApiRouteContext) {
                 if (auth.requireSession(call) == null) return@get
                 val source = database.getRssSource(call.parameters["id"]!!)
                     ?: return@get call.respondApiError(HttpStatusCode.NotFound, "not_found", "订阅源不存在")
-                call.respond(runner.checkLoginStatus(source.json))
+                call.respond(
+                    runner.checkLoginStatus(
+                        sourceJson = source.json,
+                        stateKindOverride = SourceStateKind.RSS,
+                        sourceUrlOverride = source.sourceUrl,
+                    ),
+                )
             }
 
             post("/debug") {
@@ -495,7 +511,7 @@ internal fun Route.registerRssRoutes(ctx: ApiRouteContext) {
                 var lastSeq = 0
                 val snapshot = synchronized(session.events) { session.events.toList() }
                 for (ev in snapshot) {
-                    write("event: debug\ndata: ${Json.encodeToString(ev)}\n\n")
+                    write("event: debug\ndata: ${rssDebugSseJson.encodeToString(ev)}\n\n")
                     lastSeq = ev.seq
                 }
                 flush()
@@ -504,7 +520,7 @@ internal fun Route.registerRssRoutes(ctx: ApiRouteContext) {
                         session.flow.collect { ev ->
                             if (ev.seq <= lastSeq) return@collect
                             lastSeq = ev.seq
-                            write("event: debug\ndata: ${Json.encodeToString(ev)}\n\n")
+                            write("event: debug\ndata: ${rssDebugSseJson.encodeToString(ev)}\n\n")
                             flush()
                             if (ev.finished) throw StopDebugStreamSignal()
                         }
@@ -647,6 +663,8 @@ internal fun Route.registerRssRoutes(ctx: ApiRouteContext) {
 }
 
 private class StopDebugStreamSignal : RuntimeException()
+
+private val rssDebugSseJson = Json { encodeDefaults = true }
 
 private suspend fun AuthService.requireRssSession(call: ApplicationCall, csrfRequired: Boolean): UserSession? {
     val session = requireSession(call, csrfRequired = csrfRequired) ?: return null

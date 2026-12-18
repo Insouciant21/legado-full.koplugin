@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { api, type RssArticleContentResponse } from '../../api'
 import { Icon } from '../../icons'
 import { toast } from '../../Toast'
@@ -57,10 +57,21 @@ export function RssReaderModal({
   const [starGroupChoice, setStarGroupChoice] = useState(DEFAULT_STAR_GROUP)
   const [customGroup, setCustomGroup] = useState('')
   const [groupOptions, setGroupOptions] = useState<string[]>([DEFAULT_STAR_GROUP])
+  const reqSeqRef = useRef(0)
+  const mountedRef = useRef(true)
+
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+      reqSeqRef.current += 1
+    }
+  }, [])
 
   const loadStarGroups = useCallback(async () => {
     try {
       const groups = await api.rssStarGroups()
+      if (!mountedRef.current) return
       const names = new Set<string>([DEFAULT_STAR_GROUP])
       for (const g of groups) {
         if (g.name.trim()) names.add(g.name.trim())
@@ -72,12 +83,15 @@ export function RssReaderModal({
   }, [])
 
   const loadContent = useCallback(async (forceRefresh = false) => {
+    const seq = ++reqSeqRef.current
     setLoading(true)
     setError('')
+    setContent(null)
     try {
       const data = isStarMode && starId
         ? await api.rssStarContent(starId)
         : await api.rssArticleContent(sourceId, articleId ?? '', { refresh: forceRefresh, markRead: true })
+      if (!mountedRef.current || seq !== reqSeqRef.current) return
       setContent(data)
       if (data.starGroup?.trim()) {
         setStarGroupChoice(data.starGroup.trim())
@@ -86,9 +100,12 @@ export function RssReaderModal({
         onMarkedRead?.(articleId)
       }
     } catch (err) {
+      if (!mountedRef.current || seq !== reqSeqRef.current) return
       setError(err instanceof Error ? err.message : '加载订阅正文失败')
     } finally {
-      setLoading(false)
+      if (mountedRef.current && seq === reqSeqRef.current) {
+        setLoading(false)
+      }
     }
   }, [articleId, isStarMode, onMarkedRead, sourceId, starId])
 
@@ -102,21 +119,25 @@ export function RssReaderModal({
     : (starGroupChoice.trim() || DEFAULT_STAR_GROUP)
 
   const handleToggleStar = async () => {
-    if (!content) return
+    if (!content || loading) return
+    const actionSeq = reqSeqRef.current
+    const targetArticleId = articleId
     setBusyStar(true)
     try {
       if (content.isStarred && content.starId) {
         await api.deleteRssStar(content.starId)
+        if (!mountedRef.current || actionSeq !== reqSeqRef.current) return
         setContent(prev => prev ? { ...prev, isStarred: false, starId: null } : prev)
         toast.success('已取消收藏')
         onStarChanged?.()
-      } else if (!isStarMode && articleId) {
+      } else if (!isStarMode && targetArticleId) {
         const created = await api.createRssStar({
           sourceId,
-          articleId,
+          articleId: targetArticleId,
           title: content.title,
           group: resolvedGroup,
         })
+        if (!mountedRef.current || actionSeq !== reqSeqRef.current) return
         setContent(prev => prev ? {
           ...prev,
           isStarred: true,
@@ -128,28 +149,35 @@ export function RssReaderModal({
         onStarChanged?.()
       }
     } catch (err) {
+      if (!mountedRef.current || actionSeq !== reqSeqRef.current) return
       toast.error(err instanceof Error ? err.message : '收藏操作失败')
     } finally {
-      setBusyStar(false)
+      if (mountedRef.current && actionSeq === reqSeqRef.current) {
+        setBusyStar(false)
+      }
     }
   }
 
   const handleUpdateStarGroup = async (nextChoice: string) => {
     setStarGroupChoice(nextChoice)
     if (nextChoice === CUSTOM_GROUP_SENTINEL) return
-    if (content?.isStarred && content.starId) {
+    if (content?.isStarred && content.starId && !loading) {
+      const actionSeq = reqSeqRef.current
       try {
         const updated = await api.updateRssStar(content.starId, { group: nextChoice })
+        if (!mountedRef.current || actionSeq !== reqSeqRef.current) return
         setContent(prev => prev ? { ...prev, starGroup: updated.group } : prev)
         toast.success(`已移动到「${updated.group}」`)
         onStarChanged?.()
       } catch (err) {
+        if (!mountedRef.current || actionSeq !== reqSeqRef.current) return
         toast.error(err instanceof Error ? err.message : '移动分组失败')
       }
     }
   }
 
   const handleApplyCustomGroup = async () => {
+    if (loading) return
     const trimmed = customGroup.trim()
     if (!trimmed) return
     if (!groupOptions.includes(trimmed)) {
@@ -269,6 +297,7 @@ export function RssReaderModal({
               variant={content.isStarred ? 'tonal' : 'outlined'}
               tone={content.isStarred ? 'primary' : 'neutral'}
               loading={busyStar}
+              disabled={loading}
               icon={<Icon name="star" size={14} />}
               onClick={() => void handleToggleStar()}
             >

@@ -285,7 +285,19 @@ internal fun RuleRunner.fetchResponse(
         parsedOptions
     }
     val db = database ?: this.database
-    val effectiveOptions = if (source != null) mergeOptions(parseSourceHeaders(source, sourceId, stateKind), jsOptions) else jsOptions ?: UrlOptions()
+    val execContext = source?.let { sourceContext(it, sourceId, book, stateKind) }
+    val effectiveOptions = if (source != null) {
+        mergeOptions(
+            parseSourceHeaders(
+                source = source,
+                sourceUrl = sourceId,
+                stateKind = stateKind,
+                hasLoginHeader = stateKind != SourceStateKind.RSS,
+                execContext = execContext,
+            ),
+            jsOptions,
+        )
+    } else jsOptions ?: UrlOptions()
     // Android AnalyzeUrl：`javaScript = webJs ?: jsStr`（URL 选项优先，规则字段兜底），
     // 但**是否走 WebView 只由 URL 选项 useWebView 决定**——规则里的 webJs 不能自己开启浏览器通道，
     // 否则「规则带 webJs、但请求并不需要浏览器」的书源会被迫走 Chromium。
@@ -297,14 +309,14 @@ internal fun RuleRunner.fetchResponse(
             if (value.isString) value.content.lowercase() != "false" else value.content == "true"
         }
     }
-    val saveAutomaticCookies = source == null || sourceCookieJarEnabled == true
+    val saveAutomaticCookies = source == null ||
+        (if (stateKind == SourceStateKind.RSS) sourceCookieJarEnabled != false else sourceCookieJarEnabled == true)
     val hexTypedRequest = effectiveOptions.type != null
     dataUrlPayload(cleanUrl)?.let { payload ->
         // Android `getStrResponseAwait` 的 `type != null` 分支：`StrResponse(url, HexUtil.encodeHexStr(bytes))`。
         val body = if (hexTypedRequest) hexEncodeBytes(payload.toByteArray(Charsets.UTF_8)) else payload
         return FetchedResponse(cleanUrl, body, 200, emptyMap())
     }
-    val execContext = source?.let { sourceContext(it, sourceId, book, stateKind) }
     var requestUrl = renderTemplate(cleanUrl, keyword, page, cleanUrl, execContext)
     val bodyJsBaseUrl = if (
         requestUrl.startsWith("http://", ignoreCase = true) ||
@@ -503,8 +515,19 @@ internal fun RuleRunner.fetchBytes(
         parsedOptions
     }
     val db = database ?: this.database
-    val effectiveOptions = if (source != null) mergeOptions(parseSourceHeaders(source, sourceId, stateKind), jsOptions) else jsOptions ?: UrlOptions()
     val execContext = source?.let { sourceContext(it, sourceId, book, stateKind) }
+    val effectiveOptions = if (source != null) {
+        mergeOptions(
+            parseSourceHeaders(
+                source = source,
+                sourceUrl = sourceId,
+                stateKind = stateKind,
+                hasLoginHeader = stateKind != SourceStateKind.RSS,
+                execContext = execContext,
+            ),
+            jsOptions,
+        )
+    } else jsOptions ?: UrlOptions()
     dataUrlPayload(cleanUrl)?.let { payload -> return payload.toByteArray(Charsets.UTF_8) }
     var requestUrl = renderTemplate(cleanUrl, keyword, page, cleanUrl, execContext)
     if (effectiveOptions.js.isNotBlank()) {

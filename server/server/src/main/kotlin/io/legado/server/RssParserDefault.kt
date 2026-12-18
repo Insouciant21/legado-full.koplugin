@@ -71,46 +71,65 @@ object RssParserDefault {
                         }
 
                         val item = current
+                        val parentCapture = stack.lastOrNull()?.captureSubtree == true
+                        val startsCapture = parentCapture || (item != null && stack.size == itemDepth && (
+                            (local == "content" && reader.attr("type")?.equals("xhtml", ignoreCase = true) == true) ||
+                                (local == "summary" && reader.attr("type")?.equals("xhtml", ignoreCase = true) == true) ||
+                                local == "description" ||
+                                (local == "encoded" && framePrefixEquals(prefix, "content"))
+                            ))
+                        val frame = TagFrame(local, prefix, ns, captureSubtree = startsCapture)
+                        if (parentCapture) {
+                            stack.firstOrNull { it.captureSubtree }?.let { root ->
+                                appendStartTag(root.text, reader, local)
+                            }
+                        }
                         if (item != null) {
-                            stack.addLast(TagFrame(local, prefix, ns))
-                            when {
-                                local == "link" -> {
-                                    val href = reader.attr("href")?.trim()
-                                    val rel = reader.attr("rel")?.trim()?.lowercase().orEmpty()
-                                    if (!href.isNullOrBlank() && (rel.isEmpty() || rel == "alternate" || item.link.isBlank())) {
-                                        if (rel == "alternate" || rel.isEmpty() || item.link.isBlank()) {
-                                            item.link = href
+                            stack.addLast(frame)
+                            if (!parentCapture) {
+                                when {
+                                    local == "guid" -> {
+                                        val perma = reader.attr("isPermaLink")?.trim()?.lowercase()
+                                        if (perma == "false") item.guidIsPermaLink = false
+                                    }
+                                    local == "link" -> {
+                                        val href = reader.attr("href")?.trim()
+                                        val rel = reader.attr("rel")?.trim()?.lowercase().orEmpty()
+                                        if (!href.isNullOrBlank() && (rel.isEmpty() || rel == "alternate" || item.link.isBlank())) {
+                                            if (rel == "alternate" || rel.isEmpty() || item.link.isBlank()) {
+                                                item.link = href
+                                            }
                                         }
                                     }
-                                }
-                                (prefix == "media" || ns.contains("search.yahoo.com/mrss")) &&
-                                    (local == "thumbnail" || local == "content") -> {
-                                    val mediaUrl = reader.attr("url")?.trim()
-                                    val medium = reader.attr("medium")?.trim()?.lowercase()
-                                    val type = reader.attr("type")?.trim()?.lowercase()
-                                    if (!mediaUrl.isNullOrBlank() &&
-                                        (local == "thumbnail" || medium == "image" || type?.startsWith("image/") == true || type == null) &&
-                                        item.image.isNullOrBlank()
-                                    ) {
-                                        item.image = mediaUrl
+                                    (prefix == "media" || ns.contains("search.yahoo.com/mrss")) &&
+                                        (local == "thumbnail" || local == "content") -> {
+                                        val mediaUrl = reader.attr("url")?.trim()
+                                        val medium = reader.attr("medium")?.trim()?.lowercase()
+                                        val type = reader.attr("type")?.trim()?.lowercase()
+                                        if (!mediaUrl.isNullOrBlank() &&
+                                            (local == "thumbnail" || medium == "image" || type?.startsWith("image/") == true || type == null) &&
+                                            item.image.isNullOrBlank()
+                                        ) {
+                                            item.image = mediaUrl
+                                        }
                                     }
-                                }
-                                local == "enclosure" -> {
-                                    val encUrl = reader.attr("url")?.trim()
-                                    val encType = reader.attr("type")?.trim()?.lowercase()
-                                    if (!encUrl.isNullOrBlank() && (encType == null || encType.startsWith("image/")) && item.image.isNullOrBlank()) {
-                                        item.image = encUrl
+                                    local == "enclosure" -> {
+                                        val encUrl = reader.attr("url")?.trim()
+                                        val encType = reader.attr("type")?.trim()?.lowercase()
+                                        if (!encUrl.isNullOrBlank() && (encType == null || encType.startsWith("image/")) && item.image.isNullOrBlank()) {
+                                            item.image = encUrl
+                                        }
                                     }
-                                }
-                                local == "content" -> {
-                                    val src = reader.attr("src")?.trim()
-                                    if (!src.isNullOrBlank() && item.link.isBlank()) {
-                                        item.link = src
+                                    local == "content" -> {
+                                        val src = reader.attr("src")?.trim()
+                                        if (!src.isNullOrBlank() && item.link.isBlank()) {
+                                            item.link = src
+                                        }
                                     }
                                 }
                             }
                         } else {
-                            stack.addLast(TagFrame(local, prefix, ns))
+                            stack.addLast(frame)
                         }
                     }
 
@@ -118,11 +137,16 @@ object RssParserDefault {
                         if (current == null) continue
                         val frame = stack.lastOrNull() ?: continue
                         val text = reader.text ?: continue
-                        if (frame.text.length < MAX_TEXT_CHARS) {
-                            frame.text.append(text)
+                        val targetFrame = if (frame.captureSubtree) {
+                            stack.firstOrNull { it.captureSubtree } ?: frame
+                        } else frame
+                        if (targetFrame !== frame && targetFrame.captureSubtree) {
+                            appendXmlEscaped(targetFrame.text, text)
+                        } else if (targetFrame.text.length < MAX_TEXT_CHARS) {
+                            targetFrame.text.append(text)
                         }
-                        if (frame.text.length > MAX_TEXT_CHARS) {
-                            frame.text.setLength(MAX_TEXT_CHARS)
+                        if (targetFrame.text.length > MAX_TEXT_CHARS) {
+                            targetFrame.text.setLength(MAX_TEXT_CHARS)
                         }
                     }
 
@@ -131,26 +155,35 @@ object RssParserDefault {
                         val frame = if (stack.isNotEmpty()) stack.removeLast() else continue
                         val item = current ?: continue
                         val local = frame.local
-                        val text = frame.text.toString().trim()
 
                         if ((local == "item" || (inAtomFeed && local == "entry")) && stack.size == itemDepth - 1) {
-                            if (item.title.isNotBlank() || item.link.isNotBlank()) {
+                            if (item.title.isNotBlank() || item.link.isNotBlank() || !item.guid.isNullOrBlank() || !item.entryId.isNullOrBlank()) {
                                 rawItems += item
                             }
                             current = null
                             itemDepth = -1
                             continue
                         }
+                        val ownerCapture = stack.firstOrNull { it.captureSubtree }
+                        if (ownerCapture != null && ownerCapture !== frame) {
+                            if (ownerCapture.text.length < MAX_TEXT_CHARS) {
+                                ownerCapture.text.append("</").append(frame.local).append('>')
+                            }
+                            continue
+                        }
+                        val text = frame.text.toString().trim()
                         if (text.isEmpty()) continue
                         val isDirectChild = stack.size == itemDepth
                         when {
                             local == "title" && isDirectChild -> item.title = text
                             local == "link" && isDirectChild && item.link.isBlank() -> item.link = text
+                            local == "guid" && isDirectChild && item.guid.isNullOrBlank() -> item.guid = text
+                            local == "id" && isDirectChild && item.entryId.isNullOrBlank() -> item.entryId = text
                             (local == "pubdate" || local == "published" || local == "updated" ||
                                 (local == "date" && frame.prefix == "dc") || local == "time") && item.pubDate.isNullOrBlank() -> {
                                 item.pubDate = text
                             }
-                            (local == "description" || local == "summary") && item.description.isNullOrBlank() -> {
+                            (local == "description" || local == "summary") && isDirectChild && item.description.isNullOrBlank() -> {
                                 item.description = text
                             }
                             (local == "encoded" && frame.prefix == "content") || (local == "content" && isDirectChild) -> {
@@ -165,12 +198,12 @@ object RssParserDefault {
         }
 
         return rawItems.mapIndexedNotNull { index, raw ->
-            val resolvedTitle = raw.title.ifBlank { raw.link }.trim()
+            val resolvedLink = resolveItemIdentity(origin, baseUrl, sort, index, raw)
+            val resolvedTitle = raw.title.ifBlank { resolvedLink }.trim()
             if (resolvedTitle.isBlank()) return@mapIndexedNotNull null
-            val resolvedLink = resolveUrl(baseUrl, raw.link).ifBlank { baseUrl }
-            val htmlDesc = raw.contentEncoded?.takeIf { it.isNotBlank() } ?: raw.description
-            val extractedImg = raw.image?.takeIf { it.isNotBlank() } ?: extractFirstImageFromHtml(htmlDesc)
-            val resolvedImage = extractedImg?.let { resolveUrl(resolvedLink, it) }
+            val htmlForImage = raw.contentEncoded?.takeIf { it.isNotBlank() } ?: raw.description
+            val extractedImg = raw.image?.takeIf { it.isNotBlank() } ?: extractFirstImageFromHtml(htmlForImage)
+            val resolvedImage = extractedImg?.let { resolveUrl(if (resolvedLink.startsWith("http")) resolvedLink else baseUrl, it) }
             RssArticleDraft(
                 origin = origin,
                 link = resolvedLink,
@@ -178,7 +211,7 @@ object RssParserDefault {
                 title = resolvedTitle,
                 order = nowBase - index,
                 pubDate = raw.pubDate,
-                description = htmlDesc,
+                description = raw.description,
                 content = raw.contentEncoded,
                 image = resolvedImage,
                 type = articleType,
@@ -267,16 +300,72 @@ object RssParserDefault {
         return null
     }
 
+    private fun resolveItemIdentity(origin: String, baseUrl: String, sort: String, index: Int, raw: RawFeedItem): String {
+        val rawLink = raw.link.trim()
+        if (rawLink.isNotEmpty()) {
+            return resolveUrl(baseUrl, rawLink).ifBlank { rawLink }
+        }
+        val guid = raw.guid?.trim()?.takeIf { it.isNotEmpty() }
+        if (guid != null) {
+            if (raw.guidIsPermaLink != false && (guid.startsWith("http://", true) || guid.startsWith("https://", true))) {
+                return guid
+            }
+            return "urn:legado:guid:${RssSourceCodec.stableId(origin, guid)}"
+        }
+        val entryId = raw.entryId?.trim()?.takeIf { it.isNotEmpty() }
+        if (entryId != null) {
+            if (entryId.startsWith("http://", true) || entryId.startsWith("https://", true)) {
+                return entryId
+            }
+            return "urn:legado:id:${RssSourceCodec.stableId(origin, entryId)}"
+        }
+        return "urn:legado:anon:${RssSourceCodec.stableId(origin, sort, index.toString(), raw.title, raw.description.orEmpty())}"
+    }
+
+    private fun framePrefixEquals(prefix: String, target: String): Boolean = prefix.equals(target, ignoreCase = true)
+
+    private fun appendStartTag(sb: StringBuilder, reader: XMLStreamReader, local: String) {
+        if (sb.length >= MAX_TEXT_CHARS) return
+        sb.append('<').append(local)
+        for (i in 0 until reader.attributeCount) {
+            val attrName = reader.getAttributeLocalName(i) ?: continue
+            val attrVal = reader.getAttributeValue(i) ?: continue
+            if (attrName.startsWith("xmlns", ignoreCase = true)) continue
+            sb.append(' ').append(attrName).append("=\"")
+            appendXmlEscaped(sb, attrVal)
+            sb.append('"')
+        }
+        sb.append('>')
+    }
+
+    private fun appendXmlEscaped(sb: StringBuilder, value: String) {
+        if (sb.length >= MAX_TEXT_CHARS) return
+        for (ch in value) {
+            if (sb.length >= MAX_TEXT_CHARS) break
+            when (ch) {
+                '<' -> sb.append("&lt;")
+                '>' -> sb.append("&gt;")
+                '&' -> sb.append("&amp;")
+                '"' -> sb.append("&quot;")
+                else -> sb.append(ch)
+            }
+        }
+    }
+
     private data class TagFrame(
         val local: String,
         val prefix: String,
         val ns: String,
         val text: StringBuilder = StringBuilder(),
+        val captureSubtree: Boolean = false,
     )
 
     private class RawFeedItem {
         var title: String = ""
         var link: String = ""
+        var guid: String? = null
+        var guidIsPermaLink: Boolean? = null
+        var entryId: String? = null
         var pubDate: String? = null
         var description: String? = null
         var contentEncoded: String? = null
