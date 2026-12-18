@@ -9,12 +9,16 @@ import {
   BookOpen,
   BookText,
   Bookmark,
+  Braces,
+  Bug,
   Check,
   CheckCircle2,
   ChevronDown,
   ChevronRight,
+  ClipboardPaste,
   Clock,
   CloudDownload,
+  Code2,
   Columns2,
   Compass,
   Cookie,
@@ -34,9 +38,11 @@ import {
   Library,
   List,
   LogOut,
+  Maximize2,
   Menu,
   Moon,
   MoreHorizontal,
+  PanelLeft,
   Pause,
   Pencil,
   Pin,
@@ -45,6 +51,7 @@ import {
   Plus,
   Radio,
   RefreshCw,
+  Save,
   Search,
   Send,
   Server,
@@ -75,16 +82,20 @@ export type IconName =
   | 'book'
   | 'bookOpen'
   | 'bookmark'
+  | 'braces'
+  | 'bug'
   | 'check'
   | 'checkCircle'
   | 'chevronDown'
   | 'chevronRight'
   | 'close'
   | 'cloudDownload'
+  | 'code'
   | 'columns'
   | 'compass'
   | 'cookie'
   | 'copy'
+  | 'paste'
   | 'device'
   | 'download'
   | 'edit'
@@ -102,13 +113,16 @@ export type IconName =
   | 'library'
   | 'list'
   | 'logOut'
+  | 'maximize'
   | 'menu'
   | 'more'
   | 'moon'
+  | 'panelLeft'
   | 'pin'
   | 'pinOff'
   | 'plus'
   | 'refresh'
+  | 'save'
   | 'search'
   | 'send'
   | 'server'
@@ -139,16 +153,20 @@ const ICONS: Record<IconName, React.ComponentType<LucideProps>> = {
   book: BookText,
   bookOpen: BookOpen,
   bookmark: Bookmark,
+  braces: Braces,
+  bug: Bug,
   check: Check,
   checkCircle: CheckCircle2,
   chevronDown: ChevronDown,
   chevronRight: ChevronRight,
   close: X,
   cloudDownload: CloudDownload,
+  code: Code2,
   columns: Columns2,
   compass: Compass,
   cookie: Cookie,
   copy: Copy,
+  paste: ClipboardPaste,
   device: TabletSmartphone,
   download: Download,
   edit: Pencil,
@@ -166,13 +184,16 @@ const ICONS: Record<IconName, React.ComponentType<LucideProps>> = {
   library: Library,
   list: List,
   logOut: LogOut,
+  maximize: Maximize2,
   menu: Menu,
   more: MoreHorizontal,
   moon: Moon,
+  panelLeft: PanelLeft,
   pin: Pin,
   pinOff: PinOff,
   plus: Plus,
   refresh: RefreshCw,
+  save: Save,
   search: Search,
   send: Send,
   server: Server,

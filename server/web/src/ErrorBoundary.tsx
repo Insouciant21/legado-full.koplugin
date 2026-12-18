@@ -1,7 +1,7 @@
 import React, { Component, ErrorInfo, ReactNode } from 'react'
-import { Alert, Button, Center, Group, Paper, Stack, Text } from '@mantine/core'
 import { i18n } from './i18n'
 import { Icon } from './icons'
+import { M3Alert, M3Button, M3Card } from './ui/m3'
 
 interface Props {
   children: ReactNode
@@ -47,30 +47,27 @@ export class ErrorBoundary extends Component<Props, State> {
         return this.props.fallback
       }
       return (
-        <Center mih="60vh" p="lg">
-          <Paper p="xl" radius="lg" withBorder maw={480} w="100%">
-            <Stack gap="md" align="center" ta="center">
-              <Alert
-                color="red"
-                variant="light"
+        <div className="m3-center-page">
+          <M3Card variant="outlined" className="m3-error-card">
+            <div className="m3-stack" style={{ gap: 16 }}>
+              <M3Alert
+                tone="error"
                 icon={<Icon name="alert" size={18} />}
                 title={i18n.t('errorBoundary.title')}
-                w="100%"
-                ta="left"
               >
-                <Text size="sm">{this.state.error?.message || i18n.t('errorBoundary.desc')}</Text>
-              </Alert>
-              <Group gap="sm">
-                <Button onClick={this.handleReset}>
+                {this.state.error?.message || i18n.t('errorBoundary.desc')}
+              </M3Alert>
+              <div className="m3-row" style={{ justifyContent: 'center', gap: 10 }}>
+                <M3Button variant="filled" onClick={this.handleReset}>
                   {i18n.t('errorBoundary.retry')}
-                </Button>
-                <Button variant="default" onClick={this.handleBackToShelf}>
+                </M3Button>
+                <M3Button variant="outlined" onClick={this.handleBackToShelf}>
                   {i18n.t('errorBoundary.backHome')}
-                </Button>
-              </Group>
-            </Stack>
-          </Paper>
-        </Center>
+                </M3Button>
+              </div>
+            </div>
+          </M3Card>
+        </div>
       )
     }
 

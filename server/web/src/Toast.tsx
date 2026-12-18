@@ -1,43 +1,50 @@
-import type { ReactNode } from 'react'
-import { Notifications, notifications } from '@mantine/notifications'
-import { Icon } from './icons'
+import { snackbar } from 'mdui/functions/snackbar.js'
+import type { Snackbar } from 'mdui/components/snackbar.js'
 
 export type ToastType = 'success' | 'info' | 'error' | 'warning'
 
-const COLOR_BY_TYPE: Record<ToastType, string> = {
-  success: 'teal',
-  info: 'brand',
-  warning: 'yellow',
-  error: 'red',
-}
-
-const ICON_BY_TYPE: Record<ToastType, ReactNode> = {
-  success: <Icon name="checkCircle" size={16} />,
-  info: <Icon name="bookOpen" size={16} />,
-  warning: <Icon name="alert" size={16} />,
-  error: <Icon name="alert" size={16} />,
-}
+const activeSnackbars = new Map<string, Snackbar>()
+let seq = 0
 
 export const toast = {
   show(message: string, type: ToastType = 'info', duration = 3000) {
-    return notifications.show({
+    const id = `toast-${++seq}`
+    const el = snackbar({
       message,
-      color: COLOR_BY_TYPE[type],
-      icon: ICON_BY_TYPE[type],
-      autoClose: duration > 0 ? duration : false,
-      withCloseButton: true,
+      placement: 'bottom',
+      closeable: true,
+      autoCloseDelay: duration > 0 ? duration : 0,
+      queue: 'legado-global',
+      onClosed: () => {
+        activeSnackbars.delete(id)
+      },
     })
+    el.style.setProperty('--z-index', '3200')
+    if (type === 'error') {
+      el.style.setProperty('--mdui-color-inverse-surface', 'var(--mdui-color-error-container)')
+      el.style.setProperty('--mdui-color-inverse-on-surface', 'var(--mdui-color-on-error-container)')
+      el.style.setProperty('--mdui-color-inverse-primary', 'var(--mdui-color-error)')
+    } else if (type === 'warning') {
+      el.style.setProperty('--mdui-color-inverse-surface', 'var(--mdui-color-warning-container)')
+      el.style.setProperty('--mdui-color-inverse-on-surface', 'var(--mdui-color-on-warning-container)')
+    }
+    activeSnackbars.set(id, el)
+    return id
   },
   dismiss(id: string) {
-    notifications.hide(id)
+    const el = activeSnackbars.get(id)
+    if (el) {
+      el.open = false
+      activeSnackbars.delete(id)
+    }
   },
-  success(message: string, duration = 2800) {
+  success(message: string, duration = 2600) {
     return this.show(message, 'success', duration)
   },
-  info(message: string, duration = 2800) {
+  info(message: string, duration = 2600) {
     return this.show(message, 'info', duration)
   },
-  error(message: string, duration = 3800) {
+  error(message: string, duration = 4000) {
     return this.show(message, 'error', duration)
   },
   warning(message: string, duration = 3200) {
@@ -46,5 +53,5 @@ export const toast = {
 }
 
 export function ToastContainer() {
-  return <Notifications position="top-right" zIndex={4000} limit={4} />
+  return null
 }
