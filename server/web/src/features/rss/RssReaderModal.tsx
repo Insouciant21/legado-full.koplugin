@@ -85,6 +85,7 @@ export function RssReaderModal({
   const loadContent = useCallback(async (forceRefresh = false) => {
     const seq = ++reqSeqRef.current
     setLoading(true)
+    setBusyStar(false)
     setError('')
     setContent(null)
     try {

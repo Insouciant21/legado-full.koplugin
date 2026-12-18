@@ -3001,24 +3001,30 @@ class JsSandbox(private val runner: RuleRunner? = null) {
         }
     }
 
-    /** 删库源级 KV（锁内串联内存与落库，保证并发更新最终一致）。没有书源 id 时返回 false，调用方退到 session store。 */
+    /** 删库源级 KV（锁内校验 epoch 并串联内存与落库）。没有书源 id 时返回 false，调用方退到 session store。 */
     private fun sourceKvRemove(sourceId: String?, db: Database?, key: String, stateKind: SourceStateKind = SourceStateKind.BOOK): Boolean {
         if (sourceId.isNullOrBlank()) return false
         val cacheKey = "${stateKind.name}:$sourceId"
         synchronized(sourceKvLock(cacheKey)) {
-            sourceKvEntryLocked(sourceId, db, stateKind).map.remove(key)
-            db?.saveSourceKv(sourceId, key, null, stateKind)
+            val entry = sourceKvEntryLocked(sourceId, db, stateKind)
+            entry.map.remove(key)
+            if (db != null && !db.saveSourceKv(sourceId, key, null, stateKind, expectedEpoch = entry.epoch)) {
+                sourceKvCache.remove(cacheKey)
+            }
         }
         return true
     }
 
-    /** 写库源级 KV（锁内串联内存与落库，保证并发更新最终一致）。没有书源 id 时返回 false，调用方退到 session store。 */
+    /** 写库源级 KV（锁内校验 epoch 并串联内存与落库）。没有书源 id 时返回 false，调用方退到 session store。 */
     private fun sourceKvPut(sourceId: String?, db: Database?, key: String, value: String, stateKind: SourceStateKind = SourceStateKind.BOOK): Boolean {
         if (sourceId.isNullOrBlank()) return false
         val cacheKey = "${stateKind.name}:$sourceId"
         synchronized(sourceKvLock(cacheKey)) {
-            sourceKvEntryLocked(sourceId, db, stateKind).map[key] = value
-            db?.saveSourceKv(sourceId, key, value, stateKind)
+            val entry = sourceKvEntryLocked(sourceId, db, stateKind)
+            entry.map[key] = value
+            if (db != null && !db.saveSourceKv(sourceId, key, value, stateKind, expectedEpoch = entry.epoch)) {
+                sourceKvCache.remove(cacheKey)
+            }
         }
         return true
     }

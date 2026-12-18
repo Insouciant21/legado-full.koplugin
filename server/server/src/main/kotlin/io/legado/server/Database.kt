@@ -120,7 +120,6 @@ class Database(private val path: String) : Closeable, AutoCloseable {
 
     internal fun <T> write(block: (Connection) -> T): T {
         var signalsToEmit: Set<KindleChangeSignal> = emptySet()
-        var kvToInvalidate: Set<Pair<SourceStateKind, String>> = emptySet()
         val result = writeLock.withLock {
             check(!isClosed) { "Database is closed" }
             val frame = mutableSetOf<KindleChangeSignal>()
@@ -145,16 +144,16 @@ class Database(private val path: String) : Closeable, AutoCloseable {
                     }
                     if (finishedKv.isNotEmpty()) {
                         if (pendingKvInvalidationFrames.isEmpty()) {
-                            kvToInvalidate = finishedKv
+                            // 仍在 writeLock 内立即递增 epoch，确保阻塞等待 writeLock 的旧 KV 写入一进锁即看到新 epoch
+                            finishedKv.forEach { (kind, sourceId) ->
+                                sourceKvEpochs.computeIfAbsent("${kind.name}:$sourceId") { AtomicLong(0) }.incrementAndGet()
+                            }
                         } else {
                             pendingKvInvalidationFrames.last().addAll(finishedKv)
                         }
                     }
                 }
             }
-        }
-        kvToInvalidate.forEach { (kind, sourceId) ->
-            sourceKvEpochs.computeIfAbsent("${kind.name}:$sourceId") { AtomicLong(0) }.incrementAndGet()
         }
         if (signalsToEmit.isNotEmpty()) {
             runCatching { kindleChangeListener?.invoke(signalsToEmit) }

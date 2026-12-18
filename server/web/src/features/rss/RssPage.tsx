@@ -24,7 +24,7 @@ import {
   M3TextField,
 } from '../../ui/m3'
 import { RssDebugModal } from './RssDebugModal'
-import { RssHistoryModal } from './RssHistoryModal'
+import { RssHistoryModal, type RssHistoryChange } from './RssHistoryModal'
 import { RssReaderModal } from './RssReaderModal'
 import { RssStarsModal } from './RssStarsModal'
 
@@ -318,17 +318,13 @@ export default function RssPage({ onManageRssSources }: Props) {
     setArticles(prev => prev.map(item => (item.id === articleId ? { ...item, read: true } : item)))
   }, [])
 
-  const syncReadStateAfterHistoryChange = useCallback(() => {
-    const currentSourceId = activeSourceIdRef.current
-    if (!currentSourceId) return
-    void api.rssHistory().then(records => {
-      if (activeSourceIdRef.current !== currentSourceId) return
-      const readLinks = new Set(records.map(r => r.record))
-      setArticles(prev => prev.map(item => {
-        const nextRead = readLinks.has(item.link)
-        return item.read === nextRead ? item : { ...item, read: nextRead }
-      }))
-    }).catch(() => undefined)
+  const syncReadStateAfterHistoryChange = useCallback((change: RssHistoryChange) => {
+    setArticles(prev => prev.map(item => {
+      if (change.type === 'cleared') {
+        return item.read ? { ...item, read: false } : item
+      }
+      return item.link === change.record && item.read ? { ...item, read: false } : item
+    }))
   }, [])
 
   const articleStyle = activeSource?.articleStyle ?? 0
