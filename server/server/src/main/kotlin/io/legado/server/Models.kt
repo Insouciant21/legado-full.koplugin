@@ -20,6 +20,10 @@ import kotlinx.serialization.json.JsonObject
     val hasLogin: Boolean = false,
     val updatedAt: Long,
     val version: Long,
+    val enabledExplore: Boolean = true,
+    val hasExplore: Boolean = false,
+    val customOrder: Int = 0,
+    val bookSourceType: Int = 0,
 )
 
 @Serializable
@@ -1422,6 +1426,69 @@ data class ExploreCategory(
     val title: String,
     val url: String? = null,
     val subCategories: List<ExploreCategory> = emptyList(),
+)
+
+/**
+ * 发现分类项（客户端安全视图，对齐 Android `ExploreKind`）。
+ * 不向浏览器暴露原始 `action` 或 `viewName` 脚本；前端通过确定性 `id` 回调服务端执行。
+ */
+@Serializable
+data class ExploreKindItem(
+    val id: String,
+    val title: String,
+    val displayTitle: String,
+    val type: String = "url",
+    val hasUrl: Boolean = false,
+    val hasAction: Boolean = false,
+    val chars: List<String>? = null,
+    val default: String? = null,
+    val style: FlexChildStyle? = null,
+)
+
+@Serializable
+data class ExploreCategoriesResponse(
+    val sourceId: String,
+    val sourceName: String,
+    val cached: Boolean = false,
+    val items: List<ExploreKindItem> = emptyList(),
+    val infoMap: Map<String, String> = emptyMap(),
+    val error: String? = null,
+)
+
+@Serializable
+data class ExploreBooksResponse(
+    val sourceId: String,
+    val categoryId: String,
+    val title: String,
+    val page: Int,
+    val books: List<SearchResult> = emptyList(),
+    val hasMore: Boolean = false,
+)
+
+@Serializable
+data class ExploreActionRequest(
+    val controlId: String,
+    val value: String? = null,
+    val infoMap: Map<String, String> = emptyMap(),
+    val isLongClick: Boolean = false,
+)
+
+@Serializable
+data class ExploreActionResponse(
+    val success: Boolean,
+    val error: String? = null,
+    val toastMessages: List<String> = emptyList(),
+    val openUrl: String? = null,
+    val copyText: String? = null,
+    val infoMap: Map<String, String> = emptyMap(),
+    val refreshExplore: Boolean = false,
+)
+
+@Serializable
+data class ExploreSettingsRequest(
+    val enabledExplore: Boolean? = null,
+    val pinToTop: Boolean? = null,
+    val customOrder: Int? = null,
 )
 
 // ---------------------------------------------------------------------------
