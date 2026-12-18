@@ -685,6 +685,12 @@ data class SourceLoginStateRecord(
     val size: Long = 0,
 )
 
+@Serializable
+enum class SourceStateKind {
+    BOOK,
+    RSS,
+}
+
 /** 导出结果。`path` 是相对 WebDAV 根的路径，便于前端提示与定位。 */
 @Serializable data class BackupExportResult(
     val fileName: String,
@@ -694,6 +700,8 @@ data class SourceLoginStateRecord(
     val sources: Int,
     val bookmarks: Int,
     val groups: Int,
+    val rssSources: Int = 0,
+    val rssStars: Int = 0,
 )
 @Serializable data class ProgressMergeRequest(
     val sourceId: String,
@@ -1204,6 +1212,8 @@ data class BackupImportPreview(
     val bookmarks: Int,
     val skippedLocal: Int,
     val bookmarksSkipped: Int,
+    val rssSources: Int = 0,
+    val rssStars: Int = 0,
     val errors: List<String> = emptyList(),
 )
 
@@ -1265,14 +1275,10 @@ data class BackupImportSummary(
     val bookmarks: Int = 0,
     /** 因所属书籍未导入（**仅本地图书**）而跳过的书签数。 */
     val bookmarksSkipped: Int = 0,
-    /**
-     * 随书源一起导入的**不同书源分组**个数。
-     *
-     * 备份包里**没有**独立的分组文件：书源分组是 Legado 书源自带的 `bookSourceGroup` 字段
-     * （`bookGroup.json` 是书架分组，不是书源分组）。它跟着书源一起落库，
-     * 这里只把个数如实报出来，便于用户确认分组确实进来了。
-     */
     val sourceGroups: Int = 0,
+    val rssSources: Int = 0,
+    val rssSourcesUpdated: Int = 0,
+    val rssStars: Int = 0,
 )
 
 /** 备份包 `bookshelf.json` 中的一条书架记录（含阅读进度），仅用于导入。 */

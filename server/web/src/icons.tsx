@@ -31,6 +31,7 @@ import {
   FileText,
   Folder,
   Globe,
+  History,
   Home,
   Image,
   KeyRound,
@@ -51,6 +52,7 @@ import {
   Plus,
   Radio,
   RefreshCw,
+  Rss,
   Save,
   Search,
   Send,
@@ -61,6 +63,7 @@ import {
   SlidersHorizontal,
   Sparkles,
   Square,
+  Star,
   Sun,
   TabletSmartphone,
   Trash2,
@@ -106,6 +109,7 @@ export type IconName =
   | 'folder'
   | 'globe'
   | 'grid'
+  | 'history'
   | 'home'
   | 'image'
   | 'importFile'
@@ -122,6 +126,7 @@ export type IconName =
   | 'pinOff'
   | 'plus'
   | 'refresh'
+  | 'rss'
   | 'save'
   | 'search'
   | 'send'
@@ -130,6 +135,7 @@ export type IconName =
   | 'sliders'
   | 'source'
   | 'sparkles'
+  | 'star'
   | 'sun'
   | 'trash'
   | 'upload'
@@ -177,6 +183,7 @@ const ICONS: Record<IconName, React.ComponentType<LucideProps>> = {
   folder: Folder,
   globe: Globe,
   grid: LayoutGrid,
+  history: History,
   home: Home,
   image: Image,
   importFile: FileDown,
@@ -193,6 +200,7 @@ const ICONS: Record<IconName, React.ComponentType<LucideProps>> = {
   pinOff: PinOff,
   plus: Plus,
   refresh: RefreshCw,
+  rss: Rss,
   save: Save,
   search: Search,
   send: Send,
@@ -201,6 +209,7 @@ const ICONS: Record<IconName, React.ComponentType<LucideProps>> = {
   sliders: SlidersHorizontal,
   source: Radio,
   sparkles: Sparkles,
+  star: Star,
   sun: Sun,
   trash: Trash2,
   upload: Upload,

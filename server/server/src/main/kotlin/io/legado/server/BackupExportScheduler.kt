@@ -124,6 +124,8 @@ internal data class BackupExportOutcome(val result: BackupExporter.Result, val t
         sources = result.sources,
         bookmarks = result.bookmarks,
         groups = result.groups,
+        rssSources = result.rssSources,
+        rssStars = result.rssStars,
     )
 }
 

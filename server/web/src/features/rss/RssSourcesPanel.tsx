@@ -1,0 +1,517 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import {
+  api,
+  type NetworkImportPreview,
+  type RssBatchAction,
+  type RssSourceDetail,
+  type RssSourceSummary,
+  type SourceGroupSummary,
+  splitSourceGroups,
+  UNGROUPED_SOURCE_GROUP,
+} from '../../api'
+import { Icon } from '../../icons'
+import { NetworkImportModal } from '../../NetworkImportModal'
+import { SourceGroupManagerModal } from '../../SourceGroupManagerModal'
+import { SourceLoginModal } from '../../SourceLoginModal'
+import { toast } from '../../Toast'
+import {
+  M3Button,
+  M3Checkbox,
+  M3Chip,
+  M3DropdownMenu,
+  M3EmptyState,
+  M3Select,
+  M3Spinner,
+  M3Switch,
+  M3Tag,
+  M3TextField,
+} from '../../ui/m3'
+import { RssSourceEditor } from './RssSourceEditor'
+
+type Props = {
+  selectedId?: string | null
+  onSelectId?: (id: string | null) => void
+}
+
+type StatusFilter = 'all' | 'enabled' | 'disabled' | 'login'
+
+export default function RssSourcesPanel({ selectedId, onSelectId }: Props) {
+  const [sources, setSources] = useState<RssSourceSummary[]>([])
+  const [groups, setGroups] = useState<SourceGroupSummary[]>([])
+  const [loading, setLoading] = useState(true)
+  const [query, setQuery] = useState('')
+  const [groupFilter, setGroupFilter] = useState('')
+  const [statusFilter, setStatusFilter] = useState<StatusFilter>('all')
+  const [activeId, setActiveId] = useState<string | null>(selectedId ?? null)
+  const [activeDetail, setActiveDetail] = useState<RssSourceDetail | null>(null)
+  const [isCreating, setIsCreating] = useState(false)
+  const [editorDirty, setEditorDirty] = useState(false)
+  const [listCollapsed, setListCollapsed] = useState(false)
+  const [togglingIds, setTogglingIds] = useState<Set<string>>(new Set())
+  const [isBatchMode, setIsBatchMode] = useState(false)
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set())
+  const [busyBatch, setBusyBatch] = useState(false)
+  const [showNetworkImport, setShowNetworkImport] = useState(false)
+  const [localPreview, setLocalPreview] = useState<NetworkImportPreview | null>(null)
+  const [localLabel, setLocalLabel] = useState('')
+  const [showGroupManager, setShowGroupManager] = useState(false)
+  const [loginSource, setLoginSource] = useState<RssSourceSummary | null>(null)
+  const fileInputRef = useRef<HTMLInputElement>(null)
+  const detailReqSeqRef = useRef(0)
+
+  const loadList = useCallback(async (keepId?: string | null) => {
+    setLoading(true)
+    try {
+      const [list, groupList] = await Promise.all([api.rssSources(), api.rssSourceGroups()])
+      setSources(list)
+      setGroups(groupList)
+      const desired = keepId ?? activeId
+      if (desired && list.some(item => item.id === desired)) {
+        setActiveId(desired)
+      }
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : '加载订阅源失败')
+    } finally {
+      setLoading(false)
+    }
+  }, [activeId])
+
+  useEffect(() => {
+    void loadList(selectedId)
+  }, [loadList, selectedId])
+
+  const loadDetail = useCallback(async (id: string) => {
+    const seq = ++detailReqSeqRef.current
+    try {
+      const detail = await api.rssSource(id)
+      if (seq !== detailReqSeqRef.current) return
+      setActiveDetail(detail)
+    } catch (err) {
+      if (seq !== detailReqSeqRef.current) return
+      toast.error(err instanceof Error ? err.message : '读取订阅源详情失败')
+    }
+  }, [])
+
+  useEffect(() => {
+    if (isCreating) {
+      setActiveDetail(null)
+      return
+    }
+    if (!activeId) {
+      setActiveDetail(null)
+      return
+    }
+    void loadDetail(activeId)
+  }, [activeId, isCreating, loadDetail])
+
+  const ungroupedCount = useMemo(
+    () => sources.filter(item => splitSourceGroups(item.group).length === 0).length,
+    [sources],
+  )
+
+  const filtered = useMemo(() => {
+    const q = query.trim().toLowerCase()
+    return sources.filter(item => {
+      if (statusFilter === 'enabled' && !item.enabled) return false
+      if (statusFilter === 'disabled' && item.enabled) return false
+      if (statusFilter === 'login' && !item.hasLogin) return false
+      if (groupFilter === UNGROUPED_SOURCE_GROUP) {
+        if (splitSourceGroups(item.group).length > 0) return false
+      } else if (groupFilter) {
+        const tokens = splitSourceGroups(item.group)
+        if (!tokens.some(token => token.toLowerCase() === groupFilter.toLowerCase())) return false
+      }
+      if (!q) return true
+      return (
+        item.sourceName.toLowerCase().includes(q)
+        || item.sourceUrl.toLowerCase().includes(q)
+        || (item.group ?? '').toLowerCase().includes(q)
+      )
+    })
+  }, [groupFilter, query, sources, statusFilter])
+
+  const selectItem = (item: RssSourceSummary) => {
+    if (editorDirty && !window.confirm('当前编辑尚未保存，确定切换订阅源吗？')) return
+    setIsCreating(false)
+    setActiveId(item.id)
+    onSelectId?.(item.id)
+  }
+
+  const handleToggleEnabled = async (item: RssSourceSummary, enabled: boolean) => {
+    setTogglingIds(prev => new Set(prev).add(item.id))
+    try {
+      const updated = await api.toggleRssSourceEnabled(item.id, enabled)
+      setSources(prev => prev.map(s => (s.id === item.id ? { ...s, enabled: updated.enabled, version: updated.version } : s)))
+      if (activeDetail?.id === item.id) {
+        setActiveDetail(updated)
+      }
+      toast.success(`${item.sourceName} 已${enabled ? '启用' : '禁用'}`)
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : '更新状态失败')
+    } finally {
+      setTogglingIds(prev => {
+        const next = new Set(prev)
+        next.delete(item.id)
+        return next
+      })
+    }
+  }
+
+  const handleLocalImport = async (file?: File | null) => {
+    if (!file) return
+    try {
+      const content = await file.text()
+      const preview = await api.previewRssLocalJson(content, file.name)
+      setLocalLabel(file.name)
+      setLocalPreview(preview)
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : '解析订阅源 JSON 失败')
+    } finally {
+      if (fileInputRef.current) fileInputRef.current.value = ''
+    }
+  }
+
+  const handleBatchAction = async (action: RssBatchAction) => {
+    const ids = Array.from(selectedIds)
+    if (ids.length === 0) {
+      toast.info('请先勾选需要操作的订阅源')
+      return
+    }
+    let group: string | undefined
+    if (action === 'set_group') {
+      const next = window.prompt('输入目标分组名称（留空移至未分组）：', groupFilter && groupFilter !== UNGROUPED_SOURCE_GROUP ? groupFilter : '')
+      if (next === null) return
+      group = next.trim()
+    } else if (action === 'delete') {
+      if (!window.confirm(`确定删除选中的 ${ids.length} 个订阅源吗？`)) return
+    }
+    setBusyBatch(true)
+    try {
+      const res = await api.batchRssSources({ action, ids, group })
+      toast.success(`批量操作完成（影响 ${res.affected} 条）`)
+      setSelectedIds(new Set())
+      if (action === 'delete' && activeId && ids.includes(activeId)) {
+        setActiveId(null)
+        setActiveDetail(null)
+      }
+      await loadList(action === 'delete' ? null : activeId)
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : '批量操作失败')
+    } finally {
+      setBusyBatch(false)
+    }
+  }
+
+  const editorOpen = isCreating || Boolean(activeId)
+
+  return (
+    <div
+      className="m3-sources-layout"
+      data-editor-open={editorOpen ? 'true' : 'false'}
+      data-list-collapsed={listCollapsed ? 'true' : 'false'}
+    >
+      <input
+        ref={fileInputRef}
+        type="file"
+        accept=".json,.txt,application/json"
+        style={{ display: 'none' }}
+        onChange={e => void handleLocalImport(e.target.files?.[0])}
+      />
+
+      <section className="m3-sources-list-pane m3-stack" style={{ gap: 12 }}>
+        <div className="m3-between" style={{ flexWrap: 'wrap', gap: 8 }}>
+          <div className="m3-row" style={{ gap: 8 }}>
+            <span className="m3-title-md">订阅源</span>
+            <M3Tag tone="primary">{sources.length}</M3Tag>
+          </div>
+          <div className="m3-row" style={{ gap: 6, flexWrap: 'wrap' }}>
+            <M3Button
+              size="xs"
+              variant="filled"
+              icon={<Icon name="plus" size={14} />}
+              onClick={() => {
+                setIsCreating(true)
+                setActiveId(null)
+              }}
+            >
+              新建
+            </M3Button>
+            <M3DropdownMenu
+              trigger={
+                <M3Button size="xs" variant="outlined" tone="neutral" icon={<Icon name="more" size={14} />}>
+                  更多
+                </M3Button>
+              }
+              items={[
+                { key: 'url', label: '网络导入 URL', icon: <Icon name="cloudDownload" size={15} />, onClick: () => setShowNetworkImport(true) },
+                { key: 'local', label: '导入本地 JSON', icon: <Icon name="importFile" size={15} />, onClick: () => fileInputRef.current?.click() },
+                {
+                  key: 'export',
+                  label: '导出全部 (rssSources.json)',
+                  icon: <Icon name="download" size={15} />,
+                  onClick: () => { window.location.href = api.rssExportUrl() },
+                },
+                { key: 'groups', label: '管理分组', icon: <Icon name="folder" size={15} />, dividerBefore: true, onClick: () => setShowGroupManager(true) },
+                {
+                  key: 'batch',
+                  label: isBatchMode ? '退出批量模式' : '批量管理',
+                  icon: <Icon name="checkCircle" size={15} />,
+                  onClick: () => {
+                    setIsBatchMode(prev => !prev)
+                    setSelectedIds(new Set())
+                  },
+                },
+              ]}
+            />
+          </div>
+        </div>
+
+        <M3TextField
+          value={query}
+          placeholder="搜索订阅源名称、URL 或分组…"
+          clearable
+          onChange={setQuery}
+          icon={<Icon name="search" size={16} />}
+        />
+
+        <div className="m3-row" style={{ gap: 8 }}>
+          <M3Select
+            value={groupFilter}
+            onChange={setGroupFilter}
+            aria-label="筛选分组"
+            options={[
+              { value: '', label: `全部分组 (${sources.length})` },
+              ...(ungroupedCount > 0 ? [{ value: UNGROUPED_SOURCE_GROUP, label: `${UNGROUPED_SOURCE_GROUP} (${ungroupedCount})` }] : []),
+              ...groups.map(g => ({ value: g.name, label: `${g.name} (${g.sourceCount})` })),
+            ]}
+            style={{ flex: 1, minWidth: 0 }}
+          />
+          <M3Select
+            value={statusFilter}
+            onChange={v => setStatusFilter((v as StatusFilter) || 'all')}
+            aria-label="筛选状态"
+            options={[
+              { value: 'all', label: '全部状态' },
+              { value: 'enabled', label: '仅已启用' },
+              { value: 'disabled', label: '仅已禁用' },
+              { value: 'login', label: '需登录/变量' },
+            ]}
+            style={{ width: 132 }}
+          />
+        </div>
+
+        {isBatchMode && (
+          <div className="m3-stack" style={{ gap: 8, padding: 10, borderRadius: 12, background: 'rgb(var(--mdui-color-surface-container-low))' }}>
+            <div className="m3-between">
+              <span className="m3-body-xs">已选 {selectedIds.size} 条</span>
+              <div className="m3-row" style={{ gap: 4 }}>
+                <M3Button size="xs" variant="text" onClick={() => setSelectedIds(new Set(filtered.map(s => s.id)))}>
+                  全选当前
+                </M3Button>
+                <M3Button size="xs" variant="text" onClick={() => setSelectedIds(new Set())}>
+                  清空
+                </M3Button>
+              </div>
+            </div>
+            <div className="m3-row-wrap" style={{ gap: 6 }}>
+              <M3Chip variant="assist" disabled={busyBatch} onClick={() => void handleBatchAction('enable')}>启用</M3Chip>
+              <M3Chip variant="assist" disabled={busyBatch} onClick={() => void handleBatchAction('disable')}>禁用</M3Chip>
+              <M3Chip variant="assist" disabled={busyBatch} onClick={() => void handleBatchAction('set_group')}>设分组</M3Chip>
+              <M3Chip variant="assist" disabled={busyBatch} onClick={() => void handleBatchAction('top')}>置顶</M3Chip>
+              <M3Chip variant="assist" disabled={busyBatch} onClick={() => void handleBatchAction('delete')}>删除</M3Chip>
+            </div>
+          </div>
+        )}
+
+        <div className="m3-sources-list-scroll m3-stack" style={{ gap: 8 }}>
+          {loading ? (
+            <div className="m3-empty-state" style={{ minHeight: 200 }}>
+              <M3Spinner size={20} />
+            </div>
+          ) : filtered.length === 0 ? (
+            <M3EmptyState
+              icon={<Icon name="rss" size={26} />}
+              title={
+                <div className="m3-stack" style={{ gap: 4 }}>
+                  <span>没有匹配的订阅源</span>
+                  <span className="m3-body-xs m3-muted">可以通过上方“更多 → 网络导入/本地 JSON”导入 Android rssSources.json，或点击“新建”。</span>
+                </div>
+              }
+            />
+          ) : (
+            filtered.map(item => {
+              const selectedRow = !isCreating && activeId === item.id
+              const checked = selectedIds.has(item.id)
+              return (
+                <div
+                  key={item.id}
+                  className={`m3-card m3-card-outlined m3-interactive ${selectedRow ? 'm3-rss-row-active' : ''}`}
+                  style={{ padding: '10px 12px', cursor: 'pointer' }}
+                  onClick={() => {
+                    if (isBatchMode) {
+                      setSelectedIds(prev => {
+                        const next = new Set(prev)
+                        if (next.has(item.id)) next.delete(item.id)
+                        else next.add(item.id)
+                        return next
+                      })
+                    } else {
+                      selectItem(item)
+                    }
+                  }}
+                >
+                  <div className="m3-between" style={{ gap: 8 }}>
+                    <div className="m3-row" style={{ gap: 8, minWidth: 0, flex: 1 }}>
+                      {isBatchMode && (
+                        <M3Checkbox
+                          checked={checked}
+                          onChange={() => {
+                            setSelectedIds(prev => {
+                              const next = new Set(prev)
+                              if (next.has(item.id)) next.delete(item.id)
+                              else next.add(item.id)
+                              return next
+                            })
+                          }}
+                        />
+                      )}
+                      <div className="m3-stack" style={{ gap: 2, minWidth: 0, flex: 1 }}>
+                        <div className="m3-row" style={{ gap: 6 }}>
+                          <span className="m3-title-sm m3-truncate">{item.sourceName}</span>
+                          {item.singleUrl && <M3Tag tone="primary">单源</M3Tag>}
+                          {item.hasLogin && (
+                            <M3Button
+                              size="xs"
+                              variant="outlined"
+                              tone="neutral"
+                              onClick={e => {
+                                e.stopPropagation()
+                                setLoginSource(item)
+                              }}
+                            >
+                              登录
+                            </M3Button>
+                          )}
+                        </div>
+                        <span className="m3-body-xs m3-muted m3-truncate">
+                          {item.group || '未分组'} · {item.sourceUrl}
+                        </span>
+                      </div>
+                    </div>
+                    <span
+                      className="m3-source-inline-switch"
+                      onClick={e => e.stopPropagation()}
+                    >
+                      <M3Switch
+                        checked={item.enabled}
+                        disabled={togglingIds.has(item.id)}
+                        onChange={next => void handleToggleEnabled(item, next)}
+                      />
+                    </span>
+                  </div>
+                </div>
+              )
+            })
+          )}
+        </div>
+      </section>
+
+      <section className="m3-sources-editor-pane">
+        {editorOpen ? (
+          <RssSourceEditor
+            detail={activeDetail}
+            creating={isCreating}
+            listCollapsed={listCollapsed}
+            onToggleList={() => setListCollapsed(prev => !prev)}
+            onBack={() => {
+              setIsCreating(false)
+              setActiveId(null)
+              setActiveDetail(null)
+              onSelectId?.(null)
+            }}
+            onDirtyChange={setEditorDirty}
+            onSaved={saved => {
+              setIsCreating(false)
+              setActiveDetail(saved)
+              setActiveId(saved.id)
+              onSelectId?.(saved.id)
+              void loadList(saved.id)
+            }}
+            onDeleted={() => {
+              setIsCreating(false)
+              setActiveId(null)
+              setActiveDetail(null)
+              onSelectId?.(null)
+              void loadList(null)
+            }}
+            onRefreshOrder={() => void loadList(activeId)}
+          />
+        ) : (
+          <M3EmptyState
+            className="m3-sources-empty"
+            icon={<Icon name="rss" size={30} />}
+            title={
+              <div className="m3-stack" style={{ gap: 4 }}>
+                <span>选择或新建订阅源</span>
+                <span className="m3-body-xs m3-muted">支持 Android Legado rssSources.json 规则编辑、在线调试、登录鉴权与批量管理。</span>
+              </div>
+            }
+            action={
+              <div className="m3-row" style={{ gap: 8 }}>
+                <M3Button size="sm" variant="filled" onClick={() => setIsCreating(true)}>
+                  新建订阅源
+                </M3Button>
+                <M3Button size="sm" variant="outlined" onClick={() => setShowNetworkImport(true)}>
+                  网络导入
+                </M3Button>
+              </div>
+            }
+          />
+        )}
+      </section>
+
+      {(showNetworkImport || localPreview) && (
+        <NetworkImportModal
+          mode="rss"
+          initialPreview={localPreview}
+          localLabel={localLabel}
+          groups={groups.map(g => g.name)}
+          onClose={() => {
+            setShowNetworkImport(false)
+            setLocalPreview(null)
+            setLocalLabel('')
+          }}
+          onImported={() => void loadList(activeId)}
+          onToast={(msg, type) => {
+            if (type === 'error') toast.error(msg)
+            else if (type === 'success') toast.success(msg)
+            else toast.info(msg)
+          }}
+        />
+      )}
+
+      {showGroupManager && (
+        <SourceGroupManagerModal
+          mode="rss"
+          groups={groups}
+          onChanged={() => void loadList(activeId)}
+          onClose={() => setShowGroupManager(false)}
+        />
+      )}
+
+      {loginSource && (
+        <SourceLoginModal
+          mode="rss"
+          sourceId={loginSource.id}
+          sourceName={loginSource.sourceName}
+          onClose={() => setLoginSource(null)}
+          onToast={(msg, type) => {
+            if (type === 'error') toast.error(msg)
+            else if (type === 'success') toast.success(msg)
+            else toast.info(msg)
+          }}
+        />
+      )}
+    </div>
+  )
+}

@@ -15,64 +15,8 @@ import java.util.zip.ZipOutputStream
 /**
  * Legado App 备份包（`backup<日期>-<设备名>.zip`）**导出器**。
  *
- * ## 导出范围：**固定 4 个文件**（与 `backup2026-09-28-CD_Watch_A.zip` 完全一致）
- *
- * | 条目 | 承载内容 |
- * | :--- | :--- |
- * | `bookSource.json` | **书源及其分组** —— 分组是书源自带的 `bookSourceGroup` 字段，**不单独成文件** |
- * | `bookGroup.json` | **书籍分组**（书架分组） |
- * | `bookshelf.json` | **书架 + 阅读进度**（`durChapterIndex` / `durChapterTime` 等就在条目里） |
- * | `bookmark.json` | **书签 / 阅读记录** |
- *
- * 这 4 个文件是**必须**的：少任何一个，导入端（Legado App 或本服务的 [BackupImporter]）
- * 都会缺一块数据。因此即使某一项为空，也会写出**空数组 `[]`**，而不是省略条目 ——
- * 「4 个文件齐备」是格式契约的一部分。
- *
- * 真实 Legado 备份其实有 **19 个条目**（`backup2026-09-30-PEPM00.zip` 实测：bookshelf / bookmark /
- * bookGroup / bookSource / rssSources / replaceRule / readRecord / readRecordDetail /
- * readRecordSession / searchHistory / txtTocRule / httpTTS / keyboardAssists / dictRule /
- * servers / readConfig / shareReadConfig / themeConfig / config.xml）。其余 15 项
- * （替换净化规则、RSS、TTS、字典、主题、阅读统计…）**刻意不导出**：本服务要么没有该能力，
- * 要么本次需求不需要。字段与排版仍与真实备份逐字对齐，因此导出包可被正常导入。
- *
- * ## 格式契约（两个真实备份实测一致）
- *
- * | 条目 | 顶层 | 键数 |
- * | :--- | :--- | ---: |
- * | `bookSource.json` | Array | 26（**原样回放**数据库里的 payload） |
- * | `bookGroup.json` | Array | 6（`bookSort / enableRefresh / groupId / groupName / order / show`） |
- * | `bookshelf.json` | Array | 28（见 [shelfEntry]） |
- * | `bookmark.json` | Array | 8（`bookAuthor / bookName / bookText / chapterIndex / chapterName / chapterPos / content / time`） |
- *
- * 三条容易踩错、已实测确认的细节：
- *
- * 1. **条目顺序按名称（大小写不敏感）升序**（`bookGroup` → `bookmark` → `bookshelf` → `bookSource`），
- *    与真实备份一致。注意默认的 String 比较是 ASCII 序，会得到错误顺序（见 [export] 内注释）。
- * 2. **排版是 2 空格缩进 + `": "` + LF + 末尾无换行**（Gson `setPrettyPrinting` 的形态，
- *    也是 Legado 安卓端的产出）。kotlinx 的 `prettyPrint` 是 **4 空格**，直接用会不一致，
- *    故这里手写 [writeJson] 精确控制；同时**不转义 `< > &`**（真实备份里
- *    `"exploreUrl": "<js>…"` 就是原样尖括号，Gson 需 `disableHtmlEscaping` 才如此）。
- * 3. **条目内的空可选字段直接省略**，不写 `null` 也不写空串 —— 实测真实备份里
- *    `customCoverUrl` 只出现 3/220 与 33/378 次、`intro` 377/378 次，即 Gson 省略空值的行为。
- *    因此本导出器只写「服务端确实有值」的字段，不凭空补默认值。
- *    （注意与第 1 条的区别：省略的是**字段**，不是**文件**。）
- *
- * ## 已知有损字段（服务端没有对应能力，**刻意不编造**）
- *
- * | 字段 | 说明 |
- * | :--- | :--- |
- * | `intro` / `readConfig` / `wordCount` | 服务端无这些数据 ⇒ 省略 |
- * | `kind` | 真实备份是 `分类,评分,状态,来源` 四段；服务端只知道「是否读完」⇒ 只写状态词（`连载中` / `已完结`） |
- *
- * ## `type` 必须按 `book_kind` 写（**否则导出即丢类型**）
- *
- * Legado 的 `Book.type` 是**位标志**（见 `legado-with-MD3` 的 `constant/BookType.kt`）：
- * `text=8`、`audio=32`、`image=64`（本地 = `256 | 8 = 264`）。手机端**正是按位**决定用哪个阅读器
- * （`type and BookType.audio > 0` ⇒ 有声书，`type and BookType.image > 0` ⇒ 漫画）。
- * 这里曾把所有书一律写成 `type = 8`，后果是漫画/听书导出后在手机端全部落进文字阅读器
- * （表现为"点不开"），而且重新导入本服务时也只能靠 `bookUrl` 里的 `tab` 才勉强救回类型。
- * 真实备份的 `type` 分布佐证：`{8:374, 24:15, 32:31, 264:14}`（`24 = 8|16`，16 是「更新失败」标志；
- * 服务端现在会按持久化的 `update_error` 还原该位）。
+ * 导出 `bookGroup.json`、`bookmark.json`、`bookshelf.json`、`bookSource.json`、`replaceRule.json`、
+ * `rssSources.json` 与 `rssStar.json`（均按大小写不敏感文件名升序输出，空列表稳定写出 `[]`）。
  */
 class BackupExporter(private val database: Database) {
 
@@ -86,6 +30,8 @@ class BackupExporter(private val database: Database) {
         val sources: Int,
         val bookmarks: Int,
         val groups: Int,
+        val rssSources: Int = 0,
+        val rssStars: Int = 0,
     )
 
     /**
@@ -99,6 +45,8 @@ class BackupExporter(private val database: Database) {
         val groups = database.listBookGroups()
         val bookmarks = database.listAllBookmarks()
         val sourcePayloads = database.exportSources(null)
+        val rssSourcePayloads = database.exportRssSources(null)
+        val rssStars = database.exportRssStars()
 
         // 分组名 → groupId：bookshelf 的 `group` 写的是**数字 id**，
         // 而本服务按「名字」关联。，因此这里建反查表。
@@ -119,13 +67,13 @@ class BackupExporter(private val database: Database) {
             // 替换规则：字段名逐字照抄真实备份（replaceRule.json），
             // 保证与 Legado 手机端互相可读。
             "replaceRule.json" to JsonArray(database.listReplaceRules().map { replaceRuleEntry(it) }),
+            "rssSources.json" to JsonArray(rssSourcePayloads.map { json.parseToJsonElement(it) }),
+            "rssStar.json" to JsonArray(rssStars.map { rssStarEntry(it) }),
         )
 
         val bytes = ByteArrayOutputStream().use { buffer ->
             ZipOutputStream(buffer).use { zip ->
-                // 条目按名称**大小写不敏感**升序：真实备份是 bookGroup → bookmark → bookshelf → bookSource。
-                // ⚠️ 不能用默认的 String 比较 —— 那是 ASCII 序，'G'(71)/'S'(83) 会排到 'm'(109)/'s'(115) 前面，
-                // 得到 bookGroup → bookSource → bookmark → bookshelf，与参照物不一致。
+                // 条目按名称**大小写不敏感**升序
                 entries.entries.sortedBy { it.key.lowercase() }.forEach { (name, element) ->
                     zip.putNextEntry(ZipEntry(name))
                     zip.write(render(element).toByteArray(Charsets.UTF_8))
@@ -141,6 +89,8 @@ class BackupExporter(private val database: Database) {
             sources = sourcePayloads.size,
             bookmarks = bookmarks.size,
             groups = groups.size,
+            rssSources = rssSourcePayloads.size,
+            rssStars = rssStars.size,
         )
     }
 
@@ -160,6 +110,24 @@ class BackupExporter(private val database: Database) {
      * 注意 `id`：备份里是**数字**（1767407348980），而本服务的规则 id 是字符串，
      * 能转成数字就写数字（与手机端一致），否则原样写字符串（Legado 侧按字符串解析也不会崩）。
      */
+    private fun rssStarEntry(item: RssStarRecord): JsonObject = JsonObject(
+        linkedMapOf<String, JsonElement>().apply {
+            put("origin", JsonPrimitive(item.origin))
+            put("sort", JsonPrimitive(item.sort))
+            put("title", JsonPrimitive(item.title))
+            put("starTime", JsonPrimitive(item.starTime))
+            put("link", JsonPrimitive(item.link))
+            item.pubDate?.let { put("pubDate", JsonPrimitive(it)) }
+            item.description?.let { put("description", JsonPrimitive(it)) }
+            item.content?.let { put("content", JsonPrimitive(it)) }
+            item.image?.let { put("image", JsonPrimitive(it)) }
+            put("group", JsonPrimitive(item.group))
+            item.variable?.let { put("variable", JsonPrimitive(it)) }
+            put("type", JsonPrimitive(item.type))
+            put("durPos", JsonPrimitive(item.durPos))
+        },
+    )
+
     private fun replaceRuleEntry(rule: ReplaceRule): JsonObject = buildJsonObject {
         put("id", rule.id.toLongOrNull()?.let { JsonPrimitive(it) } ?: JsonPrimitive(rule.id))
         put("name", JsonPrimitive(rule.name))

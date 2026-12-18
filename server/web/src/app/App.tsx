@@ -3,7 +3,14 @@ import { useTranslation } from 'react-i18next'
 import '../ui/mduiBoot'
 import { api, BookDetails, BookshelfItem, Chapter, setCsrfToken, SourceSummary } from '../api'
 import { AppHeader } from '../AppHeader'
-import { pageFromPath, pathForPage, type AppPage } from '../appRoutes'
+import {
+  pageFromPath,
+  pathForPage,
+  pathForSettingsTab,
+  settingsTabFromLocation,
+  type AppPage,
+  type SettingsTab,
+} from '../appRoutes'
 import { ConfigImportModal } from '../ConfigImportModal'
 import { ErrorBoundary } from '../ErrorBoundary'
 import { kindleRealtimeStore } from '../kindleRealtimeStore'
@@ -23,9 +30,9 @@ import '../i18n'
 
 const LibraryPage = lazy(() => import('../features/library/LibraryPage'))
 const ExplorePage = lazy(() => import('../features/explore/ExplorePage'))
-const SourcesPage = lazy(() => import('../features/sources/SourcesPage'))
+const RssPage = lazy(() => import('../features/rss/RssPage'))
 const ShelfPage = lazy(() => import('../features/shelf/ShelfPage'))
-const DevicesPage = lazy(() => import('../features/devices/DevicesPage'))
+const SettingsPage = lazy(() => import('../features/settings/SettingsPage'))
 const ReaderPage = lazy(() => import('../features/reader/ReaderPage'))
 
 type Page = AppPage
@@ -33,9 +40,9 @@ const readerStorageKey = 'legado-open-book-v1'
 const PAGE_TITLES: Record<Page, string> = {
   library: '找书 · 阅读',
   explore: '发现 · 阅读',
+  rss: '订阅 · 阅读',
   shelf: '书架 · 阅读',
-  sources: '书源 · 阅读',
-  devices: '设备与任务 · 阅读',
+  settings: '设置 · 阅读',
   reader: '阅读正文 · 阅读',
 }
 
@@ -45,6 +52,10 @@ export default function App() {
   const [authenticated, setAuthenticated] = useState(false)
   const [settings, setSettings] = useState<ReaderSettings>(loadReaderSettings)
   const [page, setPage] = useState<Page>(() => pageFromPath(location.pathname, location.hash))
+  const [settingsTab, setSettingsTab] = useState<SettingsTab>(() =>
+    settingsTabFromLocation(location.pathname, location.search, location.hash),
+  )
+  const [selectedRssSourceId, setSelectedRssSourceId] = useState<string | null>(null)
   const [readerReturnPage, setReaderReturnPage] = useState<Page>('shelf')
   const [configImportOpen, setConfigImportOpen] = useState(false)
   const [dataRefreshVersion, setDataRefreshVersion] = useState(0)
@@ -129,15 +140,32 @@ export default function App() {
 
   useEffect(() => {
     const initial = pageFromPath(location.pathname, location.hash)
-    const initialPath = pathForPage(initial)
-    if (location.pathname !== initialPath || location.hash) {
-      history.replaceState(null, '', `${initialPath}${location.search}`)
+    if (initial === 'settings') {
+      const nextTab = settingsTabFromLocation(location.pathname, location.search, location.hash)
+      setSettingsTab(nextTab)
+      const targetUrl = pathForSettingsTab(nextTab)
+      if (`${location.pathname}${location.search}` !== targetUrl || location.hash) {
+        history.replaceState(null, '', targetUrl)
+      }
+    } else {
+      const initialPath = pathForPage(initial)
+      if (location.pathname !== initialPath || location.hash) {
+        history.replaceState(null, '', `${initialPath}${location.search}`)
+      }
     }
 
     const sync = () => {
       const routed = pageFromPath(location.pathname, location.hash)
       setPage(routed)
-      if (location.hash) history.replaceState(null, '', `${pathForPage(routed)}${location.search}`)
+      if (routed === 'settings') {
+        const nextTab = settingsTabFromLocation(location.pathname, location.search, location.hash)
+        setSettingsTab(nextTab)
+        if (location.hash || location.pathname !== pathForPage('settings')) {
+          history.replaceState(null, '', pathForSettingsTab(nextTab))
+        }
+      } else if (location.hash) {
+        history.replaceState(null, '', `${pathForPage(routed)}${location.search}`)
+      }
     }
     addEventListener('popstate', sync)
     addEventListener('hashchange', sync)
@@ -152,7 +180,7 @@ export default function App() {
   }, [page])
 
   useEffect(() => {
-    if (page !== 'shelf') setBackgroundTaskCount(0)
+    if (page !== 'shelf' && page !== 'settings') setBackgroundTaskCount(0)
   }, [page])
 
   useEffect(() => {
@@ -164,10 +192,25 @@ export default function App() {
 
   const navigate = (next: Page) => {
     if (next === 'reader' && !reader) return
-    const path = pathForPage(next)
-    if (location.pathname !== path) history.pushState(null, '', path)
+    const target = next === 'settings' ? pathForSettingsTab(settingsTab) : pathForPage(next)
+    if (`${location.pathname}${location.search}` !== target) history.pushState(null, '', target)
     setPage(next)
     window.scrollTo({ top: 0, behavior: 'instant' })
+  }
+
+  const navigateSettings = (tab: SettingsTab, rssSourceId?: string) => {
+    setSettingsTab(tab)
+    if (rssSourceId !== undefined) setSelectedRssSourceId(rssSourceId)
+    const target = pathForSettingsTab(tab)
+    if (`${location.pathname}${location.search}` !== target) history.pushState(null, '', target)
+    setPage('settings')
+    window.scrollTo({ top: 0, behavior: 'instant' })
+  }
+
+  const changeSettingsTab = (tab: SettingsTab) => {
+    setSettingsTab(tab)
+    const target = pathForSettingsTab(tab)
+    if (`${location.pathname}${location.search}` !== target) history.replaceState(null, '', target)
   }
 
   const rememberReader = (book: OpenBook, index: number) => {
@@ -331,8 +374,24 @@ export default function App() {
           >
             <ErrorBoundary>
               <Suspense fallback={loadingFallback}>
-                {page === 'sources' ? (
-                  <SourcesPage key={`sources-${dataRefreshVersion}`} selected={selected} onSelect={setSelected} onSourcesChange={setSources} />
+                {page === 'settings' ? (
+                  <SettingsPage
+                    key={`settings-${dataRefreshVersion}`}
+                    theme={settings.theme}
+                    tab={settingsTab}
+                    onTabChange={changeSettingsTab}
+                    selectedSource={selected}
+                    onSelectSource={setSelected}
+                    onSourcesChange={setSources}
+                    selectedRssSourceId={selectedRssSourceId}
+                    onSelectRssSourceId={setSelectedRssSourceId}
+                    taskCount={backgroundTaskCount}
+                  />
+                ) : page === 'rss' ? (
+                  <RssPage
+                    key={`rss-${dataRefreshVersion}`}
+                    onManageRssSources={sourceId => navigateSettings('rss', sourceId ?? '')}
+                  />
                 ) : page === 'explore' ? (
                   <ExplorePage
                     key={`explore-${dataRefreshVersion}`}
@@ -341,7 +400,7 @@ export default function App() {
                     onOpenShelf={() => navigate('shelf')}
                     onEditSource={source => {
                       setSelected(source)
-                      navigate('sources')
+                      navigateSettings('sources')
                     }}
                     onSearchSource={source => {
                       search.setSearchScope([], [source.id])
@@ -357,11 +416,9 @@ export default function App() {
                     theme={settings.theme}
                     sources={sources}
                     onOpenBook={item => void openShelfItem(item)}
-                    onOpenTasks={() => navigate('devices')}
+                    onOpenTasks={() => navigateSettings('devices')}
                     onTaskCountChange={setBackgroundTaskCount}
                   />
-                ) : page === 'devices' ? (
-                  <DevicesPage theme={settings.theme} />
                 ) : (
                   <LibraryPage
                     sources={sources}

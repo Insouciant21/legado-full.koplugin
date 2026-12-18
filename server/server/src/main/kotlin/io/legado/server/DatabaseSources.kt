@@ -526,8 +526,14 @@ fun Database.exportSources(ids: List<String>?): List<String> = connect { db ->
     }
 }
 
-fun Database.getSourceLoginState(sourceId: String): SourceLoginStateRecord? = connect { db ->
-    db.prepareStatement("select source_id, login_info, login_header, source_variable, source_kv, cookie_jar, updated_at from source_login_state where source_id = ?").use { stmt ->
+private fun loginStateTable(kind: SourceStateKind): Pair<String, String> = when (kind) {
+    SourceStateKind.BOOK -> "source_login_state" to "source_id"
+    SourceStateKind.RSS -> "rss_source_login_state" to "source_url"
+}
+
+fun Database.getSourceLoginState(sourceId: String, kind: SourceStateKind = SourceStateKind.BOOK): SourceLoginStateRecord? = connect { db ->
+    val (table, col) = loginStateTable(kind)
+    db.prepareStatement("select $col, login_info, login_header, source_variable, source_kv, cookie_jar, updated_at from $table where $col = ?").use { stmt ->
         stmt.setString(1, sourceId)
         stmt.executeQuery().use { rs ->
             if (rs.next()) {
@@ -557,12 +563,13 @@ fun Database.getSourceLoginState(sourceId: String): SourceLoginStateRecord? = co
     }
 }
 
-fun Database.saveSourceLoginInfo(sourceId: String, loginInfo: Map<String, String>): Boolean = write { db ->
+fun Database.saveSourceLoginInfo(sourceId: String, loginInfo: Map<String, String>, kind: SourceStateKind = SourceStateKind.BOOK): Boolean = write { db ->
+    val (table, col) = loginStateTable(kind)
     val now = System.currentTimeMillis()
     val infoJson = Json.encodeToString(loginInfo)
     db.prepareStatement("""
-        insert into source_login_state(source_id, login_info, updated_at) values(?, ?, ?)
-        on conflict(source_id) do update set login_info=excluded.login_info, updated_at=excluded.updated_at
+        insert into $table($col, login_info, updated_at) values(?, ?, ?)
+        on conflict($col) do update set login_info=excluded.login_info, updated_at=excluded.updated_at
     """).use { stmt ->
         stmt.setString(1, sourceId)
         stmt.setString(2, infoJson)
@@ -571,11 +578,12 @@ fun Database.saveSourceLoginInfo(sourceId: String, loginInfo: Map<String, String
     }
 }
 
-fun Database.saveSourceLoginHeader(sourceId: String, header: String?, syncCookie: Boolean = true): Boolean = writeTransaction { db ->
+fun Database.saveSourceLoginHeader(sourceId: String, header: String?, syncCookie: Boolean = true, kind: SourceStateKind = SourceStateKind.BOOK): Boolean = writeTransaction { db ->
+    val (table, col) = loginStateTable(kind)
     val now = System.currentTimeMillis()
     val saved = db.prepareStatement("""
-        insert into source_login_state(source_id, login_header, updated_at) values(?, ?, ?)
-        on conflict(source_id) do update set login_header=excluded.login_header, updated_at=excluded.updated_at
+        insert into $table($col, login_header, updated_at) values(?, ?, ?)
+        on conflict($col) do update set login_header=excluded.login_header, updated_at=excluded.updated_at
     """).use { stmt ->
         stmt.setString(1, sourceId)
         stmt.setString(2, header)
@@ -588,29 +596,31 @@ fun Database.saveSourceLoginHeader(sourceId: String, header: String?, syncCookie
         if (!cookie.isNullOrBlank()) {
             val attributes = setOf("path", "domain", "expires", "max-age", "httponly", "secure", "samesite", "partitioned")
             val values = parseCookieString(cookie).filterKeys { it.lowercase() !in attributes }
-            if (values.isNotEmpty()) setSourceCookie(db, sourceId, sourceId, values)
+            if (values.isNotEmpty()) setSourceCookie(db, sourceId, sourceId, values, kind)
         }
     }
     saved
 }
 
-fun Database.removeSourceLoginHeader(sourceId: String): Boolean = writeTransaction { db ->
+fun Database.removeSourceLoginHeader(sourceId: String, kind: SourceStateKind = SourceStateKind.BOOK): Boolean = writeTransaction { db ->
+    val (table, col) = loginStateTable(kind)
     val now = System.currentTimeMillis()
     val removed = db.prepareStatement("""
-        update source_login_state set login_header = null, updated_at = ? where source_id = ?
+        update $table set login_header = null, updated_at = ? where $col = ?
     """).use { stmt ->
         stmt.setLong(1, now)
         stmt.setString(2, sourceId)
         stmt.executeUpdate() > 0
     }
-    if (removed) removeSourceCookie(db, sourceId, sourceId)
+    if (removed) removeSourceCookie(db, sourceId, sourceId, kind)
     removed
 }
 
-fun Database.removeSourceLoginInfo(sourceId: String): Boolean = write { db ->
+fun Database.removeSourceLoginInfo(sourceId: String, kind: SourceStateKind = SourceStateKind.BOOK): Boolean = write { db ->
+    val (table, col) = loginStateTable(kind)
     val now = System.currentTimeMillis()
     db.prepareStatement("""
-        update source_login_state set login_info = null, updated_at = ? where source_id = ?
+        update $table set login_info = null, updated_at = ? where $col = ?
     """).use { stmt ->
         stmt.setLong(1, now)
         stmt.setString(2, sourceId)
@@ -618,11 +628,12 @@ fun Database.removeSourceLoginInfo(sourceId: String): Boolean = write { db ->
     }
 }
 
-fun Database.saveSourceVariable(sourceId: String, variable: String?): Boolean = write { db ->
+fun Database.saveSourceVariable(sourceId: String, variable: String?, kind: SourceStateKind = SourceStateKind.BOOK): Boolean = write { db ->
+    val (table, col) = loginStateTable(kind)
     val now = System.currentTimeMillis()
     db.prepareStatement("""
-        insert into source_login_state(source_id, source_variable, updated_at) values(?, ?, ?)
-        on conflict(source_id) do update set source_variable=excluded.source_variable, updated_at=excluded.updated_at
+        insert into $table($col, source_variable, updated_at) values(?, ?, ?)
+        on conflict($col) do update set source_variable=excluded.source_variable, updated_at=excluded.updated_at
     """).use { stmt ->
         stmt.setString(1, sourceId)
         stmt.setString(2, variable)
@@ -631,16 +642,18 @@ fun Database.saveSourceVariable(sourceId: String, variable: String?): Boolean = 
     }
 }
 
-fun Database.getSourceVariable(sourceId: String): String? = connect { db ->
-    db.prepareStatement("select source_variable from source_login_state where source_id = ?").use { stmt ->
+fun Database.getSourceVariable(sourceId: String, kind: SourceStateKind = SourceStateKind.BOOK): String? = connect { db ->
+    val (table, col) = loginStateTable(kind)
+    db.prepareStatement("select source_variable from $table where $col = ?").use { stmt ->
         stmt.setString(1, sourceId)
         stmt.executeQuery().use { rs -> if (rs.next()) rs.getString(1) else null }
     }
 }
 
-fun Database.saveSourceKv(sourceId: String, key: String, value: String?): Boolean = write { db ->
+fun Database.saveSourceKv(sourceId: String, key: String, value: String?, kind: SourceStateKind = SourceStateKind.BOOK): Boolean = write { db ->
+    val (table, col) = loginStateTable(kind)
     val now = System.currentTimeMillis()
-    val state = getSourceLoginState(sourceId)
+    val state = getSourceLoginState(sourceId, kind)
     val currentKv = state?.sourceKv?.toMutableMap() ?: mutableMapOf()
     if (value != null) {
         currentKv[key] = value
@@ -649,8 +662,8 @@ fun Database.saveSourceKv(sourceId: String, key: String, value: String?): Boolea
     }
     val kvJson = Json.encodeToString(currentKv)
     db.prepareStatement("""
-        insert into source_login_state(source_id, source_kv, updated_at) values(?, ?, ?)
-        on conflict(source_id) do update set source_kv=excluded.source_kv, updated_at=excluded.updated_at
+        insert into $table($col, source_kv, updated_at) values(?, ?, ?)
+        on conflict($col) do update set source_kv=excluded.source_kv, updated_at=excluded.updated_at
     """).use { stmt ->
         stmt.setString(1, sourceId)
         stmt.setString(2, kvJson)
@@ -659,8 +672,9 @@ fun Database.saveSourceKv(sourceId: String, key: String, value: String?): Boolea
     }
 }
 
-fun Database.getSourceKv(sourceId: String, key: String): String? = connect { db ->
-    db.prepareStatement("select source_kv from source_login_state where source_id = ?").use { stmt ->
+fun Database.getSourceKv(sourceId: String, key: String, kind: SourceStateKind = SourceStateKind.BOOK): String? = connect { db ->
+    val (table, col) = loginStateTable(kind)
+    db.prepareStatement("select source_kv from $table where $col = ?").use { stmt ->
         stmt.setString(1, sourceId)
         stmt.executeQuery().use { rs ->
             if (rs.next()) {
@@ -671,15 +685,16 @@ fun Database.getSourceKv(sourceId: String, key: String): String? = connect { db 
     }
 }
 
-fun Database.saveSourceCookieJar(sourceId: String, cookies: Map<String, String>): Boolean =
-    write { db -> saveSourceCookieJar(db, sourceId, cookies) }
+fun Database.saveSourceCookieJar(sourceId: String, cookies: Map<String, String>, kind: SourceStateKind = SourceStateKind.BOOK): Boolean =
+    write { db -> saveSourceCookieJar(db, sourceId, cookies, kind) }
 
-private fun Database.saveSourceCookieJar(db: Connection, sourceId: String, cookies: Map<String, String>): Boolean {
+private fun Database.saveSourceCookieJar(db: Connection, sourceId: String, cookies: Map<String, String>, kind: SourceStateKind = SourceStateKind.BOOK): Boolean {
+    val (table, col) = loginStateTable(kind)
     val now = System.currentTimeMillis()
     val jarJson = Json.encodeToString(cookies)
     return db.prepareStatement("""
-        insert into source_login_state(source_id, cookie_jar, updated_at) values(?, ?, ?)
-        on conflict(source_id) do update set cookie_jar=excluded.cookie_jar, updated_at=excluded.updated_at
+        insert into $table($col, cookie_jar, updated_at) values(?, ?, ?)
+        on conflict($col) do update set cookie_jar=excluded.cookie_jar, updated_at=excluded.updated_at
     """).use { stmt ->
         stmt.setString(1, sourceId)
         stmt.setString(2, jarJson)
@@ -688,11 +703,12 @@ private fun Database.saveSourceCookieJar(db: Connection, sourceId: String, cooki
     }
 }
 
-fun Database.getSourceCookieJar(sourceId: String): Map<String, String> =
-    connect { db -> getSourceCookieJar(db, sourceId) }
+fun Database.getSourceCookieJar(sourceId: String, kind: SourceStateKind = SourceStateKind.BOOK): Map<String, String> =
+    connect { db -> getSourceCookieJar(db, sourceId, kind) }
 
-private fun Database.getSourceCookieJar(db: Connection, sourceId: String): Map<String, String> =
-    db.prepareStatement("select cookie_jar from source_login_state where source_id = ?").use { stmt ->
+private fun Database.getSourceCookieJar(db: Connection, sourceId: String, kind: SourceStateKind = SourceStateKind.BOOK): Map<String, String> {
+    val (table, col) = loginStateTable(kind)
+    return db.prepareStatement("select cookie_jar from $table where $col = ?").use { stmt ->
         stmt.setString(1, sourceId)
         stmt.executeQuery().use { rs ->
             if (rs.next()) {
@@ -701,8 +717,10 @@ private fun Database.getSourceCookieJar(db: Connection, sourceId: String): Map<S
             } else emptyMap()
         }
     }
-fun Database.getSourceCookie(sourceId: String, url: String): String? {
-    val jar = getSourceCookieJar(sourceId)
+}
+
+fun Database.getSourceCookie(sourceId: String, url: String, kind: SourceStateKind = SourceStateKind.BOOK): String? {
+    val jar = getSourceCookieJar(sourceId, kind)
     if (jar.isEmpty()) return null
     if (jar.containsKey(url)) return jar[url]
     val host = runCatching { java.net.URI(url).host }.getOrNull()?.lowercase()?.takeIf { it.isNotBlank() } ?: return null
@@ -731,19 +749,19 @@ fun Database.extractCookiePair(setCookieHeader: String): String? {
     return first
 }
 
-fun Database.setSourceCookieFromSetCookie(sourceId: String, url: String, setCookieHeader: String): Boolean {
+fun Database.setSourceCookieFromSetCookie(sourceId: String, url: String, setCookieHeader: String, kind: SourceStateKind = SourceStateKind.BOOK): Boolean {
     val pair = extractCookiePair(setCookieHeader) ?: return false
-    return setSourceCookie(sourceId, url, pair)
+    return setSourceCookie(sourceId, url, pair, kind)
 }
 
-fun Database.setSourceCookie(sourceId: String, url: String, cookie: String): Boolean {
+fun Database.setSourceCookie(sourceId: String, url: String, cookie: String, kind: SourceStateKind = SourceStateKind.BOOK): Boolean {
     val values = parseCookieString(cookie)
     if (values.isEmpty()) return false
-    return write { db -> setSourceCookie(db, sourceId, url, values) }
+    return write { db -> setSourceCookie(db, sourceId, url, values, kind) }
 }
 
-private fun Database.setSourceCookie(db: Connection, sourceId: String, url: String, values: Map<String, String>): Boolean {
-    val jar = getSourceCookieJar(db, sourceId).toMutableMap()
+private fun Database.setSourceCookie(db: Connection, sourceId: String, url: String, values: Map<String, String>, kind: SourceStateKind = SourceStateKind.BOOK): Boolean {
+    val jar = getSourceCookieJar(db, sourceId, kind).toMutableMap()
     val host = sourceCookieHost(url)
     val existing = jar[host] ?: jar[url]
     val finalMap = if (!existing.isNullOrBlank()) {
@@ -755,26 +773,27 @@ private fun Database.setSourceCookie(db: Connection, sourceId: String, url: Stri
     }
     if (host != url) jar.remove(url)
     jar[host] = finalMap.entries.joinToString("; ") { "${it.key}=${it.value}" }
-    return saveSourceCookieJar(db, sourceId, jar)
+    return saveSourceCookieJar(db, sourceId, jar, kind)
 }
 
-fun Database.removeSourceCookie(sourceId: String, url: String): Boolean =
-    write { db -> removeSourceCookie(db, sourceId, url) }
+fun Database.removeSourceCookie(sourceId: String, url: String, kind: SourceStateKind = SourceStateKind.BOOK): Boolean =
+    write { db -> removeSourceCookie(db, sourceId, url, kind) }
 
-private fun Database.removeSourceCookie(db: Connection, sourceId: String, url: String): Boolean {
+private fun Database.removeSourceCookie(db: Connection, sourceId: String, url: String, kind: SourceStateKind = SourceStateKind.BOOK): Boolean {
     val host = sourceCookieHost(url)
-    val jar = getSourceCookieJar(db, sourceId).filterKeys { key ->
+    val jar = getSourceCookieJar(db, sourceId, kind).filterKeys { key ->
         val domain = sourceCookieHost(key)
         domain != host && !domain.endsWith(".$host") && !host.endsWith(".$domain")
     }
-    return saveSourceCookieJar(db, sourceId, jar)
+    return saveSourceCookieJar(db, sourceId, jar, kind)
 }
 
 private fun Database.sourceCookieHost(url: String): String =
     runCatching { java.net.URI(url).host }.getOrNull()?.lowercase() ?: url
 
-fun Database.clearSourceLoginState(sourceId: String): Boolean = write { db ->
-    db.prepareStatement("delete from source_login_state where source_id = ?").use { stmt ->
+fun Database.clearSourceLoginState(sourceId: String, kind: SourceStateKind = SourceStateKind.BOOK): Boolean = write { db ->
+    val (table, col) = loginStateTable(kind)
+    db.prepareStatement("delete from $table where $col = ?").use { stmt ->
         stmt.setString(1, sourceId)
         stmt.executeUpdate() > 0
     }
