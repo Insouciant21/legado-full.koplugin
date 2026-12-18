@@ -321,11 +321,14 @@ class RuleRunner(
     fun exploreCategories(sourceJson: String): List<ExploreCategory> {
         val source = sourceJson.objectValue()
         val sourceUrl = source.string("bookSourceUrl") ?: ""
+        // 校验链路不读写发现页共享缓存，避免覆盖已生效版本的缓存项。
         val (kinds, _) = resolveInternalExploreKinds(
             sourceId = sourceUrl,
             sourceJson = sourceJson,
             sourceVersion = 0L,
+            sourceUpdatedAt = 0L,
             forceRefresh = true,
+            persistCache = false,
         )
         return kinds.map { ExploreCategory(title = it.title, url = it.url) }
     }
@@ -333,15 +336,25 @@ class RuleRunner(
     /**
      * 根据分类 URL 获取发现书籍列表。
      *
-     * 遵循 Legado 生态规范：优先使用 ruleExplore，若为空自动回退至 ruleSearch。
+     * 遵循 Legado 生态规范：优先使用 ruleExplore，若为空自动回退至 ruleSearch；
+     * 注入该书源的 `infoMap`（对齐 Android `WebBook.exploreBook` → `AnalyzeUrl`）。
      */
-    fun exploreBooks(sourceJson: String, exploreUrl: String, page: Int = 1): List<SearchResult> {
+    fun exploreBooks(
+        sourceJson: String,
+        exploreUrl: String,
+        page: Int = 1,
+        infoMap: MutableMap<String, String>? = null,
+    ): List<SearchResult> {
         val source = sourceJson.objectValue()
         val sourceKey = sourceId(source)
         val sourceUrl = sourceBaseUrl(source)
-        val execContext = sourceContext(source, sourceKey)
+        val effectiveInfoMap = infoMap ?: database?.getExploreInfoMap(sourceKey) ?: linkedMapOf()
+        val beforeSnapshot = effectiveInfoMap.toMap()
+        val execContext = sourceContext(source, sourceKey).copy(
+            exploreInfoMap = effectiveInfoMap,
+        )
 
-        return jsSandbox.withSourceContext(execContext) {
+        val results = jsSandbox.withSourceContext(execContext) {
             val evaluatedUrl = if (exploreUrl.trimStart().startsWith("@js:") || exploreUrl.trimStart().startsWith("js:") || exploreUrl.contains("<js>")) {
                 val jsCode = if (exploreUrl.contains("<js>")) {
                     exploreUrl.substringAfter("<js>").substringBefore("</js>")
@@ -410,6 +423,10 @@ class RuleRunner(
                 results
             }
         }
+        if (infoMap == null && effectiveInfoMap != beforeSnapshot) {
+            database?.saveExploreInfoMap(sourceKey, effectiveInfoMap)
+        }
+        return results
     }
 
     /**

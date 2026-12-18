@@ -245,8 +245,11 @@ internal fun Database.migrateSourceTable(db: Connection) {
     db.createStatement().use {
         it.executeUpdate("update source set has_login = 1 where (payload like '%\"loginUi\"%' or payload like '%\"loginUrl\"%' or payload like '%\"loginCheckJs\"%') and (has_login is null or has_login = 0)")
     }
-    if (addedExploreColumn) {
-        // 一次性回填派生索引列，严禁修改 payload 原文。
+    val backfillDone = db.prepareStatement("select value from app_setting where key = 'source_explore_index_v1'").use { stmt ->
+        stmt.executeQuery().use { rs -> rs.next() && rs.getString(1) == "1" }
+    }
+    if (addedExploreColumn || !backfillDone) {
+        // 原子回填派生索引列并写入完成标记（中断重启后可安全重试），严禁修改 payload 原文。
         val rows = db.createStatement().use { stmt ->
             stmt.executeQuery("select id, payload from source").use { rs ->
                 buildList {
@@ -256,21 +259,40 @@ internal fun Database.migrateSourceTable(db: Connection) {
                 }
             }
         }
-        if (rows.isNotEmpty()) {
-            db.prepareStatement(
-                "update source set enabled_explore = ?, has_explore = ?, custom_order = ?, book_source_type = ? where id = ?",
-            ).use { update ->
-                rows.forEach { (id, payload) ->
-                    val meta = SourceCodec.extractExploreIndex(payload)
-                    update.setInt(1, if (meta.enabledExplore) 1 else 0)
-                    update.setInt(2, if (meta.hasExplore) 1 else 0)
-                    update.setInt(3, meta.customOrder)
-                    update.setInt(4, meta.bookSourceType)
-                    update.setString(5, id)
-                    update.addBatch()
+        val prevAutoCommit = db.autoCommit
+        db.autoCommit = false
+        try {
+            if (rows.isNotEmpty()) {
+                db.prepareStatement(
+                    "update source set enabled_explore = ?, has_explore = ?, custom_order = ?, book_source_type = ? where id = ?",
+                ).use { update ->
+                    rows.forEach { (id, payload) ->
+                        val meta = SourceCodec.extractExploreIndex(payload)
+                        update.setInt(1, if (meta.enabledExplore) 1 else 0)
+                        update.setInt(2, if (meta.hasExplore) 1 else 0)
+                        update.setInt(3, meta.customOrder)
+                        update.setInt(4, meta.bookSourceType)
+                        update.setString(5, id)
+                        update.addBatch()
+                    }
+                    update.executeBatch()
                 }
-                update.executeBatch()
             }
+            db.prepareStatement(
+                """
+                insert into app_setting(key, value, updated_at) values('source_explore_index_v1', '1', ?)
+                on conflict(key) do update set value = excluded.value, updated_at = excluded.updated_at
+                """.trimIndent(),
+            ).use { stmt ->
+                stmt.setLong(1, System.currentTimeMillis())
+                stmt.executeUpdate()
+            }
+            db.commit()
+        } catch (error: Throwable) {
+            db.rollback()
+            throw error
+        } finally {
+            db.autoCommit = prevAutoCommit
         }
     }
     db.createStatement().use {

@@ -70,6 +70,18 @@ function shelfKey(name: string, author?: string): string {
   return cleanA ? `${cleanN}\u0000${cleanA}` : cleanN
 }
 
+function exactShelfKey(sourceId: string, bookUrl: string): string {
+  return `${sourceId}\u0000${bookUrl}`
+}
+
+function splitSourceGroups(group?: string): string[] {
+  if (!group) return []
+  return group
+    .split(/[,，;；]/)
+    .map(token => token.trim())
+    .filter(Boolean)
+}
+
 export default function ExplorePage({
   sources: allSources,
   onRead,
@@ -110,18 +122,23 @@ export default function ExplorePage({
   const [booksError, setBooksError] = useState('')
   const [activeCategoryTitle, setActiveCategoryTitle] = useState('')
 
-  const [shelfUrls, setShelfUrls] = useState<Set<string>>(new Set())
-  const [shelfKeys, setShelfKeys] = useState<Set<string>>(new Set())
+  const [shelfExactKeys, setShelfExactKeys] = useState<Set<string>>(new Set())
+  const [shelfTitleKeys, setShelfTitleKeys] = useState<Set<string>>(new Set())
   const [detailBook, setDetailBook] = useState<SearchResult | null>(null)
   const [loginSource, setLoginSource] = useState<SourceSummary | null>(null)
   const [webViewState, setWebViewState] = useState<{ source: SourceSummary; url: string } | null>(null)
   const [pageJumpOpen, setPageJumpOpen] = useState(false)
   const [pageJumpInput, setPageJumpInput] = useState('1')
 
+  const activeSourceIdRef = useRef<string | null>(activeSourceId)
+  activeSourceIdRef.current = activeSourceId
+  const activeCatIdRef = useRef<string | null>(activeCatId)
+  activeCatIdRef.current = activeCatId
   const infoMapRef = useRef<Record<string, string>>({})
   infoMapRef.current = infoMap
   const catReqSeqRef = useRef(0)
   const bookReqSeqRef = useRef(0)
+  const actionReqSeqRef = useRef(0)
   const debounceTimersRef = useRef<Map<string, number>>(new Map())
   const pressTimersRef = useRef<Map<string, { firedLong: boolean; timer: number }>>(new Map())
 
@@ -149,14 +166,14 @@ export default function ExplorePage({
   const loadShelfIndex = useCallback(async () => {
     try {
       const items = await api.bookshelf()
-      const urls = new Set<string>()
-      const keys = new Set<string>()
+      const exact = new Set<string>()
+      const titles = new Set<string>()
       for (const item of items) {
-        urls.add(item.bookUrl)
-        keys.add(shelfKey(item.name, item.author))
+        exact.add(exactShelfKey(item.sourceId, item.bookUrl))
+        titles.add(shelfKey(item.name, item.author))
       }
-      setShelfUrls(urls)
-      setShelfKeys(keys)
+      setShelfExactKeys(exact)
+      setShelfTitleKeys(titles)
     } catch {
       // ignore shelf badge fetch failures
     }
@@ -188,7 +205,9 @@ export default function ExplorePage({
   const allGroups = useMemo(() => {
     const set = new Set<string>()
     for (const s of exploreSources) {
-      if (s.group && s.group.trim()) set.add(s.group.trim())
+      for (const token of splitSourceGroups(s.group)) {
+        set.add(token)
+      }
     }
     return Array.from(set).sort()
   }, [exploreSources])
@@ -197,8 +216,11 @@ export default function ExplorePage({
     const q = query.trim().toLowerCase()
     return exploreSources.filter(source => {
       if (groupFilter) {
-        if (groupFilter === UNGROUPED_SOURCE_GROUP && source.group) return false
-        if (groupFilter !== UNGROUPED_SOURCE_GROUP && (source.group ?? '') !== groupFilter) return false
+        const tokens = splitSourceGroups(source.group)
+        if (groupFilter === UNGROUPED_SOURCE_GROUP && tokens.length > 0) return false
+        if (groupFilter !== UNGROUPED_SOURCE_GROUP && !tokens.some(token => token.toLowerCase() === groupFilter.toLowerCase())) {
+          return false
+        }
       }
       if (!q) return true
       return (
@@ -217,7 +239,7 @@ export default function ExplorePage({
       const resp = forceRefresh
         ? await api.refreshExploreCategories(sourceId)
         : await api.exploreCategories(sourceId)
-      if (seq !== catReqSeqRef.current) return
+      if (seq !== catReqSeqRef.current || activeSourceIdRef.current !== sourceId) return
       setCategories(resp.items)
       setInfoMap(resp.infoMap ?? {})
       infoMapRef.current = resp.infoMap ?? {}
@@ -226,18 +248,24 @@ export default function ExplorePage({
         setCatError(resp.error)
       }
     } catch (err) {
-      if (seq !== catReqSeqRef.current) return
+      if (seq !== catReqSeqRef.current || activeSourceIdRef.current !== sourceId) return
       setCategories([])
       setCatError(err instanceof Error ? err.message : '加载分类失败')
     } finally {
-      if (seq === catReqSeqRef.current) setCatLoading(false)
+      if (seq === catReqSeqRef.current && activeSourceIdRef.current === sourceId) setCatLoading(false)
     }
   }, [])
 
   useEffect(() => {
     clearTimers()
+    actionReqSeqRef.current++
+    setActionBusyId(null)
     if (!activeSourceId) {
+      catReqSeqRef.current++
+      bookReqSeqRef.current++
       setCategories([])
+      setInfoMap({})
+      infoMapRef.current = {}
       setCatError('')
       setBooks([])
       setActiveCategoryTitle('')
@@ -253,7 +281,7 @@ export default function ExplorePage({
     setBooksError('')
     try {
       const resp = await api.exploreBooks(sourceId, catId, page)
-      if (seq !== bookReqSeqRef.current) return
+      if (seq !== bookReqSeqRef.current || activeSourceIdRef.current !== sourceId || activeCatIdRef.current !== catId) return
       setActiveCategoryTitle(resp.title)
       setBooksPage(resp.page)
       if (append) {
@@ -274,11 +302,13 @@ export default function ExplorePage({
         setBooksHasMore(resp.hasMore && deduped.length > 0)
       }
     } catch (err) {
-      if (seq !== bookReqSeqRef.current) return
+      if (seq !== bookReqSeqRef.current || activeSourceIdRef.current !== sourceId || activeCatIdRef.current !== catId) return
       setBooksError(err instanceof Error ? err.message : '获取发现书籍失败')
       if (!append) setBooks([])
     } finally {
-      if (seq === bookReqSeqRef.current) setBooksLoading(false)
+      if (seq === bookReqSeqRef.current && activeSourceIdRef.current === sourceId && activeCatIdRef.current === catId) {
+        setBooksLoading(false)
+      }
     }
   }, [])
 
@@ -324,18 +354,23 @@ export default function ExplorePage({
     item: ExploreKindItem,
     nextVal?: string,
     isLongClick = false,
-    overrideInfoMap?: Record<string, string>,
+    textInputsPatch?: Record<string, string>,
   ) => {
-    if (!activeSourceId) return
+    const targetSourceId = activeSourceIdRef.current
+    const targetSource = activeSource
+    if (!targetSourceId) return
+    const seq = ++actionReqSeqRef.current
     setActionBusyId(item.id)
     try {
-      const resp = await api.executeExploreAction(activeSourceId, {
+      // 仅提交当前控件的增量 value（按钮动作附带文本输入框最新值），由服务端串行合并进权威 infoMap
+      const resp = await api.executeExploreAction(targetSourceId, {
         controlId: item.id,
         value: nextVal,
-        infoMap: overrideInfoMap ?? infoMapRef.current,
+        infoMap: textInputsPatch,
         isLongClick,
       })
-      if (resp.infoMap) {
+      if (activeSourceIdRef.current !== targetSourceId) return
+      if (resp.infoMap && seq === actionReqSeqRef.current) {
         setInfoMap(resp.infoMap)
         infoMapRef.current = resp.infoMap
       }
@@ -349,21 +384,24 @@ export default function ExplorePage({
         toast.info(`已复制：${resp.copyText}`)
       }
       if (resp.openUrl) {
-        if ((isInlineBrowserTarget(resp.openUrl) || isHttpUrl(resp.openUrl)) && activeSource) {
-          setWebViewState({ source: activeSource, url: resp.openUrl })
+        if ((isInlineBrowserTarget(resp.openUrl) || isHttpUrl(resp.openUrl)) && targetSource) {
+          setWebViewState({ source: targetSource, url: resp.openUrl })
         } else {
           window.open(resp.openUrl, '_blank', 'noopener,noreferrer')
         }
       }
-      if (resp.refreshExplore) {
-        await loadCategories(activeSourceId, true)
+      if (resp.refreshExplore && activeSourceIdRef.current === targetSourceId) {
+        await loadCategories(targetSourceId, true)
       }
     } catch (err) {
+      if (activeSourceIdRef.current !== targetSourceId) return
       toast.error(err instanceof Error ? err.message : '操作执行失败')
     } finally {
-      setActionBusyId(null)
+      if (seq === actionReqSeqRef.current && activeSourceIdRef.current === targetSourceId) {
+        setActionBusyId(null)
+      }
     }
-  }, [activeSource, activeSourceId, loadCategories])
+  }, [activeSource, loadCategories])
 
   const bindPressHandlers = (id: string, onTrigger: (isLong: boolean) => void) => ({
     onPointerDown: (e: React.PointerEvent<HTMLButtonElement>) => {
@@ -544,7 +582,15 @@ export default function ExplorePage({
           style={{ justifyContent }}
           disabled={actionBusyId !== null}
           title={label}
-          {...bindPressHandlers(item.id, isLong => void handleControlAction(item, undefined, isLong))}
+          {...bindPressHandlers(item.id, isLong => {
+            const textPatch: Record<string, string> = {}
+            for (const c of categories) {
+              if ((c.type || 'url').toLowerCase() === 'text' && infoMapRef.current[c.title] !== undefined) {
+                textPatch[c.title] = infoMapRef.current[c.title]
+              }
+            }
+            void handleControlAction(item, undefined, isLong, Object.keys(textPatch).length > 0 ? textPatch : undefined)
+          })}
         >
           {busy && <M3Spinner size={14} />}
           <span className="m3-login-fillet-label">{label}</span>
@@ -572,7 +618,7 @@ export default function ExplorePage({
             const nextMap = { ...infoMapRef.current, [item.title]: nextChar }
             setInfoMap(nextMap)
             infoMapRef.current = nextMap
-            void handleControlAction(item, nextChar, isLong, nextMap)
+            void handleControlAction(item, nextChar, isLong)
           })}
         >
           {busy && <M3Spinner size={14} />}
@@ -593,7 +639,7 @@ export default function ExplorePage({
             const nextMap = { ...infoMapRef.current, [item.title]: nextVal }
             setInfoMap(nextMap)
             infoMapRef.current = nextMap
-            void handleControlAction(item, nextVal, false, nextMap)
+            void handleControlAction(item, nextVal, false)
           }}
           options={options.map(opt => ({ value: opt, label: opt }))}
         />,
@@ -614,20 +660,21 @@ export default function ExplorePage({
           infoMapRef.current = nextMap
           const prevTimer = debounceTimersRef.current.get(item.id)
           if (prevTimer) window.clearTimeout(prevTimer)
-          if (item.hasAction) {
-            const timerId = window.setTimeout(() => {
-              debounceTimersRef.current.delete(item.id)
-              void handleControlAction(item, nextVal, false, infoMapRef.current)
-            }, 600)
-            debounceTimersRef.current.set(item.id, timerId)
-          }
+          const timerId = window.setTimeout(() => {
+            debounceTimersRef.current.delete(item.id)
+            void handleControlAction(item, nextVal, false)
+          }, 600)
+          debounceTimersRef.current.set(item.id, timerId)
         }}
       />,
     )
   }
 
-  const isBookInShelf = (book: SearchResult) =>
-    shelfUrls.has(book.bookUrl) || shelfKeys.has(shelfKey(book.name, book.author))
+  const isExactInShelf = (book: SearchResult) =>
+    shelfExactKeys.has(exactShelfKey(book.sourceId, book.bookUrl))
+
+  const isOtherSourceInShelf = (book: SearchResult) =>
+    !isExactInShelf(book) && shelfTitleKeys.has(shelfKey(book.name, book.author))
 
   const mobileStep: 'sources' | 'categories' | 'books' = !activeSourceId
     ? 'sources'
@@ -670,8 +717,11 @@ export default function ExplorePage({
               onChange={setGroupFilter}
               options={[
                 { value: '', label: `全部分组 (${exploreSources.length})` },
-                ...allGroups.map(g => ({ value: g, label: `${g} (${exploreSources.filter(s => s.group === g).length})` })),
-                { value: UNGROUPED_SOURCE_GROUP, label: `未分组 (${exploreSources.filter(s => !s.group).length})` },
+                ...allGroups.map(g => ({
+                  value: g,
+                  label: `${g} (${exploreSources.filter(s => splitSourceGroups(s.group).some(tok => tok.toLowerCase() === g.toLowerCase())).length})`,
+                })),
+                { value: UNGROUPED_SOURCE_GROUP, label: `未分组 (${exploreSources.filter(s => splitSourceGroups(s.group).length === 0).length})` },
               ]}
             />
           )}
@@ -916,7 +966,8 @@ export default function ExplorePage({
                     <>
                       <div className="m3-explore-books-grid">
                         {books.map(book => {
-                          const inShelf = isBookInShelf(book)
+                          const inShelf = isExactInShelf(book)
+                          const otherInShelf = isOtherSourceInShelf(book)
                           const cleanName = cleanTitle(book.name) || book.name
                           const author = cleanAuthor(book.author) || book.author
                           return (
@@ -936,6 +987,7 @@ export default function ExplorePage({
                                   <div className="m3-between" style={{ gap: 6, alignItems: 'flex-start' }}>
                                     <span className="m3-title-sm m3-truncate">{cleanName}</span>
                                     {inShelf && <M3Tag tone="success" size="xs">在架</M3Tag>}
+                                    {otherInShelf && <M3Tag tone="neutral" size="xs">他源在架</M3Tag>}
                                   </div>
                                   <span className="m3-body-xs m3-muted m3-truncate">
                                     {author || '未知作者'}
@@ -1031,7 +1083,7 @@ export default function ExplorePage({
         <ExploreBookDetailModal
           result={detailBook}
           source={activeSource ?? undefined}
-          inShelfInitial={isBookInShelf(detailBook)}
+          inShelfInitial={isExactInShelf(detailBook)}
           onRead={book => {
             setDetailBook(null)
             onRead(book)
