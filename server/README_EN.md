@@ -23,8 +23,8 @@
 | Capability | Description |
 | --- | --- |
 | **Source processing** | Retains Legado source import/export, groups, search, debugging, login credentials, book details, chapter and content parsing APIs; Rhino, Jsoup, and JsonPath run in a JVM sandbox. Source checking (the same chain as Android's "check source": domain, search, explore, details, chapter list, content, plus failed-group, `respondTime`, and `// Error:` comment write-back) is served by `POST /api/sources/check`. |
-| **Astro + React WebUI** | Astro provides static pages, routing, and per-page loading boundaries; React islands implement search, sources, shelf, device tasks, and the reader. Kindle pairing/push status and automatic publishing remain available. |
-| **Kindle sync and push** | Retains `/api/v1` Kindle Sync Protocol v1: pairing authorization, per-book publication, incremental sync, whole-book EPUB verification, bidirectional progress, and conflict resolution. Auto-publication waits for the complete cache, creates an immutable EPUB, and lets online devices pull it with Range resume, SHA-256 verification, atomic installation, and per-device acknowledgement. |
+| **Astro + React WebUI** | Astro provides static pages, routing, and per-page loading boundaries; React islands implement search, sources, shelf, device tasks, and the reader. Kindle pairing and automatic publishing remain available. |
+| **Kindle shelf sync** | Retains `/api/v1` Kindle Sync Protocol v1: pairing authorization, per-book publication, incremental sync, whole-book EPUB verification, bidirectional progress, and conflict resolution. Auto-publication waits for the complete cache, creates an immutable EPUB, and lets online devices pull it with Range resume, SHA-256 verification, atomic installation, and per-device acknowledgement. |
 | **Bookshelf export** | `POST /api/bookshelf/export` creates TXT or EPUB 2.0 jobs for shelf books. Missing chapters use the Android `WebBook.getContent` path with up to three attempts; failed chapters remain in the structure with a `null` placeholder. Books export one at a time in submission order, while `parallel=true` enables up to nine concurrent chapter downloads per book. EPUB supports NCX volume nesting, `epubScope`, and `epubSize` splitting. `/export-epub` remains an EPUB-only alias. |
 | **Manga** | Backend APIs retain manga intake, chapter parsing, image proxying, content-addressed caching, prefetch, quota reporting, and cleanup. The minimal WebUI has no manga reader. |
 | **Audiobooks** | Backend APIs retain audiobook intake, audio rule parsing, audio proxying, caching, and prefetch. The minimal WebUI has no audio player. |
@@ -34,19 +34,11 @@ Whole-book EPUB sync records carry stable chapter IDs, ordering, titles, and rea
 
 Source JSON fields `exploreUrl` and `ruleExplore` and their rule parsing remain supported; the discovery UI and `/api/explore` feature routes have been removed.
 
-## Kindle EPUB Push
+## EPUB files and Kindle sync
 
-`POST /api/bookshelf/export` accepts `pushToKindle=true` and optional `kindleDeviceIds`. After an EPUB export completes, the server copies every output file into a dedicated content-addressed directory and creates a durable delivery for the selected devices. An empty device list targets every non-revoked paired device; exports with failed chapters are not pushed automatically.
+Downloads and automatic shelf publication use the same EPUB writer. It packages available covers, descriptions, illustrations and styles. Images are read from the cache first. Chapter markup references local resources and falls back to text if an image cannot be obtained. Web exports create downloadable files only.
 
-Kindle uses its existing Bearer token with:
-
-- `GET /api/v1/inbox?cursor=<decimal>` to claim unacknowledged deliveries.
-- `GET /api/v1/inbox/files/{file_id}` to download an EPUB with single-range, `If-Range`, and ETag support.
-- `POST /api/v1/inbox/ack` to report `applied` or `failed` for the current cursor range and advance the inbox cursor.
-
-The device writes a `.part` file, verifies its size and SHA-256, then renames it atomically. A lost acknowledgement can safely retry with the old cursor. Failed deliveries remain pending even after the cursor advances. Push files are independent of the normal 24-hour export cache.
-
-Revoking a Kindle blocks its device token immediately and cancels unclaimed deliveries; books already installed on the device remain untouched. KOReader checks the inbox automatically only while the device is online and does not wake Wi-Fi by itself.
+The Kindle client syncs the published shelf. The EPUB 3 edition groups up to 128 chapters per file and keeps front matter out of the chapter navigation so progress stays aligned. Startup upgrades earlier editions one book at a time. Devices download changed files on their next sync and retain book IDs, chapter IDs and reading progress.
 
 ## Deployment
 

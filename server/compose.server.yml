@@ -1,6 +1,6 @@
 services:
   legado-server:
-    image: legado-server-local:20261118-login-v1
+    image: legado-server-local:20261218-epub
     container_name: legado-server
     build:
       context: .

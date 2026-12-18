@@ -23,8 +23,8 @@
 | 模块 | 说明 |
 | --- | --- |
 | **书源处理** | 保留 Legado 书源导入导出、分组、检索、调试、登录凭据、详情、目录和正文解析 API；Rhino、Jsoup 和 JsonPath 运行在 JVM 沙箱中。书源校验（Android「校验书源」的同一条链路：源地址/搜索/发现/详情/目录/正文 + 失效分组、`respondTime`、`// Error:` 注释回写）走 `POST /api/sources/check`。 |
-| **Astro + React WebUI** | Astro 负责静态页面、路由和按页面加载边界，React 负责搜索、书源、书架、设备任务与阅读器交互；保留 Kindle 配对/推送状态、自动上架状态，以及本地 ZIP / 外部 WebDAV 配置导入。 |
-| **Kindle 同步与推送** | 保留 `/api/v1` Kindle Sync Protocol v1：配对授权、逐本上架、增量同步、整本 EPUB 校验、双向阅读进度和冲突解决。自动上架会等待全书缓存完成后生成不可变 EPUB；设备联网时主动领取，支持 Range 续传、SHA-256 校验、原子安装和逐设备确认。 |
+| **Astro + React WebUI** | Astro 负责静态页面、路由和按页面加载边界，React 负责搜索、书源、书架、设备任务与阅读器交互；保留 Kindle 配对、自动上架状态，以及本地 ZIP / 外部 WebDAV 配置导入。 |
+| **Kindle 书架同步** | 保留 `/api/v1` Kindle Sync Protocol v1：配对授权、逐本上架、增量同步、整本 EPUB 校验、双向阅读进度和冲突解决。自动上架会等待全书缓存完成后生成不可变 EPUB；设备联网时主动同步，支持 Range 续传、SHA-256 校验、原子安装和逐设备确认。 |
 | **书架导出** | `POST /api/bookshelf/export` 为书架中的文字书创建 TXT 或 EPUB 2.0 导出任务；缺失正文沿用 Android `WebBook.getContent` 链路抓取并最多尝试 3 次，单章失败仍保留目录结构并以 `null` 占位。默认逐章、单书排队；`parallel=true` 时单书最多 9 章并发，多书任务始终按提交顺序串行。EPUB 支持 NCX 卷层级、`epubScope` 选择章节以及 `epubSize` 拆分文件。`/export-epub` 保留为 EPUB 快捷别名。 |
 | **漫画** | 后端 API 保留漫画书籍入库、章节解析、图片代理、内容寻址缓存、预取、配额统计与清除能力；精简 WebUI 不提供漫画阅读器。 |
 | **有声书** | 后端 API 保留有声书籍入库、音频规则解析、音频代理、缓存与预取能力；精简 WebUI 不提供音频播放器。 |
@@ -32,19 +32,11 @@
 
 书源 JSON 中的 `exploreUrl` 与 `ruleExplore` 字段和规则解析能力保留；发现页 UI 与 `/api/explore` 功能路由已移除。
 
-## Kindle EPUB 推送
+## EPUB 文件和设备同步
 
-`POST /api/bookshelf/export` 可附带 `pushToKindle=true` 与可选的 `kindleDeviceIds`。服务端在 EPUB 导出成功后把全部输出文件复制到独立、内容寻址的持久目录，再为指定设备创建投递；空的设备列表表示全部未撤销设备。存在失败章节时不会自动推送。
+书架导出和 Kindle 自动上架共用封面、简介、插图、样式和打包逻辑。服务器优先使用缓存的图片，将正文插图改写为 EPUB 内部路径。取图失败时显示替代文字，阅读器无需访问书源。网页导出只生成供下载的 TXT 或 EPUB 文件。
 
-Kindle 使用现有设备 Bearer 令牌调用：
-
-- `GET /api/v1/inbox?cursor=<decimal>`：领取尚未确认的投递。
-- `GET /api/v1/inbox/files/{file_id}`：下载 EPUB，支持单段 Range、`If-Range`、ETag。
-- `POST /api/v1/inbox/ack`：按本次游标范围返回 `applied` 或 `failed` 并推进收件箱游标。
-
-设备端先写 `.part` 临时文件，校验大小和 SHA-256 后原子改名；确认响应丢失时使用旧游标重试。失败投递保持 pending，不会因为游标推进而丢失。普通导出缓存仍保留 24 小时，推送文件不受该期限影响。
-
-撤销 Kindle 会立即阻止该设备令牌继续访问，并把尚未领取的投递标为已取消；已经领取的书籍不受影响。KOReader 只在设备已经联网时自动检查收件箱，不会主动唤醒 Wi-Fi。
+Kindle 只通过已上架书架同步。同步版 EPUB 3 以最多 128 章为一组，导航只列可读章节。封面和简介不占用章号。升级后服务器在后台逐本重建旧版 EPUB，设备下一次同步时按校验值更新文件，原有书籍 ID、章节 ID 和阅读进度保留。
 
 ## Kindle 双向书架与阅读进度
 

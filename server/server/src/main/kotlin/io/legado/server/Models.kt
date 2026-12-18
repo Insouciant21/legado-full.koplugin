@@ -470,10 +470,6 @@ data class SourceLoginStateRecord(
     val epubSize: Int = 1,
     /** Android `exportCharset`，只用于 TXT。 */
     val charset: String = "UTF-8",
-    /** EPUB 导出完成后自动加入配对 Kindle 的收件箱。 */
-    val pushToKindle: Boolean = false,
-    /** 目标设备；为空时发送给所有当前未撤销的已配对设备。 */
-    val kindleDeviceIds: List<String> = emptyList(),
 )
 
 @Serializable data class BookshelfExportFile(
@@ -513,10 +509,6 @@ data class SourceLoginStateRecord(
     val sizeBytes: Long? = null,
     val sha256: String? = null,
     val downloadUrl: String? = null,
-    /** Kindle 自动投递结果；未请求推送时为空。 */
-    val kindleDeliveryId: String? = null,
-    val kindlePushState: String? = null,
-    val kindlePushMessage: String? = null,
     val createdAt: String,
     val updatedAt: String,
 )
