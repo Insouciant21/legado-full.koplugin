@@ -1,7 +1,7 @@
-import { Badge, Button, Group, Select, Text, Tooltip } from '@mantine/core'
 import { useTranslation } from 'react-i18next'
 import { SourceGroupSummary, SourceSummary, UNGROUPED_SOURCE_GROUP } from './api'
 import { Icon } from './icons'
+import { M3Chip, M3Select } from './ui/m3'
 
 export function removeGroupSourceOverrides(selectedSourceIds: string[], groupMemberIds: string[]) {
   const members = new Set(groupMemberIds)
@@ -42,90 +42,67 @@ export function SearchScopeBar({
   const allSelected = effectiveGroups.length === 0 && effectiveSourceIds.length === 0
   const hasCustomScope = effectiveGroups.length > 0 || effectiveSourceIds.length > 0
   const pickerLabel = effectiveGroups.length > 0 && effectiveSourceIds.length > 0
-    ? t('search.scopeMixed', '{{groups}} 个分组 + {{sources}} 个书源', { groups: effectiveGroups.length, sources: effectiveSourceIds.length })
+    ? t('search.scopeMixed', '{{groups}} 分组 + {{sources}} 源', { groups: effectiveGroups.length, sources: effectiveSourceIds.length })
     : effectiveGroups.length > 0
-      ? t('search.scopeSelectedGroupNames', '已选分组：{{groups}}', {
-          groups: effectiveGroups.map(group => group === UNGROUPED_SOURCE_GROUP ? t('search.scopeUngrouped', '未分组') : group).join('、'),
-        })
+      ? effectiveGroups.map(group => group === UNGROUPED_SOURCE_GROUP ? t('search.scopeUngrouped', '未分组') : group).join('、')
       : effectiveSourceIds.length > 0
-        ? t('search.scopeSelectedSources', '已选 {{count}} 个书源', { count: effectiveSourceIds.length })
+        ? t('search.scopeSelectedSources', '已选 {{count}} 源', { count: effectiveSourceIds.length })
         : t('search.scopePickSources', '选择书源')
 
   const toggleGroup = onToggleGroup ?? onSelectGroup ?? (() => undefined)
 
   return (
-    <Group gap={6} wrap="wrap" align="center" role="tablist" aria-label={t('search.scopeLabel')}>
-      <Text size="xs" fw={600} c="dimmed" mr={2}>{t('search.scopeLabel')}</Text>
+    <div className="m3-row-wrap" role="group" aria-label={t('search.scopeLabel')}>
       {onOpenPicker && (
-        <Button
-          size="compact-xs"
-          radius="xl"
-          variant={hasCustomScope ? 'filled' : 'light'}
-          color="brand"
-          leftSection={<Icon name="sliders" size={12} />}
+        <M3Chip
+          variant="assist"
+          selected={hasCustomScope}
+          icon={<Icon name="sliders" size={14} />}
           onClick={onOpenPicker}
-          aria-label={t('search.scopePickerAria', '打开搜索范围选择器')}
-          title={pickerLabel}
+          title={t('search.scopePickerAria', '打开搜索范围选择器')}
         >
           {pickerLabel}
-        </Button>
+        </M3Chip>
       )}
-      <Button
-        size="compact-xs"
-        radius="xl"
-        role="tab"
-        aria-selected={allSelected}
-        variant={allSelected ? 'filled' : 'subtle'}
-        color={allSelected ? 'dark' : 'gray'}
+      <M3Chip
+        variant="filter"
+        selected={allSelected}
         onClick={onSelectAll}
-        title={t('search.scopeAllTitle')}
       >
         {t('search.scopeAll')}
-      </Button>
-      {groups.map(group => (
-        <Tooltip
-          key={group.name}
-          label={t('search.scopeGroupTitle', { total: group.sourceCount, enabled: group.enabledCount, defaultValue: `分组内共 ${group.sourceCount} 个书源，其中 ${group.enabledCount} 个已启用（只有已启用的会参与搜索）` })}
-        >
-          <Button
-            size="compact-xs"
-            radius="xl"
-            role="tab"
-            aria-selected={groupSet.has(group.name)}
-            variant={groupSet.has(group.name) ? 'filled' : 'default'}
-            color={groupSet.has(group.name) ? 'brand' : 'gray'}
+      </M3Chip>
+      {groups.map(group => {
+        const selected = groupSet.has(group.name)
+        return (
+          <M3Chip
+            key={group.name}
+            variant="filter"
+            selected={selected}
             onClick={() => toggleGroup(group.name)}
-            rightSection={<Badge size="xs" variant="transparent" px={0} color="inherit">{group.enabledCount}</Badge>}
           >
-            {group.name}
-          </Button>
-        </Tooltip>
-      ))}
-      <Button
-        size="compact-xs"
-        radius="xl"
-        role="tab"
-        aria-selected={groupSet.has(UNGROUPED_SOURCE_GROUP)}
-        variant={groupSet.has(UNGROUPED_SOURCE_GROUP) ? 'filled' : 'default'}
-        color={groupSet.has(UNGROUPED_SOURCE_GROUP) ? 'brand' : 'gray'}
+            {group.name} ({group.enabledCount})
+          </M3Chip>
+        )
+      })}
+      <M3Chip
+        variant="filter"
+        selected={groupSet.has(UNGROUPED_SOURCE_GROUP)}
         onClick={() => toggleGroup(UNGROUPED_SOURCE_GROUP)}
-        title={t('search.scopeUngroupedTitle')}
       >
         {t('search.scopeUngrouped')}
-      </Button>
+      </M3Chip>
       {!onOpenPicker && sources && onSelectSource ? (
-        <Select
-          size="xs"
-          w={180}
+        <M3Select
           aria-label={t('search.singleSourceAria')}
           value={selectedSourceId}
-          onChange={value => onSelectSource(value ?? '')}
-          data={[
+          onChange={onSelectSource}
+          style={{ width: 180 }}
+          options={[
             { value: '', label: t('search.unlimited') },
             ...sources.map(source => ({ value: source.id, label: source.name })),
           ]}
         />
       ) : null}
-    </Group>
+    </div>
   )
 }

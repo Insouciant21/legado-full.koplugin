@@ -1,35 +1,33 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import {
-  ActionIcon,
-  Alert,
-  Badge,
-  Box,
-  Button,
-  Drawer,
-  Group,
-  Loader,
-  Paper,
-  ScrollArea,
-  Stack,
-  Text,
-  Tooltip,
-} from '@mantine/core'
 import { useTranslation } from 'react-i18next'
 import { api, BookRequestContext, SourceLoginBookRefresh, SourceLoginContext, SourceSummary } from './api'
+import { APP_THEMES } from './AppHeader'
 import { Icon } from './icons'
 import { isLocalBook } from './localBook'
 import { applySourceLoginBookRefresh, sourceLoginContext, type OpenBook } from './openBook'
+import type { ReaderTheme } from './readerSettings'
 import { sanitizeImageUrl } from './sourceImport'
 import { SourceLoginModal } from './SourceLoginModal'
 import { toast } from './Toast'
+import {
+  M3Alert,
+  M3Button,
+  M3Drawer,
+  M3DropdownMenu,
+  M3IconButton,
+  M3Progress,
+  M3Spinner,
+  M3Tag,
+} from './ui/m3'
 
 type Props = {
   openBook: OpenBook
   startIndex: number
   onClose: () => void
   onBookChange: (book: OpenBook, index: number) => void
+  onThemeChange?: (theme: ReaderTheme) => void
   source?: SourceSummary
-  theme: string
+  theme: ReaderTheme
 }
 
 type ContentLine =
@@ -109,8 +107,9 @@ function contentLines(
           src: illustrationProxyUrl(upstream, sourceId, chapterUrl, bookUrl, chapterIndex),
           alt,
         })
+      } else {
+        addText(alt)
       }
-      else addText(alt)
       cursor = start + tag.length
     }
     addText(trimmed.slice(cursor))
@@ -118,7 +117,7 @@ function contentLines(
   return result
 }
 
-export function TextReaderScreen({ openBook, startIndex, onClose, onBookChange, source, theme }: Props) {
+export function TextReaderScreen({ openBook, startIndex, onClose, onBookChange, onThemeChange, source, theme }: Props) {
   const { t } = useTranslation()
   const initial = Math.min(Math.max(startIndex, 0), Math.max(openBook.chapters.length - 1, 0))
   const [index, setIndex] = useState(initial)
@@ -159,7 +158,7 @@ export function TextReaderScreen({ openBook, startIndex, onClose, onBookChange, 
     if (kind === 'comic' || kind === 'audio') {
       setContent('')
       setTitle(chapter.title)
-      setError('当前精简前端只保留文字书正文；漫画与有声内容仍由后端 API 保留。')
+      setError('当前前端只支持文字书正文；漫画与有声内容保留在后端 API。')
       setLoading(false)
       return
     }
@@ -221,10 +220,8 @@ export function TextReaderScreen({ openBook, startIndex, onClose, onBookChange, 
     element.scrollTo({ top: Math.max(0, element.scrollHeight - element.clientHeight) * ratio })
   }, [content, index, loading])
 
-  useEffect(() => {
-    return () => {
-      if (scrollSaveTimer.current !== null) window.clearTimeout(scrollSaveTimer.current)
-    }
+  useEffect(() => () => {
+    if (scrollSaveTimer.current !== null) window.clearTimeout(scrollSaveTimer.current)
   }, [])
 
   const closeReader = () => {
@@ -235,10 +232,9 @@ export function TextReaderScreen({ openBook, startIndex, onClose, onBookChange, 
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key !== 'Escape' || loginOpen || tocOpen || event.defaultPrevented) return
-      if (event.target instanceof Element && event.target.closest('[role="dialog"]')) return
+      if (event.target instanceof Element && event.target.closest('mdui-dialog, [role="dialog"]')) return
       closeReader()
     }
-    // 在弹窗处理 Escape 前读取其打开状态，避免同一个按键继续关闭阅读页。
     window.addEventListener('keydown', handleKeyDown, true)
     return () => window.removeEventListener('keydown', handleKeyDown, true)
   }, [onClose, tocOpen, loginOpen, index, title, chapter])
@@ -277,10 +273,7 @@ export function TextReaderScreen({ openBook, startIndex, onClose, onBookChange, 
   }
 
   const selectChapter = (next: number) => {
-    if (next === index) {
-      setTocOpen(false)
-      return
-    }
+    if (next === index) { setTocOpen(false); return }
     persistPosition()
     restorePosition.current = openBook.progress?.chapterIndex === next
       ? Math.min(Math.max(openBook.progress.scrollPosition, 0), 1)
@@ -310,97 +303,89 @@ export function TextReaderScreen({ openBook, startIndex, onClose, onBookChange, 
     persistPosition(index, chapter, title)
   }, [content, index, loading, title])
 
-  const lines = contentLines(
-    content,
-    openBook.details.sourceId,
-    chapter?.url || '',
-    openBook.bookUrl,
-    index,
-  )
+  const lines = contentLines(content, openBook.details.sourceId, chapter?.url || '', openBook.bookUrl, index)
+  const progressPct = openBook.chapters.length > 0 ? Math.round(((index + 1) / openBook.chapters.length) * 100) : 0
 
   return (
-    <Box
-      component="main"
+    <main
       className={`legado-reader-shell theme-${theme}`}
       ref={scrollRef}
       onScroll={handleScroll}
       style={{ height: '100dvh', overflowY: 'auto' }}
     >
-      <Box component="header" className="legado-reader-header" px={{ base: 'sm', sm: 'lg' }} py="xs">
-        <Group justify="space-between" wrap="nowrap" maw={960} mx="auto" gap="sm">
-          <Button
-            size="xs"
-            variant="default"
-            leftSection={<Icon name="arrowLeft" size={14} />}
-            onClick={closeReader}
-          >
-            返回
-          </Button>
-          <Stack gap={0} align="center" style={{ minWidth: 0, flex: 1 }}>
-            <Text size="sm" fw={700} truncate maw="100%">{openBook.details.name}</Text>
-            <Text size="xs" c="dimmed" truncate maw="100%">{title}</Text>
-          </Stack>
-          <Group gap="xs" wrap="nowrap">
-            {canLogin && (
-              <Tooltip label={t('source.loginButton', '登录')}>
-                <ActionIcon variant="default" size="lg" aria-label={t('source.loginButton', '登录')} onClick={() => setLoginOpen(true)}>
-                  <Icon name="key" size={16} />
-                </ActionIcon>
-              </Tooltip>
+      <header className="legado-reader-header">
+        <div className="m3-between" style={{ maxWidth: 960, margin: '0 auto' }}>
+          <M3IconButton onClick={closeReader} title="返回" aria-label="返回">
+            <Icon name="arrowLeft" size={19} />
+          </M3IconButton>
+          <div className="m3-stack" style={{ flex: 1, alignItems: 'center', gap: 1 }}>
+            <span className="m3-title-sm m3-truncate" style={{ maxWidth: '100%' }}>{openBook.details.name}</span>
+            <span className="m3-body-xs m3-muted m3-truncate" style={{ maxWidth: '100%' }}>{title}</span>
+          </div>
+          <div className="m3-row" style={{ gap: 2 }}>
+            {onThemeChange && (
+              <M3DropdownMenu
+                trigger={
+                  <M3IconButton title="主题" aria-label="切换主题">
+                    <Icon name="sliders" size={18} />
+                  </M3IconButton>
+                }
+                items={APP_THEMES.map(item => ({
+                  key: item.id,
+                  label: `${t(item.key, item.name)}${theme === item.id ? ' ✓' : ''}`,
+                  icon: <Icon name={item.icon} size={16} />,
+                  onClick: () => onThemeChange(item.id),
+                }))}
+              />
             )}
-            <Button
-              size="xs"
-              variant="default"
-              leftSection={<Icon name="list" size={14} />}
-              onClick={() => setTocOpen(true)}
-            >
-              目录
-            </Button>
-          </Group>
-        </Group>
-      </Box>
+            {canLogin && (
+              <M3IconButton onClick={() => setLoginOpen(true)} title="登录" aria-label="登录">
+                <Icon name="key" size={18} />
+              </M3IconButton>
+            )}
+            <M3IconButton onClick={() => setTocOpen(true)} title="目录" aria-label="目录">
+              <Icon name="list" size={19} />
+            </M3IconButton>
+          </div>
+        </div>
+      </header>
 
-      <Drawer
-        opened={tocOpen}
-        onClose={() => setTocOpen(false)}
-        position="right"
-        size="sm"
-        title={
-          <Group gap="xs">
-            <Text fw={700}>章节目录</Text>
-            <Badge size="sm" variant="light">{openBook.chapters.length} 章</Badge>
-          </Group>
-        }
-      >
-        <ScrollArea h="calc(100dvh - 80px)">
-          <Stack gap={4}>
-            {openBook.chapters.map((item, itemIndex) => (
-              <Button
-                key={`${item.index}:${item.url}`}
-                variant={itemIndex === index ? 'light' : 'subtle'}
-                color={itemIndex === index ? 'brand' : 'gray'}
-                justify="space-between"
-                fullWidth
-                size="sm"
-                styles={{
-                  label: {
-                    overflow: 'hidden',
-                    textOverflow: 'ellipsis',
-                    fontWeight: item.isVolume ? 700 : itemIndex === index ? 600 : 400,
-                  },
-                }}
-                rightSection={item.isVolume ? <Badge size="xs" variant="outline">卷</Badge> : undefined}
-                onClick={() => {
-                  selectChapter(itemIndex)
-                  setTocOpen(false)
-                }}
-              >
-                {item.title}
-              </Button>
-            ))}
-          </Stack>
-        </ScrollArea>
-      </Drawer>
+      <M3Drawer open={tocOpen} onClose={() => setTocOpen(false)} placement="right">
+        <div className="m3-stack" style={{ height: '100%', padding: 14, gap: 10 }}>
+          <div className="m3-between" style={{ paddingBottom: 8, borderBottom: '1px solid var(--line)' }}>
+            <div className="m3-row" style={{ gap: 8 }}>
+              <span className="m3-title-md">章节目录</span>
+              <M3Tag tone="primary" size="xs">{openBook.chapters.length} 章</M3Tag>
+            </div>
+            <M3IconButton size="sm" onClick={() => setTocOpen(false)} title="关闭">
+              <Icon name="close" size={18} />
+            </M3IconButton>
+          </div>
+          <div style={{ flex: 1, overflowY: 'auto' }}>
+            <mdui-list>
+              {openBook.chapters.map((item, itemIndex) => (
+                <mdui-list-item
+                  key={`${item.index}:${item.url}`}
+                  rounded
+                  active={itemIndex === index || undefined}
+                  headline={item.title}
+                  headline-line={1}
+                  onClick={() => {
+                    selectChapter(itemIndex)
+                    setTocOpen(false)
+                  }}
+                >
+                  {item.isVolume && (
+                    <span slot="end-icon">
+                      <M3Tag tone="neutral" variant="outlined" size="xs">卷</M3Tag>
+                    </span>
+                  )}
+                </mdui-list-item>
+              ))}
+            </mdui-list>
+          </div>
+        </div>
+      </M3Drawer>
 
       {loginOpen && (
         <SourceLoginModal
@@ -416,46 +401,61 @@ export function TextReaderScreen({ openBook, startIndex, onClose, onBookChange, 
       <article className="legado-reader-article">
         <h1>{title}</h1>
         {loading && (
-          <Group justify="center" py="xl">
-            <Loader size="sm" />
-            <Text size="sm" c="dimmed">正在获取正文…</Text>
-          </Group>
+          <div className="m3-row" style={{ justifyContent: 'center', padding: '32px 0' }}>
+            <M3Spinner size={22} />
+            <span className="m3-body-sm m3-muted">正在获取正文…</span>
+          </div>
         )}
         {error && (
-          <Alert color="red" variant="light" icon={<Icon name="alert" size={16} />}>
+          <M3Alert tone="error" icon={<Icon name="alert" size={18} />}>
             {error}
-          </Alert>
+          </M3Alert>
         )}
         {!loading && !error && chapter?.isVolume && (
-          <Text size="sm" c="dimmed" py="xl" ta="center">这是卷标题。</Text>
+          <div className="m3-body-sm m3-muted" style={{ textAlign: 'center', padding: '32px 0' }}>
+            这是卷标题
+          </div>
         )}
         {!loading && !error && lines.map((line, lineIndex) =>
           line.type === 'image'
             ? <img key={lineIndex} className="text-reader-image" src={line.src} alt={line.alt} referrerPolicy="no-referrer" loading="lazy" />
-            : <p key={lineIndex}>{line.value}</p>
+            : <p key={lineIndex}>{line.value}</p>,
         )}
       </article>
 
-      <Paper radius={0} p="md" style={{ borderLeft: 0, borderRight: 0, borderBottom: 0 }}>
-        <Group justify="space-between" maw={740} mx="auto">
-          <Button
-            variant="default"
-            leftSection={<Icon name="arrowLeft" size={15} />}
+      <footer
+        style={{
+          backgroundColor: 'var(--surface)',
+          borderTop: '1px solid var(--line)',
+          paddingBottom: 'max(14px, var(--safe-bottom))',
+        }}
+      >
+        <M3Progress value={progressPct} />
+        <div className="m3-between" style={{ maxWidth: 740, margin: '0 auto', padding: '12px 16px 0' }}>
+          <M3Button
+            size="sm"
+            variant="outlined"
+            tone="neutral"
+            icon={<Icon name="arrowLeft" size={15} />}
             onClick={() => move(-1)}
             disabled={index <= 0}
           >
             上一章
-          </Button>
-          <Text size="sm" c="dimmed" fw={500}>{index + 1} / {openBook.chapters.length}</Text>
-          <Button
-            rightSection={<Icon name="arrowRight" size={15} />}
+          </M3Button>
+          <span className="m3-body-xs m3-muted" style={{ fontVariantNumeric: 'tabular-nums' }}>
+            {index + 1} / {openBook.chapters.length} ({progressPct}%)
+          </span>
+          <M3Button
+            size="sm"
+            variant="filled"
+            endIcon={<Icon name="arrowRight" size={15} />}
             onClick={() => move(1)}
             disabled={index >= openBook.chapters.length - 1}
           >
             下一章
-          </Button>
-        </Group>
-      </Paper>
-    </Box>
+          </M3Button>
+        </div>
+      </footer>
+    </main>
   )
 }
