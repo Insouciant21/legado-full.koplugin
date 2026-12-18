@@ -381,6 +381,7 @@ export default function ExplorePage({
       }
       if (resp.copyText) {
         await navigator.clipboard.writeText(resp.copyText).catch(() => undefined)
+        if (activeSourceIdRef.current !== targetSourceId || seq !== actionReqSeqRef.current) return
         toast.info(`已复制：${resp.copyText}`)
       }
       if (resp.openUrl) {

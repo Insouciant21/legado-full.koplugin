@@ -419,12 +419,26 @@ fun RuleRunner.exploreBooksByCategoryId(
         ?: throw IllegalArgumentException("未找到对应的发现分类，请刷新分类后重试")
     val url = target.url?.takeIf { it.isNotBlank() }
         ?: throw IllegalArgumentException("该分类项没有可用的发现链接")
-    val infoMap = database?.getExploreInfoMap(sourceId) ?: linkedMapOf()
-    val beforeSnapshot = infoMap.toMap()
-    applyExploreKindDefaults(infoMap, kinds)
+    val infoMap = exploreLockFor(sourceId).withLock {
+        val current = database?.getExploreInfoMap(sourceId) ?: linkedMapOf()
+        if (applyExploreKindDefaults(current, kinds)) {
+            database?.saveExploreInfoMap(sourceId, current)
+        }
+        current.toMutableMap()
+    }
+    val beforeBooksSnapshot = infoMap.toMap()
     val books = exploreBooks(sourceJson, url, safePage, infoMap)
-    if (infoMap != beforeSnapshot) {
-        database?.saveExploreInfoMap(sourceId, infoMap)
+    if (infoMap != beforeBooksSnapshot) {
+        exploreLockFor(sourceId).withLock {
+            val latest = database?.getExploreInfoMap(sourceId) ?: linkedMapOf()
+            for ((k, v) in infoMap) {
+                if (beforeBooksSnapshot[k] != v) latest[k] = v
+            }
+            for (k in beforeBooksSnapshot.keys) {
+                if (!infoMap.containsKey(k)) latest.remove(k)
+            }
+            database?.saveExploreInfoMap(sourceId, latest)
+        }
     }
     return ExploreBooksResponse(
         sourceId = sourceId,
