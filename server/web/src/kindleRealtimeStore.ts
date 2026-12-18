@@ -173,6 +173,9 @@ class KindleRealtimeStore {
         if (nextKey !== prevKey || (wasInGrace && nextKey !== this.lastSentTopicsKey)) {
           this.sendSubscribe(this.socket, nextTopics)
         }
+        if (!this.state.connected && this.fallbackTimer !== null && nextKey !== prevKey) {
+          void this.fetchFallbackSnapshot()
+        }
       } else {
         if (this.fallbackTimer !== null && nextKey !== prevKey) {
           void this.fetchFallbackSnapshot()
@@ -211,24 +214,30 @@ class KindleRealtimeStore {
    * Recover when the app re-verifies `/api/auth/session` and confirms the HTTP session is still valid
    * (even when the CSRF token string did not change).
    */
-  recoverAuthenticatedSession(mode: 'realtime' | 'fallback_only' = 'realtime') {
+  recoverAuthenticatedSession(
+    mode: 'realtime' | 'fallback_only' | 'deferred_fallback' = 'realtime',
+    errorMessage?: string,
+  ) {
     if (!getCsrfToken()) return
     if (mode === 'realtime' && !this.state.authError && !this.wsDisabled) return
     this.sessionGen += 1
     this.connectionGen += 1
     this.teardownConnection(false)
     this.reconnectAttempt = 0
-    this.wsDisabled = mode === 'fallback_only'
+    this.wsDisabled = mode !== 'realtime'
     this.state = {
       ...initialState(),
       authError: false,
-      error: '',
+      error: mode === 'deferred_fallback' ? (errorMessage || '访问被拒绝') : '',
     }
     this.emit()
 
     if (!this.hasSubscribers()) return
-    if (this.wsDisabled) {
-      this.startFallbackPolling()
+    if (mode === 'fallback_only') {
+      this.startFallbackPolling(true)
+    } else if (mode === 'deferred_fallback') {
+      // Arm periodic recovery polling without firing an immediate retry loop.
+      this.startFallbackPolling(false)
     } else {
       this.connect()
     }
@@ -414,10 +423,10 @@ class KindleRealtimeStore {
     }
   }
 
-  private startFallbackPolling() {
+  private startFallbackPolling(immediate = true) {
     if (typeof window === 'undefined' || this.fallbackTimer !== null) return
     if (!this.hasSubscribers() || this.state.authError || !getCsrfToken()) return
-    void this.fetchFallbackSnapshot()
+    if (immediate) void this.fetchFallbackSnapshot()
     this.fallbackTimer = window.setInterval(() => {
       void this.fetchFallbackSnapshot()
     }, FALLBACK_POLL_MS)
@@ -748,12 +757,11 @@ class KindleRealtimeStore {
       if (topicErrors) {
         for (const topic of ALL_TOPICS) {
           const msg = topicErrors[topic]
-          if (msg && (source === 'http' || allowedSet.has(topic))) {
+          if (!msg || (source === 'ws' && !allowedSet.has(topic))) continue
+          const incomingRev = envelope.topic_revisions?.[topic] ?? envelope.revision
+          if (!sameEpoch || incomingRev >= nextTopicRevs[topic]) {
             nextTopicErrors[topic] = msg
-            const incomingRev = envelope.topic_revisions?.[topic]
-            if (incomingRev !== undefined && (!sameEpoch || incomingRev >= nextTopicRevs[topic])) {
-              nextTopicRevs[topic] = incomingRev
-            }
+            nextTopicRevs[topic] = incomingRev
             appliedAny = true
           }
         }
