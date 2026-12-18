@@ -102,6 +102,7 @@ internal fun Database.saveTocCache(db: Connection, sourceId: String, tocUrl: Str
         stmt.setLong(4, updatedAt)
         stmt.executeUpdate()
     }
+    recordKindleChange(KindleChangeSignal.CACHE_STATE)
 }
 
 fun Database.importLocalBook(
@@ -157,8 +158,11 @@ fun Database.importLocalBook(
         // 3~5. 目录 + 正文 + 缓存状态
         writeLocalBookCaches(db, bookId, parsed, now)
 
+        val imported = getBookshelf(db, sourceId, bookUrl)!!
         db.commit()
-        getBookshelf(db, sourceId, bookUrl)!!
+        recordKindleChange(KindleChangeSignal.PLAN_CHANGED)
+        recordKindleChange(KindleChangeSignal.CACHE_STATE)
+        imported
     } catch (e: Throwable) {
         db.rollback()
         throw e
@@ -291,6 +295,8 @@ fun Database.replaceLocalBookCache(bookId: String, parsed: ParsedBook): Int = wr
         } else {
             val count = writeLocalBookCaches(db, bookId, parsed, System.currentTimeMillis())
             db.commit()
+            recordKindleChange(KindleChangeSignal.PLAN_CHANGED)
+            recordKindleChange(KindleChangeSignal.CACHE_STATE)
             count
         }
     } catch (e: Throwable) {
@@ -487,6 +493,7 @@ fun Database.reconcileBookCacheProgressAndTotalsFromTocCache(queueAutomaticCache
             changed += it.executeUpdate()
         }
     }
+    if (changed > 0) recordKindleChange(KindleChangeSignal.CACHE_STATE)
     changed
 }
 
@@ -513,6 +520,7 @@ fun Database.clearBookCacheContent(sourceId: String, bookUrl: String): Int = wri
         statement.setString(3, bookUrl)
         statement.executeUpdate()
     }
+    recordKindleChange(KindleChangeSignal.CACHE_STATE)
     deleted
 }
 
@@ -524,6 +532,7 @@ fun Database.updateBookCacheProgress(sourceId: String, bookUrl: String, cachedCo
         statement.setString(4, bookUrl)
         statement.executeUpdate()
     }
+    recordKindleChange(KindleChangeSignal.CACHE_PROGRESS)
 }
 fun Database.cacheBookContent(
     sourceId: String,
@@ -593,6 +602,7 @@ fun Database.cacheBookContent(
             }
         }
         db.commit()
+        recordKindleChange(KindleChangeSignal.CACHE_PROGRESS)
     } catch (error: Throwable) {
         db.rollback()
         throw error
@@ -716,6 +726,7 @@ fun Database.beginBookCache(
             it.executeUpdate()
         }
     }
+    recordKindleChange(KindleChangeSignal.CACHE_STATE)
 }
 
 /** Persist a control-plane state change without discarding the original request range. */
@@ -727,6 +738,7 @@ fun Database.setBookCacheState(sourceId: String, bookUrl: String, state: String,
         it.setString(1, state); it.setString(2, error?.take(500)); it.setLong(3, System.currentTimeMillis())
         it.setString(4, sourceId); it.setString(5, bookUrl); it.executeUpdate()
     }
+    if (updated > 0) recordKindleChange(KindleChangeSignal.CACHE_STATE)
     updated > 0
 }
 internal fun Database.queueBookCache(db: Connection, sourceId: String, bookUrl: String, total: Int, cached: Int) {
@@ -744,6 +756,7 @@ internal fun Database.queueBookCache(db: Connection, sourceId: String, bookUrl: 
         it.setLong(5, System.currentTimeMillis())
         it.executeUpdate()
     }
+    recordKindleChange(KindleChangeSignal.CACHE_STATE)
 }
 
 fun Database.finishBookCache(
@@ -770,6 +783,7 @@ fun Database.finishBookCache(
     db.prepareStatement("insert into book_cache_status(source_id,book_url,total_chapters,cached_chapters,state,last_error,updated_at) values(?,?,?,?,?,?,?) on conflict(source_id,book_url) do update set total_chapters=excluded.total_chapters,cached_chapters=excluded.cached_chapters,state=excluded.state,last_error=excluded.last_error,updated_at=excluded.updated_at").use {
         it.setString(1, sourceId); it.setString(2, bookUrl); it.setInt(3, total); it.setInt(4, cachedCount); it.setString(5, state); it.setString(6, error?.take(500)); it.setLong(7, System.currentTimeMillis()); it.executeUpdate()
     }
+    recordKindleChange(KindleChangeSignal.CACHE_STATE)
 }
 
 /**
@@ -803,6 +817,7 @@ fun Database.ensureLocalBookStatusReady(sourceId: String, bookUrl: String) = wri
         it.setLong(5, System.currentTimeMillis())
         it.executeUpdate()
     }
+    recordKindleChange(KindleChangeSignal.CACHE_STATE)
 }
 
 internal fun Database.healLocalBookCacheStatus(db: Connection) {
@@ -975,6 +990,7 @@ fun Database.ignoreBookCacheChapter(
             statement.executeUpdate()
         }
         db.commit()
+        recordKindleChange(KindleChangeSignal.CACHE_STATE)
         title
     } catch (error: Throwable) {
         db.rollback()

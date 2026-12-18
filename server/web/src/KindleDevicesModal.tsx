@@ -1,16 +1,19 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import {
   api,
-  KindleAutoPublishBlocker,
-  KindleAutoPublishStatus,
-  KindleDevice,
-  KindleDraftResponse,
-  KindlePairingCode,
-  KindleProgressConflict,
-  KindleProgressPosition,
-  KindlePublication,
+  getCsrfToken,
+  onCsrfTokenChange,
+  type KindleAutoPublishBlocker,
+  type KindleAutoPublishStatus,
+  type KindleDevice,
+  type KindlePairingCode,
+  type KindleProgressConflict,
+  type KindleProgressPosition,
+  type KindlePublication,
+  type KindleRealtimeTopic,
 } from './api'
 import { Icon } from './icons'
+import { useKindleRealtime } from './kindleRealtimeStore'
 import {
   M3Alert,
   M3Button,
@@ -110,14 +113,19 @@ function publishRequestId(): string {
 }
 
 export function KindleDevicesModal({ onClose, mode = 'modal' }: Props) {
-  const [devices, setDevices] = useState<KindleDevice[]>([])
-  const [conflicts, setConflicts] = useState<KindleProgressConflict[]>([])
-  const [devicesLoading, setDevicesLoading] = useState(true)
-  const [conflictsLoading, setConflictsLoading] = useState(true)
-  const [draft, setDraft] = useState<KindleDraftResponse | null>(null)
-  const [draftLoading, setDraftLoading] = useState(true)
-  const [autoStatus, setAutoStatus] = useState<KindleAutoPublishStatus | null>(null)
-  const [autoStatusLoading, setAutoStatusLoading] = useState(true)
+  const {
+    devices,
+    conflicts,
+    draft,
+    autoStatus,
+    loaded,
+    topicErrors,
+    connected,
+    authError,
+    error: realtimeError,
+    refresh,
+  } = useKindleRealtime()
+  const [manualRefreshing, setManualRefreshing] = useState(false)
   const [autoRetrying, setAutoRetrying] = useState(false)
   const [publishing, setPublishing] = useState(false)
   const [lastPublication, setLastPublication] = useState<KindlePublication | null>(null)
@@ -126,70 +134,74 @@ export function KindleDevicesModal({ onClose, mode = 'modal' }: Props) {
   const [pairing, setPairing] = useState<KindlePairingCode | null>(null)
   const [copiedCode, setCopiedCode] = useState(false)
   const [activeTab, setActiveTab] = useState<KindleTab>('devices')
+  const sessionGenRef = useRef(0)
+  const copyTimerRef = useRef<number | null>(null)
 
-  const loadDevices = (silent = false) => {
-    if (!silent) setDevicesLoading(true)
-    return api.kindleDevices()
-      .then(result => setDevices(result.devices))
-      .catch(err => { if (!silent) setError(err instanceof Error ? err.message : '读取 Kindle 设备失败') })
-      .finally(() => { if (!silent) setDevicesLoading(false) })
-  }
-
-  const loadDraft = (silent = false) => {
-    if (!silent) setDraftLoading(true)
-    return api.kindleDraft()
-      .then(setDraft)
-      .catch(err => { if (!silent) setError(err instanceof Error ? err.message : '读取待上架书架失败') })
-      .finally(() => { if (!silent) setDraftLoading(false) })
-  }
-
-  const loadAutoStatus = (silent = false) => {
-    if (!silent) setAutoStatusLoading(true)
-    return api.kindleAutoPublishStatus()
-      .then(setAutoStatus)
-      .catch(err => { if (!silent) setError(err instanceof Error ? err.message : '读取自动上架状态失败') })
-      .finally(() => { if (!silent) setAutoStatusLoading(false) })
-  }
-
-  const loadConflicts = (silent = false) => {
-    if (!silent) setConflictsLoading(true)
-    return api.kindleProgressConflicts()
-      .then(result => setConflicts(result.conflicts))
-      .catch(err => { if (!silent) setError(err instanceof Error ? err.message : '读取阅读进度冲突失败') })
-      .finally(() => { if (!silent) setConflictsLoading(false) })
+  const clearPairingState = () => {
+    sessionGenRef.current += 1
+    if (copyTimerRef.current !== null) {
+      window.clearTimeout(copyTimerRef.current)
+      copyTimerRef.current = null
+    }
+    setPairing(null)
+    setCopiedCode(false)
+    setBusy(prev => (prev === 'pair' ? '' : prev))
   }
 
   useEffect(() => {
-    void loadDevices()
-    void loadDraft()
-    void loadAutoStatus()
-    void loadConflicts()
-    const autoStatusTimer = window.setInterval(() => void loadAutoStatus(true), 5_000)
-    const draftTimer = window.setInterval(() => void loadDraft(true), 10_000)
-    const conflictTimer = window.setInterval(() => void loadConflicts(true), 10_000)
+    if (authError) clearPairingState()
+  }, [authError])
+
+  useEffect(() => {
+    const off = onCsrfTokenChange(() => {
+      clearPairingState()
+    })
     return () => {
-      window.clearInterval(autoStatusTimer)
-      window.clearInterval(draftTimer)
-      window.clearInterval(conflictTimer)
+      off()
+      sessionGenRef.current += 1
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current)
+        copyTimerRef.current = null
+      }
     }
   }, [])
 
-  const activeDevices = devices.filter(item => !item.revoked_at)
-  const activeLoading = activeTab === 'devices'
-    ? devicesLoading
+  const hasCsrf = Boolean(getCsrfToken())
+  const activeTopicError = activeTab === 'devices'
+    ? topicErrors.devices
     : activeTab === 'sync'
-      ? conflictsLoading
-      : draftLoading || autoStatusLoading
+      ? topicErrors.conflicts
+      : topicErrors.draft || topicErrors.auto
+  const displayError = error || activeTopicError || realtimeError || (!hasCsrf && !authError ? '离线模式或未建立会话，暂无法读取设备状态' : '')
+  const hasLoadFailure = authError || !hasCsrf || Boolean(realtimeError)
+
+  const devicesLoading = !loaded.devices && !hasLoadFailure && !topicErrors.devices
+  const conflictsLoading = !loaded.conflicts && !hasLoadFailure && !topicErrors.conflicts
+  const draftLoading = !loaded.draft && !hasLoadFailure && !topicErrors.draft
+  const autoStatusLoading = !loaded.auto && !hasLoadFailure && !topicErrors.auto
+
+  const activeDevices = devices.filter(item => !item.revoked_at)
+  const activeLoading = manualRefreshing || (
+    activeTab === 'devices'
+      ? devicesLoading
+      : activeTab === 'sync'
+        ? conflictsLoading
+        : draftLoading || autoStatusLoading
+  )
 
   const createCode = async () => {
+    const gen = sessionGenRef.current
     setBusy('pair')
     setError('')
     try {
-      setPairing(await api.createKindlePairingCode('Kindle'))
+      const result = await api.createKindlePairingCode('Kindle')
+      if (gen !== sessionGenRef.current) return
+      setPairing(result)
     } catch (err) {
+      if (gen !== sessionGenRef.current) return
       setError(err instanceof Error ? err.message : '生成配对码失败')
     } finally {
-      setBusy('')
+      if (gen === sessionGenRef.current) setBusy('')
     }
   }
 
@@ -199,7 +211,7 @@ export function KindleDevicesModal({ onClose, mode = 'modal' }: Props) {
     setError('')
     try {
       await api.revokeKindleDevice(device.device_id)
-      await loadDevices()
+      if (!connected) await refresh(['devices'])
     } catch (err) {
       setError(err instanceof Error ? err.message : '撤销设备失败')
     } finally {
@@ -213,7 +225,7 @@ export function KindleDevicesModal({ onClose, mode = 'modal' }: Props) {
     setError('')
     try {
       await api.deleteKindleDevice(device.device_id)
-      await loadDevices()
+      if (!connected) await refresh(['devices'])
     } catch (err) {
       setError(err instanceof Error ? err.message : '删除设备失败')
     } finally {
@@ -221,11 +233,23 @@ export function KindleDevicesModal({ onClose, mode = 'modal' }: Props) {
     }
   }
 
-  const refreshActiveTab = () => {
+  const refreshActiveTab = async () => {
+    if (authError) {
+      window.location.reload()
+      return
+    }
     setError('')
-    if (activeTab === 'devices') void loadDevices()
-    else if (activeTab === 'sync') void loadConflicts()
-    else void Promise.all([loadDraft(), loadAutoStatus()])
+    setManualRefreshing(true)
+    const topics: KindleRealtimeTopic[] = activeTab === 'devices'
+      ? ['devices']
+      : activeTab === 'sync'
+        ? ['conflicts']
+        : ['draft', 'auto']
+    try {
+      await refresh(topics)
+    } finally {
+      setManualRefreshing(false)
+    }
   }
 
   const publishDraft = async () => {
@@ -236,7 +260,7 @@ export function KindleDevicesModal({ onClose, mode = 'modal' }: Props) {
     try {
       const publication = await api.publishKindleDraft(draft.draft_version, publishRequestId())
       setLastPublication(publication)
-      await Promise.all([loadDraft(), loadAutoStatus(true)])
+      if (!connected) await refresh(['draft', 'auto'])
     } catch (err) {
       setError(err instanceof Error ? err.message : '上架书架失败')
     } finally {
@@ -249,8 +273,8 @@ export function KindleDevicesModal({ onClose, mode = 'modal' }: Props) {
     setAutoRetrying(true)
     setError('')
     try {
-      setAutoStatus(await api.retryKindleAutoPublish())
-      await Promise.all([loadAutoStatus(true), loadDraft(true)])
+      await api.retryKindleAutoPublish()
+      if (!connected) await refresh(['auto', 'draft'])
     } catch (err) {
       setError(err instanceof Error ? err.message : '请求自动上架重试失败')
     } finally {
@@ -264,10 +288,10 @@ export function KindleDevicesModal({ onClose, mode = 'modal' }: Props) {
     setError('')
     try {
       await api.resolveKindleProgressConflict(conflict.conflict_id, resolution, conflict.current?.progress_version)
-      await loadConflicts()
+      if (!connected) await refresh(['conflicts'])
     } catch (err) {
       setError(err instanceof Error ? err.message : '解决阅读进度冲突失败')
-      await loadConflicts(true)
+      await refresh(['conflicts'])
     } finally {
       setBusy('')
     }
@@ -302,8 +326,10 @@ export function KindleDevicesModal({ onClose, mode = 'modal' }: Props) {
         onChange={value => {
           const next = (value as KindleTab) || 'devices'
           setActiveTab(next)
-          if (next === 'sync') void loadConflicts()
-          if (next === 'publish') void loadDraft()
+          if (!connected) {
+            if (next === 'sync') void refresh(['conflicts'])
+            if (next === 'publish') void refresh(['draft', 'auto'])
+          }
         }}
         tabs={[
           { value: 'devices', label: '设备', icon: <Icon name="device" size={16} /> },
@@ -312,9 +338,9 @@ export function KindleDevicesModal({ onClose, mode = 'modal' }: Props) {
         ]}
       />
 
-      {error && (
+      {displayError && (
         <M3Alert tone="error" icon={<Icon name="alert" size={18} />}>
-          {error}
+          {displayError}
         </M3Alert>
       )}
 
@@ -365,9 +391,15 @@ export function KindleDevicesModal({ onClose, mode = 'modal' }: Props) {
                   variant="filled"
                   icon={<Icon name={copiedCode ? 'check' : 'copy'} size={14} />}
                   onClick={() => {
+                    const gen = sessionGenRef.current
                     void navigator.clipboard?.writeText(pairing.pairing_code).then(() => {
+                      if (gen !== sessionGenRef.current) return
                       setCopiedCode(true)
-                      window.setTimeout(() => setCopiedCode(false), 1800)
+                      if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current)
+                      copyTimerRef.current = window.setTimeout(() => {
+                        copyTimerRef.current = null
+                        if (gen === sessionGenRef.current) setCopiedCode(false)
+                      }, 1800)
                     }).catch(() => undefined)
                   }}
                 >
