@@ -19,7 +19,6 @@ import java.sql.Connection
 import java.time.Instant
 import java.util.Base64
 import java.util.UUID
-import java.util.concurrent.ConcurrentHashMap
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 
@@ -250,21 +249,6 @@ class KindleSyncService(
             statement.executeQuery().use { rows -> buildList { while (rows.next()) add(rows.getString(1)) } }
         }
 
-    private val lastDeviceSeenNotifiedAt = ConcurrentHashMap<String, Long>()
-
-    private fun shouldNotifyDeviceSeen(deviceId: String, nowMs: Long): Boolean {
-        var shouldNotify = false
-        lastDeviceSeenNotifiedAt.compute(deviceId) { _, prev ->
-            if (prev == null || nowMs - prev >= DEVICE_SEEN_NOTIFY_INTERVAL_MS) {
-                shouldNotify = true
-                nowMs
-            } else {
-                prev
-            }
-        }
-        return shouldNotify
-    }
-
     private fun recordKindleEntryChange(kind: String, key: String) {
         when (kind) {
             "device" -> database.recordKindleChange(KindleChangeSignal.DEVICES_CHANGED)
@@ -475,13 +459,13 @@ class KindleSyncService(
         val deviceId = db.read<String>("device-token", sha(token)) ?: fail(401, "device_unauthorized", "设备认证失败")
         val device = db.read<KindleStoredDevice>("device", deviceId) ?: fail(401, "device_unauthorized", "设备认证失败")
         if (device.revokedAt != null) fail(401, "device_revoked", "此设备已被撤销")
-        val instant = now()
         db.put(
             "device",
             deviceId,
-            device.copy(lastSeenAt = instant.toString()),
-            notify = shouldNotifyDeviceSeen(deviceId, instant.toEpochMilli()),
+            device.copy(lastSeenAt = now().toString()),
+            notify = false,
         )
+        database.recordKindleChange(KindleChangeSignal.DEVICE_SEEN_CHANGED)
         deviceId
     }
 
@@ -1759,6 +1743,5 @@ class KindleSyncService(
         const val LIBRARY_VERSION_KEY = "library-version"
         const val BATCH_STORAGE_VERSION_KEY = "batch-storage-version"
         const val BATCH_STORAGE_VERSION = "2"
-        const val DEVICE_SEEN_NOTIFY_INTERVAL_MS = 10_000L
     }
 }

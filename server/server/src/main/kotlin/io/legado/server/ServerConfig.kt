@@ -12,6 +12,7 @@ data class ServerConfig(
     val localBooksDirectory: Path = coverCacheDirectory.resolveSibling("local_books"),
     val initialAdminPassword: String?,
     val secureCookies: Boolean,
+    val trustProxyHeaders: Boolean = false,
     /** UDP discovery for KOReader/Kindle clients on the same private LAN. */
     val lanDiscoveryEnabled: Boolean = true,
     val lanDiscoveryPort: Int = DEFAULT_LAN_DISCOVERY_PORT,
@@ -157,6 +158,7 @@ data class ServerConfig(
                 localBooksDirectory = dataDir.resolve("local_books"),
                 initialAdminPassword = env["ADMIN_PASSWORD"]?.takeIf { it.isNotBlank() },
                 secureCookies = env["LEGADO_SECURE_COOKIES"]?.toBooleanStrictOrNull() ?: true,
+                trustProxyHeaders = env["LEGADO_TRUST_PROXY"]?.toBooleanStrictOrNull() ?: false,
                 lanDiscoveryEnabled = env["LEGADO_LAN_DISCOVERY"]?.toBooleanStrictOrNull() ?: true,
                 lanDiscoveryPort = env["LEGADO_LAN_DISCOVERY_PORT"]?.toIntOrNull()
                     ?.takeIf { it in 1..65535 } ?: DEFAULT_LAN_DISCOVERY_PORT,

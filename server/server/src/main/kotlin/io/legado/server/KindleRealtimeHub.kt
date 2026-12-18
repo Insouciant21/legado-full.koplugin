@@ -8,12 +8,15 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import java.util.EnumMap
 import java.util.EnumSet
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
@@ -31,6 +34,7 @@ enum class KindleChangeSignal {
     CACHE_STATE,
     PUBLICATION_CHANGED,
     DEVICES_CHANGED,
+    DEVICE_SEEN_CHANGED,
     CONFLICTS_CHANGED,
 }
 
@@ -68,6 +72,7 @@ data class KindleRealtimeEnvelope(
     val type: String,
     val epoch: String,
     val revision: Long,
+    @SerialName("topic_revisions") val topicRevisions: Map<String, Long> = emptyMap(),
     val data: KindleRealtimeData? = null,
     val message: String? = null,
 )
@@ -82,9 +87,11 @@ data class KindleRealtimeClientMessage(
 /**
  * Single-aggregator, partitioned-snapshot real-time hub for Kindle management state.
  *
- * - Shares cached snapshots and revisions across all connected WebUI clients.
+ * - Shares cached snapshots and per-topic revisions across all connected WebUI clients.
+ * - Serializes DB refreshes per topic and guards cache commits with monotonic signal sequences
+ *   so an older query can never overwrite a newer cached snapshot.
+ * - Isolates per-topic aggregator errors with bounded backoff retries.
  * - Never executes database queries or network IO while holding [Database] locks.
- * - Slow clients coalesce pending topics and always receive the latest snapshot per topic.
  */
 class KindleRealtimeHub(
     private val service: KindleSyncService,
@@ -92,6 +99,7 @@ class KindleRealtimeHub(
     val epoch: String = UUID.randomUUID().toString(),
     private val maxGlobalConnections: Int = 64,
     private val maxSessionConnections: Int = 6,
+    private val deviceSeenThrottleMs: Long = 10_000L,
     private val log: (String) -> Unit = {},
 ) {
     class Subscription internal constructor(
@@ -104,6 +112,16 @@ class KindleRealtimeHub(
         internal val topics: EnumSet<KindleRealtimeTopic> = EnumSet.copyOf(initialTopics)
         internal val sentRevisions: MutableMap<KindleRealtimeTopic, Long> = mutableMapOf()
         internal val wakeups: Channel<Unit> = Channel(Channel.CONFLATED)
+        private val disconnected = AtomicBoolean(false)
+
+        fun isDisconnected(): Boolean = disconnected.get()
+
+        internal fun markDisconnected(reason: CloseReason) {
+            if (disconnected.compareAndSet(false, true)) {
+                wakeups.close()
+                runCatching { onDisconnect(reason) }
+            }
+        }
 
         fun updateTopics(
             next: Set<KindleRealtimeTopic>,
@@ -117,7 +135,7 @@ class KindleRealtimeHub(
                     if (rev > prev) sentRevisions[topic] = rev
                 }
             }
-            wakeups.trySend(Unit)
+            if (!disconnected.get()) wakeups.trySend(Unit)
         }
 
         internal fun snapshotTopics(): Set<KindleRealtimeTopic> = synchronized(lock) {
@@ -158,7 +176,23 @@ class KindleRealtimeHub(
     private val started = AtomicBoolean(false)
     private val stateLock = Any()
 
-    private var globalRevision = 0L
+    private val topicRefreshLocks: Map<KindleRealtimeTopic, Mutex> = mapOf(
+        KindleRealtimeTopic.DRAFT to Mutex(),
+        KindleRealtimeTopic.DEVICES to Mutex(),
+        KindleRealtimeTopic.CONFLICTS to Mutex(),
+    )
+    private val topicSignalSeq: Map<KindleRealtimeTopic, AtomicLong> = EnumMap<KindleRealtimeTopic, AtomicLong>(
+        KindleRealtimeTopic::class.java,
+    ).apply {
+        KindleRealtimeTopic.entries.forEach { put(it, AtomicLong(0L)) }
+    }
+    private val lastCommittedSeq: MutableMap<KindleRealtimeTopic, Long> = EnumMap<KindleRealtimeTopic, Long>(
+        KindleRealtimeTopic::class.java,
+    ).apply {
+        KindleRealtimeTopic.entries.forEach { put(it, -1L) }
+    }
+
+    private var globalRevision = 1L
     private var cachedAuto: KindleAutoPublishStatus = autoPublish.status()
     private var autoRev = 1L
     private var cachedDraft: KindleDraftResponse? = null
@@ -173,16 +207,16 @@ class KindleRealtimeHub(
         KindleRealtimeTopic.DEVICES,
         KindleRealtimeTopic.CONFLICTS,
     )
-    private val planSignalSeq = AtomicLong(0L)
     private val aggregatorWakeups = Channel<Unit>(Channel.CONFLATED)
+
+    // Fixed-window throttle + trailing flush for high-frequency device lastSeenAt updates.
+    private val deviceSeenPending = AtomicBoolean(false)
+    private val deviceSeenFlushScheduled = AtomicBoolean(false)
+    private val lastDeviceSeenWakeMs = AtomicLong(0L)
 
     private val subscribers = CopyOnWriteArraySet<Subscription>()
     private val totalConnections = AtomicInteger(0)
-    private val sessionConnections = ConcurrentHashMap<String, AtomicInteger>()
-
-    init {
-        globalRevision = 1L
-    }
+    private val sessionConnections = ConcurrentHashMap<String, Int>()
 
     fun start() {
         if (started.getAndSet(true)) return
@@ -207,7 +241,7 @@ class KindleRealtimeHub(
         started.set(false)
         val reason = CloseReason(CloseReason.Codes.GOING_AWAY, "服务正在关闭")
         for (sub in subscribers.toList()) {
-            runCatching { sub.onDisconnect(reason) }
+            sub.markDisconnected(reason)
         }
         subscribers.clear()
         totalConnections.set(0)
@@ -227,7 +261,7 @@ class KindleRealtimeHub(
         val cacheProgressChanged = KindleChangeSignal.CACHE_PROGRESS in signals
 
         if (planChanged) {
-            planSignalSeq.incrementAndGet()
+            topicSignalSeq.getValue(KindleRealtimeTopic.DRAFT).incrementAndGet()
             autoPublish.invalidatePlan()
         } else if (cacheStateChanged) {
             autoPublish.wakeForCacheState()
@@ -235,41 +269,104 @@ class KindleRealtimeHub(
             autoPublish.wakeForCacheProgress()
         }
 
-        val toDirty = EnumSet.noneOf(KindleRealtimeTopic::class.java)
-        if (planChanged) toDirty.add(KindleRealtimeTopic.DRAFT)
-        if (KindleChangeSignal.DEVICES_CHANGED in signals) toDirty.add(KindleRealtimeTopic.DEVICES)
-        if (KindleChangeSignal.CONFLICTS_CHANGED in signals) toDirty.add(KindleRealtimeTopic.CONFLICTS)
+        val immediateDirty = EnumSet.noneOf(KindleRealtimeTopic::class.java)
+        if (planChanged) immediateDirty.add(KindleRealtimeTopic.DRAFT)
+        if (KindleChangeSignal.DEVICES_CHANGED in signals) {
+            topicSignalSeq.getValue(KindleRealtimeTopic.DEVICES).incrementAndGet()
+            immediateDirty.add(KindleRealtimeTopic.DEVICES)
+            deviceSeenPending.set(false)
+            lastDeviceSeenWakeMs.set(System.currentTimeMillis())
+        }
+        if (KindleChangeSignal.CONFLICTS_CHANGED in signals) {
+            topicSignalSeq.getValue(KindleRealtimeTopic.CONFLICTS).incrementAndGet()
+            immediateDirty.add(KindleRealtimeTopic.CONFLICTS)
+        }
 
-        if (toDirty.isNotEmpty()) {
+        if (immediateDirty.isNotEmpty()) {
             synchronized(stateLock) {
-                dirtyTopics.addAll(toDirty)
+                dirtyTopics.addAll(immediateDirty)
             }
-            if (hasSubscriberForAny(toDirty)) {
+            if (hasSubscriberForAny(immediateDirty)) {
                 aggregatorWakeups.trySend(Unit)
+            }
+        }
+
+        if (KindleChangeSignal.DEVICE_SEEN_CHANGED in signals &&
+            KindleChangeSignal.DEVICES_CHANGED !in signals
+        ) {
+            scheduleThrottledDeviceSeen()
+        }
+    }
+
+    private fun scheduleThrottledDeviceSeen() {
+        topicSignalSeq.getValue(KindleRealtimeTopic.DEVICES).incrementAndGet()
+        synchronized(stateLock) {
+            dirtyTopics.add(KindleRealtimeTopic.DEVICES)
+        }
+        if (!hasSubscriberForAny(EnumSet.of(KindleRealtimeTopic.DEVICES))) return
+
+        val nowMs = System.currentTimeMillis()
+        val lastMs = lastDeviceSeenWakeMs.get()
+        val elapsed = nowMs - lastMs
+        if (elapsed >= deviceSeenThrottleMs && lastDeviceSeenWakeMs.compareAndSet(lastMs, nowMs)) {
+            deviceSeenPending.set(false)
+            aggregatorWakeups.trySend(Unit)
+            return
+        }
+        deviceSeenPending.set(true)
+        if (started.get() && deviceSeenFlushScheduled.compareAndSet(false, true)) {
+            val waitMs = (deviceSeenThrottleMs - elapsed).coerceIn(200L, deviceSeenThrottleMs)
+            scope.launch {
+                try {
+                    delay(waitMs)
+                } finally {
+                    deviceSeenFlushScheduled.set(false)
+                }
+                if (deviceSeenPending.getAndSet(false)) {
+                    lastDeviceSeenWakeMs.set(System.currentTimeMillis())
+                    if (hasSubscriberForAny(EnumSet.of(KindleRealtimeTopic.DEVICES))) {
+                        aggregatorWakeups.trySend(Unit)
+                    }
+                }
             }
         }
     }
 
     /**
-     * Reuse the draft already evaluated by [KindleAutoPublishScheduler] to avoid redundant queries.
+     * Reuse the draft already evaluated by [KindleAutoPublishScheduler], guarded by the same
+     * monotonic sequence check as [refreshTopic] so stale results cannot overwrite newer cache.
      */
     internal fun onSchedulerDraftEvaluated(draft: KindleDraftResponse, planSeqBeforeEval: Long) {
         var changed = false
+        var stillDirty = false
         synchronized(stateLock) {
+            val committedSeq = lastCommittedSeq.getValue(KindleRealtimeTopic.DRAFT)
+            if (planSeqBeforeEval < committedSeq) {
+                // A newer evaluation has already committed; do not overwrite.
+                return
+            }
             if (draft != cachedDraft) {
                 cachedDraft = draft
                 globalRevision++
                 draftRev = globalRevision
                 changed = true
             }
-            if (planSignalSeq.get() == planSeqBeforeEval) {
+            lastCommittedSeq[KindleRealtimeTopic.DRAFT] = planSeqBeforeEval
+            if (topicSignalSeq.getValue(KindleRealtimeTopic.DRAFT).get() == planSeqBeforeEval) {
                 dirtyTopics.remove(KindleRealtimeTopic.DRAFT)
+            } else {
+                dirtyTopics.add(KindleRealtimeTopic.DRAFT)
+                stillDirty = true
             }
         }
         if (changed) notifySubscribers(EnumSet.of(KindleRealtimeTopic.DRAFT))
+        if (stillDirty && hasSubscriberForAny(EnumSet.of(KindleRealtimeTopic.DRAFT))) {
+            aggregatorWakeups.trySend(Unit)
+        }
     }
 
-    internal fun currentPlanSignalSeq(): Long = planSignalSeq.get()
+    internal fun currentPlanSignalSeq(): Long =
+        topicSignalSeq.getValue(KindleRealtimeTopic.DRAFT).get()
 
     fun tryRegister(
         sessionId: String,
@@ -281,10 +378,18 @@ class KindleRealtimeHub(
             if (currentTotal >= maxGlobalConnections) return null
             if (totalConnections.compareAndSet(currentTotal, currentTotal + 1)) break
         }
-        val sessionCounter = sessionConnections.computeIfAbsent(sessionId) { AtomicInteger(0) }
-        val sessionCount = sessionCounter.incrementAndGet()
-        if (sessionCount > maxSessionConnections) {
-            sessionCounter.decrementAndGet()
+        var allowed = false
+        sessionConnections.compute(sessionId) { _, existing ->
+            val current = existing ?: 0
+            if (current >= maxSessionConnections) {
+                allowed = false
+                existing
+            } else {
+                allowed = true
+                current + 1
+            }
+        }
+        if (!allowed) {
             totalConnections.decrementAndGet()
             return null
         }
@@ -301,9 +406,9 @@ class KindleRealtimeHub(
     fun unregister(subscription: Subscription) {
         if (!subscribers.remove(subscription)) return
         totalConnections.updateAndGet { (it - 1).coerceAtLeast(0) }
-        sessionConnections.computeIfPresent(subscription.sessionId) { _, counter ->
-            val next = counter.decrementAndGet()
-            if (next <= 0) null else counter
+        sessionConnections.compute(subscription.sessionId) { _, existing ->
+            val next = (existing ?: 0) - 1
+            if (next <= 0) null else next
         }
         subscription.wakeups.close()
     }
@@ -311,15 +416,16 @@ class KindleRealtimeHub(
     fun disconnectSession(sessionId: String, reason: CloseReason = CloseReason(4401, "会话已失效")) {
         for (sub in subscribers.toList()) {
             if (sub.sessionId == sessionId) {
-                runCatching { sub.onDisconnect(reason) }
+                sub.markDisconnected(reason)
             }
         }
     }
 
-    internal suspend fun buildSnapshot(
+    /** Ensure requested topics have populated/clean cache entries before reading under sendMutex. */
+    internal suspend fun ensureTopicsReady(
         topics: Set<KindleRealtimeTopic>,
         forceRefresh: Boolean = false,
-    ): SnapshotResult {
+    ) {
         val toRefresh = EnumSet.noneOf(KindleRealtimeTopic::class.java)
         synchronized(stateLock) {
             for (topic in topics) {
@@ -335,9 +441,16 @@ class KindleRealtimeHub(
                 }
             }
         }
-        if (toRefresh.isNotEmpty()) {
-            refreshTopics(toRefresh)
+        for (topic in toRefresh) {
+            refreshTopic(topic)
         }
+    }
+
+    internal suspend fun buildSnapshot(
+        topics: Set<KindleRealtimeTopic>,
+        forceRefresh: Boolean = false,
+    ): SnapshotResult {
+        ensureTopicsReady(topics, forceRefresh = forceRefresh)
         return readCachedEnvelope("snapshot", topics)
     }
 
@@ -364,41 +477,41 @@ class KindleRealtimeHub(
         )
     }
 
-    private fun readCachedEnvelope(type: String, topics: Set<KindleRealtimeTopic>): SnapshotResult =
+    internal fun readCachedEnvelope(type: String, topics: Set<KindleRealtimeTopic>): SnapshotResult =
         synchronized(stateLock) {
             val revisions = mutableMapOf<KindleRealtimeTopic, Long>()
+            val wireRevisions = mutableMapOf<String, Long>()
             var auto: KindleAutoPublishStatus? = null
             var draft: KindleDraftResponse? = null
             var devices: List<KindleDeviceSummary>? = null
             var conflicts: List<KindleProgressConflict>? = null
-            var maxRev = 0L
 
             if (KindleRealtimeTopic.AUTO in topics) {
                 auto = cachedAuto
                 revisions[KindleRealtimeTopic.AUTO] = autoRev
-                if (autoRev > maxRev) maxRev = autoRev
+                wireRevisions[KindleRealtimeTopic.AUTO.wire] = autoRev
             }
             if (KindleRealtimeTopic.DRAFT in topics && cachedDraft != null) {
                 draft = cachedDraft
                 revisions[KindleRealtimeTopic.DRAFT] = draftRev
-                if (draftRev > maxRev) maxRev = draftRev
+                wireRevisions[KindleRealtimeTopic.DRAFT.wire] = draftRev
             }
             if (KindleRealtimeTopic.DEVICES in topics && cachedDevices != null) {
                 devices = cachedDevices
                 revisions[KindleRealtimeTopic.DEVICES] = devicesRev
-                if (devicesRev > maxRev) maxRev = devicesRev
+                wireRevisions[KindleRealtimeTopic.DEVICES.wire] = devicesRev
             }
             if (KindleRealtimeTopic.CONFLICTS in topics && cachedConflicts != null) {
                 conflicts = cachedConflicts
                 revisions[KindleRealtimeTopic.CONFLICTS] = conflictsRev
-                if (conflictsRev > maxRev) maxRev = conflictsRev
+                wireRevisions[KindleRealtimeTopic.CONFLICTS.wire] = conflictsRev
             }
-            val effectiveRev = globalRevision
             SnapshotResult(
                 envelope = KindleRealtimeEnvelope(
                     type = type,
                     epoch = epoch,
-                    revision = effectiveRev,
+                    revision = globalRevision,
+                    topicRevisions = wireRevisions,
                     data = KindleRealtimeData(
                         auto = auto,
                         draft = draft,
@@ -411,11 +524,25 @@ class KindleRealtimeHub(
         }
 
     private suspend fun aggregatorLoop() {
+        var retryBackoffExponent = 0
         while (scope.isActive) {
-            aggregatorWakeups.receive()
+            val hasRetryableDirty = synchronized(stateLock) {
+                val activeInterest = activeSubscribedTopics()
+                dirtyTopics.any { it != KindleRealtimeTopic.AUTO && it in activeInterest }
+            }
+            if (retryBackoffExponent > 0 && hasRetryableDirty) {
+                val backoffMs = (AGGREGATOR_ERROR_BASE_DELAY_MS shl (retryBackoffExponent - 1))
+                    .coerceAtMost(AGGREGATOR_ERROR_MAX_DELAY_MS)
+                withTimeoutOrNull(backoffMs) {
+                    aggregatorWakeups.receive()
+                }
+            } else {
+                retryBackoffExponent = 0
+                aggregatorWakeups.receive()
+            }
+
             // Brief coalescing window so bursts of DB mutations collapse into one query per topic.
             delay(AGGREGATOR_COALESCE_MS)
-            // Drain any extra wakeups queued during coalescing window.
             while (aggregatorWakeups.tryReceive().isSuccess) { /* drained */ }
 
             val toRefresh = synchronized(stateLock) {
@@ -428,88 +555,122 @@ class KindleRealtimeHub(
                 }
                 out
             }
-            if (toRefresh.isEmpty()) continue
-            try {
-                refreshTopics(toRefresh)
-            } catch (error: CancellationException) {
-                throw error
-            } catch (error: Throwable) {
-                log("Kindle realtime aggregator failed: ${error.message}")
-                delay(1_000)
+            if (toRefresh.isEmpty()) {
+                retryBackoffExponent = 0
+                continue
             }
+
+            var anyFailure = false
+            for (topic in toRefresh) {
+                try {
+                    refreshTopic(topic)
+                } catch (error: CancellationException) {
+                    throw error
+                } catch (error: Throwable) {
+                    anyFailure = true
+                    log("Kindle realtime aggregator failed for ${topic.wire}: ${error.message}")
+                }
+            }
+            retryBackoffExponent = if (anyFailure) (retryBackoffExponent + 1).coerceAtMost(5) else 0
         }
     }
 
-    private suspend fun refreshTopics(topics: Set<KindleRealtimeTopic>) {
-        val changed = EnumSet.noneOf(KindleRealtimeTopic::class.java)
-
-        if (KindleRealtimeTopic.DRAFT in topics) {
-            val seqBefore = planSignalSeq.get()
-            val freshDraft = withContext(Dispatchers.IO) { service.draft() }
-            synchronized(stateLock) {
-                if (freshDraft != cachedDraft) {
-                    cachedDraft = freshDraft
-                    globalRevision++
-                    draftRev = globalRevision
-                    changed.add(KindleRealtimeTopic.DRAFT)
-                }
-                if (planSignalSeq.get() == seqBefore) {
-                    dirtyTopics.remove(KindleRealtimeTopic.DRAFT)
-                }
-            }
-        }
-
-        if (KindleRealtimeTopic.DEVICES in topics) {
-            synchronized(stateLock) { dirtyTopics.remove(KindleRealtimeTopic.DEVICES) }
-            try {
-                val freshDevices = withContext(Dispatchers.IO) { service.devices().devices }
-                synchronized(stateLock) {
-                    if (freshDevices != cachedDevices) {
-                        cachedDevices = freshDevices
-                        globalRevision++
-                        devicesRev = globalRevision
-                        changed.add(KindleRealtimeTopic.DEVICES)
+    /**
+     * Refresh a single topic under its per-topic Mutex with monotonic sequence-guarded commit.
+     * Always emits subscriber notification immediately for this topic on change, isolated from
+     * other topics' failures.
+     */
+    private suspend fun refreshTopic(topic: KindleRealtimeTopic) {
+        val lock = topicRefreshLocks[topic] ?: return
+        lock.withLock {
+            val seqBefore = topicSignalSeq.getValue(topic).get()
+            var changed = false
+            var stillDirty = false
+            when (topic) {
+                KindleRealtimeTopic.DRAFT -> {
+                    val freshDraft = withContext(Dispatchers.IO) { service.draft() }
+                    synchronized(stateLock) {
+                        if (seqBefore >= lastCommittedSeq.getValue(topic)) {
+                            if (freshDraft != cachedDraft) {
+                                cachedDraft = freshDraft
+                                globalRevision++
+                                draftRev = globalRevision
+                                changed = true
+                            }
+                            lastCommittedSeq[topic] = seqBefore
+                        }
+                        if (topicSignalSeq.getValue(topic).get() == seqBefore) {
+                            dirtyTopics.remove(topic)
+                        } else {
+                            dirtyTopics.add(topic)
+                            stillDirty = true
+                        }
                     }
                 }
-            } catch (error: Throwable) {
-                synchronized(stateLock) { dirtyTopics.add(KindleRealtimeTopic.DEVICES) }
-                throw error
-            }
-        }
-
-        if (KindleRealtimeTopic.CONFLICTS in topics) {
-            synchronized(stateLock) { dirtyTopics.remove(KindleRealtimeTopic.CONFLICTS) }
-            try {
-                val freshConflicts = withContext(Dispatchers.IO) { service.conflicts().conflicts }
-                synchronized(stateLock) {
-                    if (freshConflicts != cachedConflicts) {
-                        cachedConflicts = freshConflicts
-                        globalRevision++
-                        conflictsRev = globalRevision
-                        changed.add(KindleRealtimeTopic.CONFLICTS)
+                KindleRealtimeTopic.DEVICES -> {
+                    val freshDevices = withContext(Dispatchers.IO) { service.devices().devices }
+                    synchronized(stateLock) {
+                        if (seqBefore >= lastCommittedSeq.getValue(topic)) {
+                            if (freshDevices != cachedDevices) {
+                                cachedDevices = freshDevices
+                                globalRevision++
+                                devicesRev = globalRevision
+                                changed = true
+                            }
+                            lastCommittedSeq[topic] = seqBefore
+                        }
+                        if (topicSignalSeq.getValue(topic).get() == seqBefore) {
+                            dirtyTopics.remove(topic)
+                        } else {
+                            dirtyTopics.add(topic)
+                            stillDirty = true
+                        }
                     }
                 }
-            } catch (error: Throwable) {
-                synchronized(stateLock) { dirtyTopics.add(KindleRealtimeTopic.CONFLICTS) }
-                throw error
+                KindleRealtimeTopic.CONFLICTS -> {
+                    val freshConflicts = withContext(Dispatchers.IO) { service.conflicts().conflicts }
+                    synchronized(stateLock) {
+                        if (seqBefore >= lastCommittedSeq.getValue(topic)) {
+                            if (freshConflicts != cachedConflicts) {
+                                cachedConflicts = freshConflicts
+                                globalRevision++
+                                conflictsRev = globalRevision
+                                changed = true
+                            }
+                            lastCommittedSeq[topic] = seqBefore
+                        }
+                        if (topicSignalSeq.getValue(topic).get() == seqBefore) {
+                            dirtyTopics.remove(topic)
+                        } else {
+                            dirtyTopics.add(topic)
+                            stillDirty = true
+                        }
+                    }
+                }
+                KindleRealtimeTopic.AUTO -> return
             }
-        }
-
-        if (changed.isNotEmpty()) {
-            notifySubscribers(changed)
+            if (changed) {
+                notifySubscribers(EnumSet.of(topic))
+            }
+            if (stillDirty && hasSubscriberForAny(EnumSet.of(topic))) {
+                aggregatorWakeups.trySend(Unit)
+            }
         }
     }
 
     private fun activeSubscribedTopics(): EnumSet<KindleRealtimeTopic> {
         val out = EnumSet.noneOf(KindleRealtimeTopic::class.java)
         for (sub in subscribers) {
-            out.addAll(sub.snapshotTopics())
+            if (!sub.isDisconnected()) {
+                out.addAll(sub.snapshotTopics())
+            }
         }
         return out
     }
 
     private fun hasSubscriberForAny(topics: Set<KindleRealtimeTopic>): Boolean {
         for (sub in subscribers) {
+            if (sub.isDisconnected()) continue
             for (topic in topics) {
                 if (sub.isInterestedIn(topic)) return true
             }
@@ -519,6 +680,7 @@ class KindleRealtimeHub(
 
     private fun notifySubscribers(changedTopics: Set<KindleRealtimeTopic>) {
         for (sub in subscribers) {
+            if (sub.isDisconnected()) continue
             var match = false
             for (topic in changedTopics) {
                 if (sub.isInterestedIn(topic)) {
@@ -532,5 +694,7 @@ class KindleRealtimeHub(
 
     private companion object {
         const val AGGREGATOR_COALESCE_MS = 120L
+        const val AGGREGATOR_ERROR_BASE_DELAY_MS = 1_000L
+        const val AGGREGATOR_ERROR_MAX_DELAY_MS = 30_000L
     }
 }

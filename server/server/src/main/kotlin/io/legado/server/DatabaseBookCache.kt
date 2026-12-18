@@ -158,10 +158,11 @@ fun Database.importLocalBook(
         // 3~5. 目录 + 正文 + 缓存状态
         writeLocalBookCaches(db, bookId, parsed, now)
 
+        val imported = getBookshelf(db, sourceId, bookUrl)!!
         db.commit()
         recordKindleChange(KindleChangeSignal.PLAN_CHANGED)
         recordKindleChange(KindleChangeSignal.CACHE_STATE)
-        getBookshelf(db, sourceId, bookUrl)!!
+        imported
     } catch (e: Throwable) {
         db.rollback()
         throw e

@@ -6,6 +6,7 @@ import { AppHeader } from '../AppHeader'
 import { pageFromPath, pathForPage, type AppPage } from '../appRoutes'
 import { ConfigImportModal } from '../ConfigImportModal'
 import { ErrorBoundary } from '../ErrorBoundary'
+import { kindleRealtimeStore } from '../kindleRealtimeStore'
 import { parseBookVariables } from '../lib/bookVariables'
 import { Login } from '../Login'
 import type { OpenBook } from '../openBook'
@@ -87,6 +88,20 @@ export default function App() {
         if (getShelfSnapshot() !== null) setAuthenticated(true)
       })
       .finally(() => setReady(true))
+  }, [])
+
+  useEffect(() => {
+    return kindleRealtimeStore.onAuthError(() => {
+      void api.session()
+        .then(result => {
+          setAuthenticated(result.authenticated)
+          setCsrfToken(result.csrfToken ?? null)
+        })
+        .catch(() => {
+          setAuthenticated(false)
+          setCsrfToken(null)
+        })
+    })
   }, [])
 
   useEffect(() => {
