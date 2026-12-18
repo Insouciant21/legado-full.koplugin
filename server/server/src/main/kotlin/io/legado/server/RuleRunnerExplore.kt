@@ -297,10 +297,30 @@ private fun parseFlexChildStyle(obj: JsonObject?): FlexChildStyle? {
     )
 }
 
+private fun applyExploreKindDefaults(
+    infoMap: MutableMap<String, String>,
+    kinds: List<InternalExploreKind>,
+): Boolean {
+    var changed = false
+    kinds.forEach { kind ->
+        if (kind.type == "toggle" || kind.type == "select") {
+            val existing = infoMap[kind.title]
+            if (existing.isNullOrEmpty()) {
+                val fallback = kind.default ?: kind.chars?.firstOrNull() ?: ""
+                if (fallback.isNotEmpty()) {
+                    infoMap[kind.title] = fallback
+                    changed = true
+                }
+            }
+        }
+    }
+    return changed
+}
+
 /**
  * 构建前端发现分类视图：
  * - 在服务端结合 `infoMap` 求值 `viewName`（对齐 Android `ExploreAdapter.kt` 单引号字面量 / JS 表达式语义）；
- * - 补齐 `toggle` / `select` 的初始默认值到返回的 `infoMap`；
+ * - 补齐并持久化 `toggle` / `select` 的初始默认值到 `infoMap`（对齐 Android `ExploreAdapter.kt`）；
  * - 剥离原始 `url` / `action` / `viewName` 脚本，仅返回安全 [ExploreKindItem]。
  */
 fun RuleRunner.exploreKindsForUi(
@@ -325,18 +345,12 @@ fun RuleRunner.exploreKindsForUi(
         )
     }
 
-    val infoMap = database?.getExploreInfoMap(sourceId) ?: linkedMapOf()
-    val effectiveInfoMap = linkedMapOf<String, String>().apply {
-        putAll(infoMap)
-        kinds.forEach { kind ->
-            if (kind.type == "toggle" || kind.type == "select") {
-                val existing = this[kind.title]
-                if (existing.isNullOrEmpty()) {
-                    val fallback = kind.default ?: kind.chars?.firstOrNull() ?: ""
-                    if (fallback.isNotEmpty()) put(kind.title, fallback)
-                }
-            }
+    val effectiveInfoMap = exploreLockFor(sourceId).withLock {
+        val current = database?.getExploreInfoMap(sourceId) ?: linkedMapOf()
+        if (applyExploreKindDefaults(current, kinds)) {
+            database?.saveExploreInfoMap(sourceId, current)
         }
+        current.toMutableMap()
     }
 
     val execContext = sourceContext(source, sourceId).copy(
@@ -407,6 +421,7 @@ fun RuleRunner.exploreBooksByCategoryId(
         ?: throw IllegalArgumentException("该分类项没有可用的发现链接")
     val infoMap = database?.getExploreInfoMap(sourceId) ?: linkedMapOf()
     val beforeSnapshot = infoMap.toMap()
+    applyExploreKindDefaults(infoMap, kinds)
     val books = exploreBooks(sourceJson, url, safePage, infoMap)
     if (infoMap != beforeSnapshot) {
         database?.saveExploreInfoMap(sourceId, infoMap)
@@ -442,6 +457,7 @@ fun RuleRunner.executeExploreAction(
     val lock = exploreLockFor(sourceId)
     return lock.withLock {
         val infoMap = database?.getExploreInfoMap(sourceId) ?: linkedMapOf()
+        applyExploreKindDefaults(infoMap, kinds)
         // 仅在调用方未通过单字段 value 提交时，才按缺失键补充或合并传入的增量 map
         if (request.infoMap.isNotEmpty()) {
             infoMap.putAll(request.infoMap)

@@ -369,8 +369,8 @@ export default function ExplorePage({
         infoMap: textInputsPatch,
         isLongClick,
       })
-      if (activeSourceIdRef.current !== targetSourceId) return
-      if (resp.infoMap && seq === actionReqSeqRef.current) {
+      if (activeSourceIdRef.current !== targetSourceId || seq !== actionReqSeqRef.current) return
+      if (resp.infoMap) {
         setInfoMap(resp.infoMap)
         infoMapRef.current = resp.infoMap
       }
@@ -390,11 +390,11 @@ export default function ExplorePage({
           window.open(resp.openUrl, '_blank', 'noopener,noreferrer')
         }
       }
-      if (resp.refreshExplore && activeSourceIdRef.current === targetSourceId) {
+      if (resp.refreshExplore && activeSourceIdRef.current === targetSourceId && seq === actionReqSeqRef.current) {
         await loadCategories(targetSourceId, true)
       }
     } catch (err) {
-      if (activeSourceIdRef.current !== targetSourceId) return
+      if (activeSourceIdRef.current !== targetSourceId || seq !== actionReqSeqRef.current) return
       toast.error(err instanceof Error ? err.message : '操作执行失败')
     } finally {
       if (seq === actionReqSeqRef.current && activeSourceIdRef.current === targetSourceId) {

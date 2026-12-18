@@ -860,10 +860,8 @@ fun Database.listExploreSources(query: String? = null, group: String? = null): L
         params += pattern
     }
     val g = group?.trim()?.takeIf { it.isNotEmpty() }
-    val groupFilterToken = g?.takeUnless { it == SourceGroupFilter.UNGROUPED }
-    if (g == SourceGroupFilter.UNGROUPED) {
-        conditions += "(source_group is null or trim(source_group) = '')"
-    }
+    val wantUngrouped = g == SourceGroupFilter.UNGROUPED
+    val groupFilterToken = g?.takeUnless { wantUngrouped }
     val sql = """
         select id, name, source_url, source_group, enabled, is_js, updated_at, version, has_login,
                enabled_explore, has_explore, custom_order, book_source_type
@@ -877,12 +875,13 @@ fun Database.listExploreSources(query: String? = null, group: String? = null): L
             buildList {
                 while (rs.next()) {
                     val rawGroup = rs.getString(4)
-                    if (groupFilterToken != null) {
+                    if (wantUngrouped || groupFilterToken != null) {
                         val tokens = rawGroup?.split(',', '，', ';', '；')
                             ?.map { it.trim() }
                             ?.filter { it.isNotEmpty() }
                             .orEmpty()
-                        if (tokens.none { it.equals(groupFilterToken, ignoreCase = true) }) continue
+                        if (wantUngrouped && tokens.isNotEmpty()) continue
+                        if (groupFilterToken != null && tokens.none { it.equals(groupFilterToken, ignoreCase = true) }) continue
                     }
                     add(
                         SourceSummary(
