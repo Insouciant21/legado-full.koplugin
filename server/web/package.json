@@ -18,9 +18,6 @@
   },
   "dependencies": {
     "@astrojs/react": "^7.1.9",
-    "@mantine/core": "^8.3.18",
-    "@mantine/hooks": "^8.3.18",
-    "@mantine/notifications": "^8.3.18",
     "@vite-pwa/astro": "^2.0.2",
     "astro": "^7.4.12",
     "i18next": "^26.4.2",
