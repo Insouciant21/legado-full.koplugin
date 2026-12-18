@@ -178,7 +178,11 @@ export default function RssPage({ onManageRssSources }: Props) {
   ) => {
     const seq = ++articlesReqSeqRef.current
     setArticlesLoading(true)
+    setLoadingMore(false)
     setArticlesError('')
+    setCursor(null)
+    setHasMore(false)
+    setCapped(false)
     try {
       let resp = opts?.refresh || opts?.key
         ? await api.refreshRssArticles(sourceId, {
@@ -221,6 +225,9 @@ export default function RssPage({ onManageRssSources }: Props) {
     setSortsError('')
     setSortsResp(null)
     setActiveSort(null)
+    articlesReqSeqRef.current += 1
+    setArticlesLoading(false)
+    setLoadingMore(false)
     setArticles([])
     setCursor(null)
     setHasMore(false)
@@ -312,14 +319,17 @@ export default function RssPage({ onManageRssSources }: Props) {
   }, [])
 
   const syncReadStateAfterHistoryChange = useCallback(() => {
-    if (activeSource && activeSort) {
-      void api.rssArticles(activeSource.id, activeSort.name).then(resp => {
-        if (activeSourceIdRef.current === activeSource.id && activeSortNameRef.current === activeSort.name) {
-          setArticles(resp.articles)
-        }
-      }).catch(() => undefined)
-    }
-  }, [activeSort, activeSource])
+    const currentSourceId = activeSourceIdRef.current
+    if (!currentSourceId) return
+    void api.rssHistory().then(records => {
+      if (activeSourceIdRef.current !== currentSourceId) return
+      const readLinks = new Set(records.map(r => r.record))
+      setArticles(prev => prev.map(item => {
+        const nextRead = readLinks.has(item.link)
+        return item.read === nextRead ? item : { ...item, read: nextRead }
+      }))
+    }).catch(() => undefined)
+  }, [])
 
   const articleStyle = activeSource?.articleStyle ?? 0
   const readingArticle = readingIndex !== null ? articles[readingIndex] ?? null : null

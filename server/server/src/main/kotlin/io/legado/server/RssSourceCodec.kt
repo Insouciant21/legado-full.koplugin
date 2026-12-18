@@ -156,6 +156,18 @@ object RssSourceCodec {
     fun extractStringField(payload: String, key: String): String? =
         runCatching { json.parseToJsonElement(payload) as? JsonObject }.getOrNull()?.str(key)
 
+    fun extractBooleanField(payload: String, key: String): Boolean? {
+        val elem = runCatching { json.parseToJsonElement(payload) as? JsonObject }.getOrNull()?.get(key)
+        val prim = elem as? JsonPrimitive ?: return null
+        return prim.booleanOrNull ?: prim.contentOrNull?.trim()?.lowercase()?.let {
+            when (it) {
+                "true", "1" -> true
+                "false", "0" -> false
+                else -> null
+            }
+        }
+    }
+
     private fun JsonObject.str(key: String): String? = (this[key] as? JsonPrimitive)?.contentOrNull
     private fun JsonObject.bool(key: String): Boolean? = (this[key] as? JsonPrimitive)?.booleanOrNull
     private fun JsonObject.intVal(key: String): Int? = (this[key] as? JsonPrimitive)?.intOrNull

@@ -171,7 +171,7 @@ fun Database.saveRssSource(
         db.prepareStatement("select id, source_url, version from rss_source where id = ?").use { st ->
             st.setString(1, existingId)
             st.executeQuery().use { rs -> if (rs.next()) Triple(rs.getString(1), rs.getString(2), rs.getLong(3)) else null }
-        }
+        } ?: throw NoSuchElementException("订阅源不存在或已重命名，请刷新后重试")
     } else {
         db.prepareStatement("select id, source_url, version from rss_source where source_url = ?").use { st ->
             st.setString(1, parsed.sourceUrl)
@@ -191,8 +191,10 @@ fun Database.saveRssSource(
         }
         require(!conflict) { "目标 sourceUrl 已存在订阅源" }
 
-        // 迁移关联业务数据的 origin 与派生 ID
+        // 迁移关联业务数据的 origin 与派生 ID，并使新旧 sourceUrl 的内存 KV 缓存失效
         migrateRssOrigin(db, oldOrigin, parsed.sourceUrl)
+        recordSourceKvInvalidation(SourceStateKind.RSS, oldOrigin)
+        recordSourceKvInvalidation(SourceStateKind.RSS, parsed.sourceUrl)
         db.prepareStatement("delete from rss_source where id = ?").use { st ->
             st.setString(1, targetRow.first)
             st.executeUpdate()
@@ -414,10 +416,12 @@ fun Database.deleteRssSources(ids: List<String>): Int = writeTransaction { db ->
         origins.forEachIndexed { idx, o -> st.setString(idx + 1, o) }
         st.executeUpdate()
     }
-    db.prepareStatement("delete from rss_source where id in ($placeholders)").use { st ->
+    val deletedCount = db.prepareStatement("delete from rss_source where id in ($placeholders)").use { st ->
         ids.forEachIndexed { idx, id -> st.setString(idx + 1, id) }
         st.executeUpdate()
     }
+    origins.forEach { origin -> recordSourceKvInvalidation(SourceStateKind.RSS, origin) }
+    deletedCount
 }
 
 fun Database.batchMutateRssSources(req: RssBatchSourcesRequest): RssBatchSourcesResponse {
@@ -812,10 +816,63 @@ fun Database.listRssArticles(origin: String, sort: String, limit: Int = 200): Li
     }
 }
 
+fun Database.listRssArticlesByLinks(origin: String, sort: String, links: List<String>): List<RssArticleSummary> = connect { db ->
+    if (links.isEmpty()) return@connect emptyList()
+    val byLink = LinkedHashMap<String, RssArticleSummary>(links.size)
+    links.distinct().chunked(200).forEach { chunk ->
+        val placeholders = chunk.joinToString(",") { "?" }
+        db.prepareStatement(
+            """select t1.id, t1.origin, t1.link, t1.sort, t1.title, t1.article_order, t1.pub_date,
+                      t1.description, t1.image, t1.group_name,
+                      case when t2.record is not null then 1 else 0 end as is_read,
+                      t1.variable, t1.article_type, t1.dur_pos
+               from rss_article t1
+               left join rss_read_record t2 on t1.link = t2.record
+               where t1.origin = ? and t1.sort = ? and t1.link in ($placeholders)""",
+        ).use { st ->
+            st.setString(1, origin)
+            st.setString(2, sort)
+            chunk.forEachIndexed { idx, link -> st.setString(idx + 3, link) }
+            st.executeQuery().use { rs ->
+                while (rs.next()) {
+                    val item = RssArticleSummary(
+                        id = rs.getString(1),
+                        origin = rs.getString(2),
+                        link = rs.getString(3),
+                        sort = rs.getString(4),
+                        title = rs.getString(5),
+                        order = rs.getLong(6),
+                        pubDate = rs.getString(7),
+                        description = rs.getString(8),
+                        image = rs.getString(9),
+                        group = rs.getString(10),
+                        read = rs.getInt(11) == 1,
+                        variable = rs.getString(12),
+                        type = rs.getInt(13),
+                        durPos = rs.getInt(14),
+                    )
+                    byLink[item.link] = item
+                }
+            }
+        }
+    }
+    links.mapNotNull { byLink[it] }
+}
+
+fun Database.getRssArticleRawBody(origin: String, articleId: String): Pair<String?, String?> = connect { db ->
+    db.prepareStatement("select description, content from rss_article where origin = ? and id = ?").use { st ->
+        st.setString(1, origin)
+        st.setString(2, articleId)
+        st.executeQuery().use { rs ->
+            if (rs.next()) rs.getString(1) to rs.getString(2) else null to null
+        }
+    }
+}
+
 fun Database.getRssArticleById(origin: String, articleId: String): RssArticleSummary? = connect { db ->
     db.prepareStatement(
         """select t1.id, t1.origin, t1.link, t1.sort, t1.title, t1.article_order, t1.pub_date,
-                  t1.description, t1.content, t1.image, t1.group_name,
+                  t1.description, t1.image, t1.group_name,
                   case when t2.record is not null then 1 else 0 end as is_read,
                   t1.variable, t1.article_type, t1.dur_pos
            from rss_article t1
@@ -834,13 +891,13 @@ fun Database.getRssArticleById(origin: String, articleId: String): RssArticleSum
                 title = rs.getString(5),
                 order = rs.getLong(6),
                 pubDate = rs.getString(7),
-                description = rs.getString(8) ?: rs.getString(9),
-                image = rs.getString(10),
-                group = rs.getString(11),
-                read = rs.getInt(12) == 1,
-                variable = rs.getString(13),
-                type = rs.getInt(14),
-                durPos = rs.getInt(15),
+                description = rs.getString(8),
+                image = rs.getString(9),
+                group = rs.getString(10),
+                read = rs.getInt(11) == 1,
+                variable = rs.getString(12),
+                type = rs.getInt(13),
+                durPos = rs.getInt(14),
             )
         }
     }
@@ -974,53 +1031,61 @@ private fun trimRssArticlesForSource(
         st.setLong(2, idleCutoff)
         st.executeUpdate()
     }
-    val total = db.prepareStatement("select count(*) from rss_article where origin = ?").use { st ->
+    fun countTotal(): Int = db.prepareStatement("select count(*) from rss_article where origin = ?").use { st ->
         st.setString(1, origin)
         st.executeQuery().use { rs -> if (rs.next()) rs.getInt(1) else 0 }
     }
+
+    var total = countTotal()
     if (total <= RSS_MAX_ARTICLES_PER_SOURCE) return false
-    val excess = total - RSS_MAX_ARTICLES_PER_SOURCE
-    // 若存在活动分页游标，保护当前游标之后的头部/尾部锚点，其余按最旧更新删除
-    val sql = if (activePinnedMinOrder != null) {
-        """delete from rss_article where rowid in (
-               select rowid from rss_article
-               where origin = ? and article_order < ?
-               order by updated_at asc, article_order asc
-               limit ?
-           )"""
-    } else {
-        """delete from rss_article where rowid in (
-               select rowid from rss_article
-               where origin = ?
-               order by updated_at asc, article_order asc
-               limit ?
-           )"""
-    }
-    db.prepareStatement(sql).use { st ->
-        st.setString(1, origin)
-        if (activePinnedMinOrder != null) {
+
+    if (activePinnedMinOrder != null) {
+        val excess = total - RSS_MAX_ARTICLES_PER_SOURCE
+        db.prepareStatement(
+            """delete from rss_article where rowid in (
+                   select rowid from rss_article
+                   where origin = ? and article_order < ?
+                   order by updated_at asc, article_order asc
+                   limit ?
+               )""",
+        ).use { st ->
+            st.setString(1, origin)
             st.setLong(2, activePinnedMinOrder)
             st.setInt(3, excess)
-        } else {
-            st.setInt(2, excess)
+            st.executeUpdate()
         }
-        st.executeUpdate()
+        total = countTotal()
+    }
+    if (total > RSS_MAX_ARTICLES_PER_SOURCE) {
+        val remainingExcess = total - RSS_MAX_ARTICLES_PER_SOURCE
+        db.prepareStatement(
+            """delete from rss_article where rowid in (
+                   select rowid from rss_article
+                   where origin = ?
+                   order by updated_at asc, rowid asc
+                   limit ?
+               )""",
+        ).use { st ->
+            st.setString(1, origin)
+            st.setInt(2, remainingExcess)
+            st.executeUpdate()
+        }
     }
     return true
 }
 
-fun Database.saveRssArticleContent(origin: String, link: String, sort: String, description: String) = writeTransaction { db ->
-    db.prepareStatement("update rss_article set description = ?, updated_at = ? where origin = ? and link = ? and sort = ?").use { st ->
-        st.setString(1, description)
+fun Database.saveRssArticleContent(origin: String, link: String, sort: String, content: String) = writeTransaction { db ->
+    db.prepareStatement("update rss_article set content = ?, updated_at = ? where origin = ? and link = ? and sort = ?").use { st ->
+        st.setString(1, content)
         st.setLong(2, System.currentTimeMillis())
         st.setString(3, origin)
         st.setString(4, link)
         st.setString(5, sort)
         st.executeUpdate()
     }
-    // 对齐 Android：正文提取结果同步回写同名收藏快照
-    db.prepareStatement("update rss_star set description = ? where origin = ? and link = ?").use { st ->
-        st.setString(1, description)
+    // 正文提取结果单独保存到 content 列，不覆盖摘要 description
+    db.prepareStatement("update rss_star set content = ? where origin = ? and link = ?").use { st ->
+        st.setString(1, content)
         st.setString(2, origin)
         st.setString(3, link)
         st.executeUpdate()
@@ -1195,6 +1260,10 @@ fun Database.listRssStars(group: String? = null, sourceId: String? = null, limit
         } ?: return@connect emptyList()
     }
     val groupFilter = group?.trim()?.takeIf { it.isNotEmpty() }
+    db.queryRssStars(groupFilter, originFilter, limit.coerceIn(1, 2000))
+}
+
+private fun Connection.queryRssStars(groupFilter: String?, originFilter: String?, limit: Int?): List<RssStarRecord> {
     val sql = buildString {
         append(
             """select st.id, st.origin, src.id, src.source_name, st.link, st.sort, st.title, st.star_time,
@@ -1207,13 +1276,14 @@ fun Database.listRssStars(group: String? = null, sourceId: String? = null, limit
         if (groupFilter != null) clauses += "st.group_name = ?"
         if (originFilter != null) clauses += "st.origin = ?"
         if (clauses.isNotEmpty()) append(" where ").append(clauses.joinToString(" and "))
-        append(" order by st.star_time desc limit ?")
+        append(" order by st.star_time desc, st.id asc")
+        if (limit != null) append(" limit ?")
     }
-    db.prepareStatement(sql).use { st ->
+    return prepareStatement(sql).use { st ->
         var idx = 1
         if (groupFilter != null) st.setString(idx++, groupFilter)
         if (originFilter != null) st.setString(idx++, originFilter)
-        st.setInt(idx, limit.coerceIn(1, 2000))
+        if (limit != null) st.setInt(idx, limit)
         st.executeQuery().use { rs -> buildList { while (rs.next()) add(rs.toRssStarRecord()) } }
     }
 }
@@ -1240,15 +1310,25 @@ fun Database.upsertRssStarFromArticle(
     val starId = RssSourceCodec.stableStarId(origin, article.link)
     val finalTitle = title?.trim()?.takeIf { it.isNotEmpty() } ?: article.title
     val finalGroup = group?.trim()?.takeIf { it.isNotEmpty() } ?: article.group.ifBlank { "默认分组" }
+    val (storedDesc, storedContent) = db.prepareStatement(
+        "select description, content from rss_article where origin = ? and id = ?",
+    ).use { st ->
+        st.setString(1, origin)
+        st.setString(2, article.id)
+        st.executeQuery().use { rs ->
+            if (rs.next()) rs.getString(1) to rs.getString(2) else article.description to null
+        }
+    }
     db.prepareStatement(
         """insert into rss_star(
                id, origin, link, sort, title, star_time, pub_date, description,
                content, image, group_name, variable, article_type, dur_pos
-           ) values(?, ?, ?, ?, ?, ?, ?, ?, null, ?, ?, ?, ?, ?)
+           ) values(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
            on conflict(origin, link) do update set
                title = excluded.title,
                group_name = excluded.group_name,
                description = coalesce(excluded.description, rss_star.description),
+               content = coalesce(excluded.content, rss_star.content),
                image = coalesce(excluded.image, rss_star.image),
                variable = coalesce(excluded.variable, rss_star.variable),
                star_time = excluded.star_time""",
@@ -1260,12 +1340,13 @@ fun Database.upsertRssStarFromArticle(
         st.setString(5, finalTitle)
         st.setLong(6, now)
         st.setString(7, article.pubDate)
-        st.setString(8, article.description)
-        st.setString(9, article.image)
-        st.setString(10, finalGroup)
-        st.setString(11, article.variable)
-        st.setInt(12, article.type)
-        st.setInt(13, article.durPos)
+        st.setString(8, storedDesc)
+        st.setString(9, storedContent)
+        st.setString(10, article.image)
+        st.setString(11, finalGroup)
+        st.setString(12, article.variable)
+        st.setInt(13, article.type)
+        st.setInt(14, article.durPos)
         st.executeUpdate()
     }
     db.prepareStatement(
@@ -1383,7 +1464,9 @@ fun Database.importRssStars(entries: List<RssStarImportEntry>): Int {
     }
 }
 
-fun Database.exportRssStars(): List<RssStarRecord> = listRssStars(limit = 5000)
+fun Database.exportRssStars(): List<RssStarRecord> = connect { db ->
+    db.queryRssStars(groupFilter = null, originFilter = null, limit = null)
+}
 
 // ------------------------------------------------------------------
 // RSS 图片缓存元数据（rss_image_cache）

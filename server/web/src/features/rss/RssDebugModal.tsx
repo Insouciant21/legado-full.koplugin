@@ -27,35 +27,59 @@ export function RssDebugModal({ sourceId, sourceName, initialKey = '', onClose }
   const [error, setError] = useState('')
   const esRef = useRef<EventSource | null>(null)
   const runIdRef = useRef<string | null>(null)
+  const reqSeqRef = useRef(0)
+  const mountedRef = useRef(true)
 
   const stopStream = (cancelRemote = false) => {
+    reqSeqRef.current += 1
     esRef.current?.close()
     esRef.current = null
     if (cancelRemote && runIdRef.current) {
-      void api.cancelRssDebug(runIdRef.current).catch(() => undefined)
+      const targetRunId = runIdRef.current
+      runIdRef.current = null
+      void api.cancelRssDebug(targetRunId).catch(() => undefined)
     }
-    setRunning(false)
+    if (mountedRef.current) {
+      setRunning(false)
+    }
   }
 
   useEffect(() => {
+    mountedRef.current = true
     return () => {
+      mountedRef.current = false
+      reqSeqRef.current += 1
       esRef.current?.close()
       esRef.current = null
+      if (runIdRef.current) {
+        const targetRunId = runIdRef.current
+        runIdRef.current = null
+        void api.cancelRssDebug(targetRunId).catch(() => undefined)
+      }
     }
   }, [])
 
   const startDebug = async () => {
     stopStream(true)
+    const seq = ++reqSeqRef.current
     setEvents([])
     setError('')
     setRunning(true)
     try {
       const resp = await api.startRssDebug(sourceId, key.trim())
+      if (!mountedRef.current || seq !== reqSeqRef.current) {
+        void api.cancelRssDebug(resp.runId).catch(() => undefined)
+        return
+      }
       setRunId(resp.runId)
       runIdRef.current = resp.runId
       const es = new EventSource(api.rssDebugEventsUrl(resp.runId), { withCredentials: true })
       esRef.current = es
       es.addEventListener('debug', ev => {
+        if (!mountedRef.current || seq !== reqSeqRef.current) {
+          es.close()
+          return
+        }
         try {
           const parsed = JSON.parse((ev as MessageEvent<string>).data) as RssDebugEvent
           setEvents(prev => (prev.some(item => item.seq === parsed.seq) ? prev : [...prev, parsed]))
@@ -71,15 +95,16 @@ export function RssDebugModal({ sourceId, sourceName, initialKey = '', onClose }
       es.onerror = () => {
         es.close()
         if (esRef.current === es) esRef.current = null
-        setRunning(false)
+        if (mountedRef.current && seq === reqSeqRef.current) setRunning(false)
       }
     } catch (err) {
+      if (!mountedRef.current || seq !== reqSeqRef.current) return
       setRunning(false)
       setError(err instanceof Error ? err.message : '启动调试失败')
     }
   }
 
-  const lastWithArticles = [...events].reverse().find(e => e.previewArticles.length > 0)
+  const lastWithArticles = [...events].reverse().find(e => (e.previewArticles?.length ?? 0) > 0)
   const previewArticles: RssArticleSummary[] = lastWithArticles?.previewArticles ?? []
   const lastContentSrc = [...events].reverse().find(e => e.contentSrc)?.contentSrc ?? null
   const lastListSrc = [...events].reverse().find(e => e.listSrc)?.listSrc ?? null

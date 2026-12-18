@@ -161,7 +161,7 @@ class RssImageCache(
             // 仅向同域/原域发来源头与 RSS Cookie，避免跨主机重定向泄漏凭据
             val sameHostAsSource = originHost != null && (host.equals(originHost, true) || host.endsWith(".$originHost", true))
             if (sourceObj != null && sameHostAsSource) {
-                runner.parseSourceHeaders(sourceObj, handle.sourceUrl, SourceStateKind.RSS).forEach { (k, v) ->
+                runner.parseSourceHeaders(sourceObj, handle.sourceUrl, SourceStateKind.RSS, hasLoginHeader = false).forEach { (k, v) ->
                     if (!k.equals("Referer", ignoreCase = true) && v.isNotBlank()) {
                         reqBuilder.header(k, v)
                     }

@@ -15,6 +15,7 @@ import { SourceGroupManagerModal } from '../../SourceGroupManagerModal'
 import { SourceLoginModal } from '../../SourceLoginModal'
 import { toast } from '../../Toast'
 import {
+  M3Alert,
   M3Button,
   M3Checkbox,
   M3Chip,
@@ -44,6 +45,8 @@ export default function RssSourcesPanel({ selectedId, onSelectId }: Props) {
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all')
   const [activeId, setActiveId] = useState<string | null>(selectedId ?? null)
   const [activeDetail, setActiveDetail] = useState<RssSourceDetail | null>(null)
+  const [detailLoading, setDetailLoading] = useState(false)
+  const [detailError, setDetailError] = useState('')
   const [isCreating, setIsCreating] = useState(false)
   const [editorDirty, setEditorDirty] = useState(false)
   const [listCollapsed, setListCollapsed] = useState(false)
@@ -58,6 +61,8 @@ export default function RssSourcesPanel({ selectedId, onSelectId }: Props) {
   const [loginSource, setLoginSource] = useState<RssSourceSummary | null>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
   const detailReqSeqRef = useRef(0)
+  const editorDirtyRef = useRef(false)
+  editorDirtyRef.current = editorDirty
 
   const loadList = useCallback(async (keepId?: string | null) => {
     setLoading(true)
@@ -82,25 +87,37 @@ export default function RssSourcesPanel({ selectedId, onSelectId }: Props) {
 
   const loadDetail = useCallback(async (id: string) => {
     const seq = ++detailReqSeqRef.current
+    setDetailLoading(true)
+    setDetailError('')
     try {
       const detail = await api.rssSource(id)
       if (seq !== detailReqSeqRef.current) return
       setActiveDetail(detail)
     } catch (err) {
       if (seq !== detailReqSeqRef.current) return
-      toast.error(err instanceof Error ? err.message : '读取订阅源详情失败')
+      setActiveDetail(null)
+      setDetailError(err instanceof Error ? err.message : '读取订阅源详情失败')
+    } finally {
+      if (seq === detailReqSeqRef.current) setDetailLoading(false)
     }
   }, [])
 
   useEffect(() => {
     if (isCreating) {
+      detailReqSeqRef.current += 1
       setActiveDetail(null)
+      setDetailLoading(false)
+      setDetailError('')
       return
     }
     if (!activeId) {
+      detailReqSeqRef.current += 1
       setActiveDetail(null)
+      setDetailLoading(false)
+      setDetailError('')
       return
     }
+    setActiveDetail(null)
     void loadDetail(activeId)
   }, [activeId, isCreating, loadDetail])
 
@@ -131,18 +148,26 @@ export default function RssSourcesPanel({ selectedId, onSelectId }: Props) {
   }, [groupFilter, query, sources, statusFilter])
 
   const selectItem = (item: RssSourceSummary) => {
+    if (item.id === activeId && !isCreating) return
     if (editorDirty && !window.confirm('当前编辑尚未保存，确定切换订阅源吗？')) return
+    setEditorDirty(false)
     setIsCreating(false)
+    setActiveDetail(null)
+    setDetailError('')
     setActiveId(item.id)
     onSelectId?.(item.id)
   }
 
   const handleToggleEnabled = async (item: RssSourceSummary, enabled: boolean) => {
+    if (editorDirtyRef.current && activeId === item.id) {
+      toast.warning('当前正在编辑该订阅源，请先保存或放弃更改后再切换启停')
+      return
+    }
     setTogglingIds(prev => new Set(prev).add(item.id))
     try {
       const updated = await api.toggleRssSourceEnabled(item.id, enabled)
       setSources(prev => prev.map(s => (s.id === item.id ? { ...s, enabled: updated.enabled, version: updated.version } : s)))
-      if (activeDetail?.id === item.id) {
+      if (activeDetail?.id === item.id && !editorDirtyRef.current) {
         setActiveDetail(updated)
       }
       toast.success(`${item.sourceName} 已${enabled ? '启用' : '禁用'}`)
@@ -230,8 +255,13 @@ export default function RssSourcesPanel({ selectedId, onSelectId }: Props) {
               variant="filled"
               icon={<Icon name="plus" size={14} />}
               onClick={() => {
+                if (editorDirty && !window.confirm('当前编辑尚未保存，确定新建订阅源吗？')) return
+                detailReqSeqRef.current += 1
+                setEditorDirty(false)
                 setIsCreating(true)
                 setActiveId(null)
+                setActiveDetail(null)
+                setDetailError('')
               }}
             >
               新建
@@ -417,20 +447,25 @@ export default function RssSourcesPanel({ selectedId, onSelectId }: Props) {
       </section>
 
       <section className="m3-sources-editor-pane">
-        {editorOpen ? (
+        {isCreating ? (
           <RssSourceEditor
-            detail={activeDetail}
-            creating={isCreating}
+            detail={null}
+            creating
             listCollapsed={listCollapsed}
             onToggleList={() => setListCollapsed(prev => !prev)}
             onBack={() => {
+              detailReqSeqRef.current += 1
+              setEditorDirty(false)
               setIsCreating(false)
               setActiveId(null)
               setActiveDetail(null)
+              setDetailError('')
               onSelectId?.(null)
             }}
             onDirtyChange={setEditorDirty}
             onSaved={saved => {
+              detailReqSeqRef.current += 1
+              setEditorDirty(false)
               setIsCreating(false)
               setActiveDetail(saved)
               setActiveId(saved.id)
@@ -438,6 +473,8 @@ export default function RssSourcesPanel({ selectedId, onSelectId }: Props) {
               void loadList(saved.id)
             }}
             onDeleted={() => {
+              detailReqSeqRef.current += 1
+              setEditorDirty(false)
               setIsCreating(false)
               setActiveId(null)
               setActiveDetail(null)
@@ -446,6 +483,77 @@ export default function RssSourcesPanel({ selectedId, onSelectId }: Props) {
             }}
             onRefreshOrder={() => void loadList(activeId)}
           />
+        ) : activeId ? (
+          detailLoading ? (
+            <div className="m3-empty-state m3-sources-empty">
+              <div className="m3-row" style={{ gap: 10 }}>
+                <M3Spinner size={20} />
+                <span className="m3-body-sm m3-muted">正在加载订阅源详情…</span>
+              </div>
+            </div>
+          ) : detailError ? (
+            <M3Alert tone="error" icon={<Icon name="alert" size={18} />}>
+              <div className="m3-stack" style={{ gap: 8 }}>
+                <span>{detailError}</span>
+                <div className="m3-row" style={{ gap: 8 }}>
+                  <M3Button size="xs" variant="tonal" onClick={() => void loadDetail(activeId)}>
+                    重试
+                  </M3Button>
+                  <M3Button
+                    size="xs"
+                    variant="outlined"
+                    tone="neutral"
+                    onClick={() => {
+                      detailReqSeqRef.current += 1
+                      setEditorDirty(false)
+                      setActiveId(null)
+                      setActiveDetail(null)
+                      setDetailError('')
+                      onSelectId?.(null)
+                    }}
+                  >
+                    返回列表
+                  </M3Button>
+                </div>
+              </div>
+            </M3Alert>
+          ) : activeDetail && activeDetail.id === activeId ? (
+            <RssSourceEditor
+              detail={activeDetail}
+              creating={false}
+              listCollapsed={listCollapsed}
+              onToggleList={() => setListCollapsed(prev => !prev)}
+              onBack={() => {
+                detailReqSeqRef.current += 1
+                setEditorDirty(false)
+                setIsCreating(false)
+                setActiveId(null)
+                setActiveDetail(null)
+                setDetailError('')
+                onSelectId?.(null)
+              }}
+              onDirtyChange={setEditorDirty}
+              onSaved={saved => {
+                detailReqSeqRef.current += 1
+                setEditorDirty(false)
+                setIsCreating(false)
+                setActiveDetail(saved)
+                setActiveId(saved.id)
+                onSelectId?.(saved.id)
+                void loadList(saved.id)
+              }}
+              onDeleted={() => {
+                detailReqSeqRef.current += 1
+                setEditorDirty(false)
+                setIsCreating(false)
+                setActiveId(null)
+                setActiveDetail(null)
+                onSelectId?.(null)
+                void loadList(null)
+              }}
+              onRefreshOrder={() => void loadList(activeId)}
+            />
+          ) : null
         ) : (
           <M3EmptyState
             className="m3-sources-empty"

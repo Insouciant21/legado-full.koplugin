@@ -327,7 +327,10 @@ fun Database.deleteSource(id: String): Boolean = writeTransaction { db ->
     db.prepareStatement("delete from source_explore_cache where source_id = ?").use { it.setString(1, id); it.executeUpdate() }
     db.prepareStatement("delete from source_explore_state where source_id = ?").use { it.setString(1, id); it.executeUpdate() }
     val deleted = db.prepareStatement("delete from source where id = ?").use { it.setString(1, id); it.executeUpdate() == 1 }
-    if (deleted) recordKindleChange(KindleChangeSignal.PLAN_CHANGED)
+    if (deleted) {
+        recordSourceKvInvalidation(SourceStateKind.BOOK, id)
+        recordKindleChange(KindleChangeSignal.PLAN_CHANGED)
+    }
     deleted
 }
 
@@ -392,6 +395,7 @@ fun Database.batchUpdateSources(ids: List<String>, action: String, group: String
                             chunk.forEachIndexed { i, id -> stmt.setString(i + 1, id) }
                             stmt.executeUpdate()
                         }
+                        chunk.forEach { id -> recordSourceKvInvalidation(SourceStateKind.BOOK, id) }
                     }
                     else -> throw IllegalArgumentException("不支持的批量操作: $action")
                 }
@@ -793,10 +797,12 @@ private fun Database.sourceCookieHost(url: String): String =
 
 fun Database.clearSourceLoginState(sourceId: String, kind: SourceStateKind = SourceStateKind.BOOK): Boolean = write { db ->
     val (table, col) = loginStateTable(kind)
-    db.prepareStatement("delete from $table where $col = ?").use { stmt ->
+    val removed = db.prepareStatement("delete from $table where $col = ?").use { stmt ->
         stmt.setString(1, sourceId)
         stmt.executeUpdate() > 0
     }
+    if (removed) recordSourceKvInvalidation(kind, sourceId)
+    removed
 }
 
 fun Database.parseCookieString(cookieStr: String): Map<String, String> {

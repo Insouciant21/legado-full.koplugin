@@ -107,7 +107,8 @@ export function RssSourceEditor({
     setDirty(false)
     setValidationMsg(null)
     onDirtyChange?.(false)
-  }, [detail?.id, detail?.version, creating, initialJson, onDirtyChange])
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [detail?.id, detail?.version, creating])
 
   const parsedObj = useMemo(() => parseObject(jsonText), [jsonText])
 
