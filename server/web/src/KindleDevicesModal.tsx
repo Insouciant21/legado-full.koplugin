@@ -1,16 +1,17 @@
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import {
   api,
-  KindleAutoPublishBlocker,
-  KindleAutoPublishStatus,
-  KindleDevice,
-  KindleDraftResponse,
-  KindlePairingCode,
-  KindleProgressConflict,
-  KindleProgressPosition,
-  KindlePublication,
+  type KindleAutoPublishBlocker,
+  type KindleAutoPublishStatus,
+  type KindleDevice,
+  type KindlePairingCode,
+  type KindleProgressConflict,
+  type KindleProgressPosition,
+  type KindlePublication,
+  type KindleRealtimeTopic,
 } from './api'
 import { Icon } from './icons'
+import { useKindleRealtime } from './kindleRealtimeStore'
 import {
   M3Alert,
   M3Button,
@@ -110,14 +111,17 @@ function publishRequestId(): string {
 }
 
 export function KindleDevicesModal({ onClose, mode = 'modal' }: Props) {
-  const [devices, setDevices] = useState<KindleDevice[]>([])
-  const [conflicts, setConflicts] = useState<KindleProgressConflict[]>([])
-  const [devicesLoading, setDevicesLoading] = useState(true)
-  const [conflictsLoading, setConflictsLoading] = useState(true)
-  const [draft, setDraft] = useState<KindleDraftResponse | null>(null)
-  const [draftLoading, setDraftLoading] = useState(true)
-  const [autoStatus, setAutoStatus] = useState<KindleAutoPublishStatus | null>(null)
-  const [autoStatusLoading, setAutoStatusLoading] = useState(true)
+  const {
+    devices,
+    conflicts,
+    draft,
+    autoStatus,
+    loaded,
+    connected,
+    error: realtimeError,
+    refresh,
+  } = useKindleRealtime()
+  const [manualRefreshing, setManualRefreshing] = useState(false)
   const [autoRetrying, setAutoRetrying] = useState(false)
   const [publishing, setPublishing] = useState(false)
   const [lastPublication, setLastPublication] = useState<KindlePublication | null>(null)
@@ -127,59 +131,19 @@ export function KindleDevicesModal({ onClose, mode = 'modal' }: Props) {
   const [copiedCode, setCopiedCode] = useState(false)
   const [activeTab, setActiveTab] = useState<KindleTab>('devices')
 
-  const loadDevices = (silent = false) => {
-    if (!silent) setDevicesLoading(true)
-    return api.kindleDevices()
-      .then(result => setDevices(result.devices))
-      .catch(err => { if (!silent) setError(err instanceof Error ? err.message : '读取 Kindle 设备失败') })
-      .finally(() => { if (!silent) setDevicesLoading(false) })
-  }
-
-  const loadDraft = (silent = false) => {
-    if (!silent) setDraftLoading(true)
-    return api.kindleDraft()
-      .then(setDraft)
-      .catch(err => { if (!silent) setError(err instanceof Error ? err.message : '读取待上架书架失败') })
-      .finally(() => { if (!silent) setDraftLoading(false) })
-  }
-
-  const loadAutoStatus = (silent = false) => {
-    if (!silent) setAutoStatusLoading(true)
-    return api.kindleAutoPublishStatus()
-      .then(setAutoStatus)
-      .catch(err => { if (!silent) setError(err instanceof Error ? err.message : '读取自动上架状态失败') })
-      .finally(() => { if (!silent) setAutoStatusLoading(false) })
-  }
-
-  const loadConflicts = (silent = false) => {
-    if (!silent) setConflictsLoading(true)
-    return api.kindleProgressConflicts()
-      .then(result => setConflicts(result.conflicts))
-      .catch(err => { if (!silent) setError(err instanceof Error ? err.message : '读取阅读进度冲突失败') })
-      .finally(() => { if (!silent) setConflictsLoading(false) })
-  }
-
-  useEffect(() => {
-    void loadDevices()
-    void loadDraft()
-    void loadAutoStatus()
-    void loadConflicts()
-    const autoStatusTimer = window.setInterval(() => void loadAutoStatus(true), 5_000)
-    const draftTimer = window.setInterval(() => void loadDraft(true), 10_000)
-    const conflictTimer = window.setInterval(() => void loadConflicts(true), 10_000)
-    return () => {
-      window.clearInterval(autoStatusTimer)
-      window.clearInterval(draftTimer)
-      window.clearInterval(conflictTimer)
-    }
-  }, [])
+  const devicesLoading = !loaded.devices
+  const conflictsLoading = !loaded.conflicts
+  const draftLoading = !loaded.draft
+  const autoStatusLoading = !loaded.auto
 
   const activeDevices = devices.filter(item => !item.revoked_at)
-  const activeLoading = activeTab === 'devices'
-    ? devicesLoading
-    : activeTab === 'sync'
-      ? conflictsLoading
-      : draftLoading || autoStatusLoading
+  const activeLoading = manualRefreshing || (
+    activeTab === 'devices'
+      ? devicesLoading
+      : activeTab === 'sync'
+        ? conflictsLoading
+        : draftLoading || autoStatusLoading
+  )
 
   const createCode = async () => {
     setBusy('pair')
@@ -199,7 +163,7 @@ export function KindleDevicesModal({ onClose, mode = 'modal' }: Props) {
     setError('')
     try {
       await api.revokeKindleDevice(device.device_id)
-      await loadDevices()
+      if (!connected) await refresh(['devices'])
     } catch (err) {
       setError(err instanceof Error ? err.message : '撤销设备失败')
     } finally {
@@ -213,7 +177,7 @@ export function KindleDevicesModal({ onClose, mode = 'modal' }: Props) {
     setError('')
     try {
       await api.deleteKindleDevice(device.device_id)
-      await loadDevices()
+      if (!connected) await refresh(['devices'])
     } catch (err) {
       setError(err instanceof Error ? err.message : '删除设备失败')
     } finally {
@@ -221,11 +185,19 @@ export function KindleDevicesModal({ onClose, mode = 'modal' }: Props) {
     }
   }
 
-  const refreshActiveTab = () => {
+  const refreshActiveTab = async () => {
     setError('')
-    if (activeTab === 'devices') void loadDevices()
-    else if (activeTab === 'sync') void loadConflicts()
-    else void Promise.all([loadDraft(), loadAutoStatus()])
+    setManualRefreshing(true)
+    const topics: KindleRealtimeTopic[] = activeTab === 'devices'
+      ? ['devices']
+      : activeTab === 'sync'
+        ? ['conflicts']
+        : ['draft', 'auto']
+    try {
+      await refresh(topics)
+    } finally {
+      setManualRefreshing(false)
+    }
   }
 
   const publishDraft = async () => {
@@ -236,7 +208,7 @@ export function KindleDevicesModal({ onClose, mode = 'modal' }: Props) {
     try {
       const publication = await api.publishKindleDraft(draft.draft_version, publishRequestId())
       setLastPublication(publication)
-      await Promise.all([loadDraft(), loadAutoStatus(true)])
+      if (!connected) await refresh(['draft', 'auto'])
     } catch (err) {
       setError(err instanceof Error ? err.message : '上架书架失败')
     } finally {
@@ -249,8 +221,8 @@ export function KindleDevicesModal({ onClose, mode = 'modal' }: Props) {
     setAutoRetrying(true)
     setError('')
     try {
-      setAutoStatus(await api.retryKindleAutoPublish())
-      await Promise.all([loadAutoStatus(true), loadDraft(true)])
+      await api.retryKindleAutoPublish()
+      if (!connected) await refresh(['auto', 'draft'])
     } catch (err) {
       setError(err instanceof Error ? err.message : '请求自动上架重试失败')
     } finally {
@@ -264,16 +236,17 @@ export function KindleDevicesModal({ onClose, mode = 'modal' }: Props) {
     setError('')
     try {
       await api.resolveKindleProgressConflict(conflict.conflict_id, resolution, conflict.current?.progress_version)
-      await loadConflicts()
+      if (!connected) await refresh(['conflicts'])
     } catch (err) {
       setError(err instanceof Error ? err.message : '解决阅读进度冲突失败')
-      await loadConflicts(true)
+      await refresh(['conflicts'])
     } finally {
       setBusy('')
     }
   }
 
   const pendingChanges = draft?.changes.length ?? 0
+  const displayError = error || realtimeError
 
   const content = (
     <div className="m3-stack" style={{ gap: 16 }}>
@@ -302,8 +275,10 @@ export function KindleDevicesModal({ onClose, mode = 'modal' }: Props) {
         onChange={value => {
           const next = (value as KindleTab) || 'devices'
           setActiveTab(next)
-          if (next === 'sync') void loadConflicts()
-          if (next === 'publish') void loadDraft()
+          if (!connected) {
+            if (next === 'sync') void refresh(['conflicts'])
+            if (next === 'publish') void refresh(['draft', 'auto'])
+          }
         }}
         tabs={[
           { value: 'devices', label: '设备', icon: <Icon name="device" size={16} /> },
@@ -312,9 +287,9 @@ export function KindleDevicesModal({ onClose, mode = 'modal' }: Props) {
         ]}
       />
 
-      {error && (
+      {displayError && (
         <M3Alert tone="error" icon={<Icon name="alert" size={18} />}>
-          {error}
+          {displayError}
         </M3Alert>
       )}
 

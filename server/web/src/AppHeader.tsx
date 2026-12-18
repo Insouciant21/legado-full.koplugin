@@ -3,9 +3,9 @@ import { useEffect, useRef } from 'react'
 import type { NavigationBar as MduiNavBarEl } from 'mdui/components/navigation-bar.js'
 import type { NavigationRail as MduiNavRailEl } from 'mdui/components/navigation-rail.js'
 import { useTranslation } from 'react-i18next'
-import { api } from './api'
 import type { AppPage } from './appRoutes'
 import { Icon } from './icons'
+import { useKindleAutoStatus } from './kindleRealtimeStore'
 import { Logo } from './Logo'
 import type { ReaderSettings } from './readerSettings'
 import { M3DropdownMenu, M3IconButton } from './ui/m3'
@@ -79,27 +79,16 @@ export function AppHeader({
     }
   }, [page])
 
+  const devicesAutoStatus = useKindleAutoStatus(page === 'devices')
+
   useEffect(() => {
     if (page !== 'devices') return
-    const controller = new AbortController()
-    let timer = 0
-    const poll = async () => {
-      try {
-        const publish = await api.kindleAutoPublishStatus()
-        if (controller.signal.aborted) return
-        const publishActive = ['caching', 'waiting', 'publishing', 'blocked', 'failed'].includes(publish.state) ? 1 : 0
-        onTaskCountChange?.(publishActive)
-      } catch {
-        if (!controller.signal.aborted) onTaskCountChange?.(0)
-      }
-      if (!controller.signal.aborted) timer = window.setTimeout(() => void poll(), 5_000)
-    }
-    void poll()
-    return () => {
-      controller.abort()
-      window.clearTimeout(timer)
-    }
-  }, [onTaskCountChange, page])
+    const publishActive = devicesAutoStatus &&
+      ['caching', 'waiting', 'publishing', 'blocked', 'failed'].includes(devicesAutoStatus.state)
+      ? 1
+      : 0
+    onTaskCountChange?.(publishActive)
+  }, [devicesAutoStatus, onTaskCountChange, page])
 
   const handleLogout = () => {
     if (window.confirm(t('header.logoutConfirm'))) {
