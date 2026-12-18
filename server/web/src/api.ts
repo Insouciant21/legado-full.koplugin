@@ -68,8 +68,6 @@ export type BookshelfExportRequest = {
   epubScope?: string
   epubSize?: number
   charset?: string
-  pushToKindle?: boolean
-  kindleDeviceIds?: string[]
 }
 export type BookshelfExportFile = {
   fileId: string
@@ -100,9 +98,6 @@ export type BookshelfExportStatus = {
   sizeBytes?: number
   sha256?: string
   downloadUrl?: string
-  kindleDeliveryId?: string
-  kindlePushState?: 'queued' | 'partial' | 'delivered' | 'canceled' | 'skipped' | 'failed'
-  kindlePushMessage?: string
   createdAt: string
   updatedAt: string
 }
@@ -121,23 +116,6 @@ export type KindlePairingCode = {
   pairing_code: string
   expires_at: string
 }
-
-export type KindlePushDelivery = {
-  delivery_id: string
-  book_name: string
-  format: string
-  state: 'queued' | 'partial' | 'delivered' | 'canceled'
-  file_count: number
-  total_bytes: number
-  target_count: number
-  delivered_count: number
-  pending_count: number
-  canceled_count: number
-  created_at: string
-  updated_at: string
-}
-
-export type KindlePushDeliveriesResponse = { deliveries: KindlePushDelivery[] }
 
 export type KindleDraftChange = {
   operation: 'add_book' | 'delete_book' | 'change_source' | 'update_book' | string
@@ -866,7 +844,6 @@ export const api = {
     request<void>(`/api/v1/devices/${encodeURIComponent(deviceId)}`, { method: 'DELETE' }),
   deleteKindleDevice: (deviceId: string) =>
     request<void>(`/api/v1/devices/${encodeURIComponent(deviceId)}?purge=true`, { method: 'DELETE' }),
-  kindlePushDeliveries: () => request<KindlePushDeliveriesResponse>('/api/v1/push/deliveries'),
   kindleDraft: () => request<KindleDraftResponse>('/api/v1/draft'),
   kindleAutoPublishStatus: () => request<KindleAutoPublishStatus>('/api/v1/publish/auto-status'),
   retryKindleAutoPublish: () =>
