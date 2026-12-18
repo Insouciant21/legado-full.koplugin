@@ -311,7 +311,7 @@ end
 function Reader:_open_epub(book, chapter, options, progress)
     local path = self.store:epub_path(book.book_id)
     if not self.store:book_epub_valid(book, true) then
-        return nil, _("The whole-book EPUB is not available locally.")
+        return nil, _("The whole-book EPUB is not available locally. Sync with the server first.")
     end
     local captured, capture_err = self:capture()
     if captured == nil then return nil, capture_err end

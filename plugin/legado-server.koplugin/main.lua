@@ -23,10 +23,42 @@ local AUTO_RETRY_INTERVAL = 30
 -- manager. Keep one schedule and one worker for the entire KOReader process.
 local automatic_tasks = {
     sync = { interval = 5 * 60, setting = "auto_sync" },
-    inbox = { interval = 15 * 60, setting = "auto_inbox" },
 }
 local active_plugin
-local worker_running = false
+local active_worker = nil
+
+local function format_duration(seconds)
+    seconds = math.max(0, math.floor(tonumber(seconds) or 0))
+    if seconds < 60 then return T(_("%1s"), seconds) end
+    if seconds < 3600 then
+        local minutes = math.floor(seconds / 60)
+        local rem = seconds % 60
+        if rem == 0 then return T(_("%1m"), minutes) end
+        return T(_("%1m %2s"), minutes, rem)
+    end
+    local hours = math.floor(seconds / 3600)
+    local minutes = math.floor((seconds % 3600) / 60)
+    return T(_("%1h %2m"), hours, minutes)
+end
+
+local function worker_elapsed_seconds(worker)
+    worker = worker or active_worker
+    if not worker or not worker.started_at then return 0 end
+    return math.max(0, os.time() - worker.started_at)
+end
+
+local function clear_automatic_failure(kind)
+    local task = automatic_tasks[kind]
+    if not task then return end
+    task.retry_delay = nil
+    task.retry_at = nil
+    task.retry_at_epoch = nil
+    task.consecutive_failures = 0
+    task.last_error = nil
+    task.last_error_at = nil
+    task.last_skip_reason = nil
+    task.last_success_at = os.time()
+end
 
 local function cancel_automatic(task)
     if task.callback then
@@ -37,15 +69,33 @@ end
 
 local function finish_automatic(kind, result)
     local task = automatic_tasks[kind]
+    if type(result) == "table" and result.cancelled then
+        logger.info("Legado server background", kind, "cancelled by user")
+        if active_plugin then active_plugin:scheduleAutomatic(kind, task.interval) end
+        return
+    end
     local delay = task.interval
-    if result.ok then
-        task.retry_delay, task.retry_at = nil, nil
+    if result and result.ok then
+        clear_automatic_failure(kind)
     else
         delay = math.min(task.interval, (task.retry_delay or AUTO_RETRY_INTERVAL / 2) * 2)
         task.retry_delay = delay
         task.retry_at = time.now() + time.s(delay)
-        logger.warn("Legado server background", kind, "failed:", tostring(result.code or "unknown"),
-            tostring(result.message or ""), "retry in", delay, "seconds")
+        task.retry_at_epoch = os.time() + delay
+        task.consecutive_failures = (task.consecutive_failures or 0) + 1
+        task.last_error = type(result) == "table" and {
+            code = result.code,
+            message = result.message,
+            status = result.status,
+            server_url = result.server_url,
+            rediscovery_tried = result.rediscovery_tried,
+        } or { message = tostring(result or "") }
+        task.last_error_at = os.time()
+        logger.warn("Legado server background", kind, "failed (#" .. tostring(task.consecutive_failures) .. "):",
+            tostring(task.last_error.code or "unknown"),
+            tostring(task.last_error.message or ""),
+            "server:", tostring(task.last_error.server_url or ""),
+            "retry in", delay, "seconds")
     end
     if active_plugin then active_plugin:scheduleAutomatic(kind, delay) end
 end
@@ -63,6 +113,21 @@ end
 
 local function display_sync_time(value)
     if type(value) ~= "string" or value == "" then return _("Never") end
+    local year, month, day, hour, minute, second =
+        value:match("^(%d%d%d%d)%-(%d%d)%-(%d%d)T(%d%d):(%d%d):(%d%d)Z$")
+    if year then
+        local as_local = os.time({
+            year = tonumber(year), month = tonumber(month), day = tonumber(day),
+            hour = tonumber(hour), min = tonumber(minute), sec = tonumber(second),
+            isdst = false,
+        })
+        if as_local then
+            local utc_ref = os.date("!*t", as_local)
+            utc_ref.isdst = false
+            local offset = os.difftime(as_local, os.time(utc_ref))
+            return os.date("%Y-%m-%d %H:%M:%S", as_local + offset)
+        end
+    end
     return value:gsub("T", " "):gsub("Z$", "")
 end
 
@@ -70,28 +135,237 @@ local function display_percent(value)
     return math.max(0, math.min(100, math.floor((tonumber(value) or 0) * 100 + 0.5)))
 end
 
-function Plugin:info(text)
-    UIManager:show(InfoMessage:new{ text = tostring(text) })
+local function normalize_error(value)
+    if type(value) == "table" then return value end
+    if type(value) ~= "string" or value == "" then return nil end
+    local lower = value:lower()
+    local http_status = value:match("HTTP (%d+)")
+    if http_status then
+        return { code = "http_error", status = tonumber(http_status), message = value }
+    end
+    if lower:find("server connection failed", 1, true)
+            or lower:find("timed out", 1, true)
+            or lower:find("timeout", 1, true)
+            or lower:find("connection refused", 1, true)
+            or lower:find("unreachable", 1, true)
+            or lower:find("https", 1, true)
+            or lower:find("trusted ca", 1, true)
+            or lower:find("exceeds size limit", 1, true) then
+        return { code = "network_error", message = value }
+    end
+    return { message = value }
+end
+
+local function network_reason_short(raw)
+    local lower = tostring(raw or ""):lower()
+    if lower:find("timeout", 1, true) or lower:find("timed out", 1, true) then
+        return _("Timeout")
+    end
+    if lower:find("refused", 1, true) then
+        return _("Connection refused")
+    end
+    if lower:find("unreachable", 1, true) or lower:find("no route", 1, true) then
+        return _("Host unreachable")
+    end
+    if lower:find("closed", 1, true) then
+        return _("Connection closed")
+    end
+    if lower:find("certificate", 1, true) or lower:find("handshake", 1, true)
+            or lower:find("https", 1, true) or lower:find("tls", 1, true)
+            or lower:find("ca bundle", 1, true) or lower:find("sni", 1, true) then
+        return _("HTTPS error")
+    end
+    if lower:find("size limit", 1, true) then
+        return _("Response too large")
+    end
+    return _("Network error")
+end
+
+local function network_reason_detail(raw)
+    local lower = tostring(raw or ""):lower()
+    if lower:find("timeout", 1, true) or lower:find("timed out", 1, true) then
+        return _("Connection timed out. Check that the server is running, on the same LAN, and not blocked by a firewall.")
+    end
+    if lower:find("refused", 1, true) then
+        return _("Connection refused. Check that the Legado server is running and listening on this port.")
+    end
+    if lower:find("unreachable", 1, true) or lower:find("no route", 1, true) then
+        return _("Host unreachable. Check the Kindle Wi-Fi connection and LAN routing.")
+    end
+    if lower:find("closed", 1, true) then
+        return _("The server closed the connection unexpectedly.")
+    end
+    if lower:find("certificate", 1, true) or lower:find("handshake", 1, true)
+            or lower:find("https", 1, true) or lower:find("tls", 1, true)
+            or lower:find("ca bundle", 1, true) or lower:find("sni", 1, true) then
+        return _("HTTPS/TLS verification or handshake failed.")
+    end
+    if lower:find("size limit", 1, true) then
+        return _("The server response exceeded the local size limit.")
+    end
+    return nil
+end
+
+local function short_error_label(value)
+    local err = normalize_error(value)
+    if not err then return _("Retry needed") end
+    local code = err.code
+    if code == "network_error" then return network_reason_short(err.message) end
+    if code == "device_revoked" then return _("Device revoked") end
+    if code == "device_unauthorized" then return _("Auth failed") end
+    if code == "not_paired" then return _("Not paired") end
+    if code == "http_error" then
+        return err.status and T(_("HTTP %1"), err.status) or _("HTTP error")
+    end
+    if code == "epub_failed" or code == "bundle_failed" then
+        return _("Download failed")
+    end
+    if code == "local_write_failed" or code == "local_state_invalid" then
+        return _("Storage error")
+    end
+    if code == "worker_start_failed" or code == "worker_result_missing" then
+        return _("Worker error")
+    end
+    return _("Retry needed")
+end
+
+local function localize_local_error(message)
+    if message == "published book is not available locally" then
+        return _("This book is not available locally. Sync with the server first.")
+    end
+    if message == "chapter has not been downloaded by the server" then
+        return _("This chapter has not been cached on the server yet.")
+    end
+    if message == "chapter content is not available locally; sync first" then
+        return _("This chapter is not downloaded locally yet. Sync with the server first.")
+    end
+    if message == "local chapter checksum mismatch" then
+        return _("Local chapter data failed checksum verification. Try syncing again.")
+    end
+    return nil
+end
+
+local function format_progress_message(message, server_url)
+    if type(server_url) == "string" and server_url ~= "" then
+        return T(_("%1\nServer: %2\n\nTap screen to cancel"), message, server_url)
+    end
+    return T(_("%1\n\nTap screen to cancel"), message)
+end
+
+function Plugin:info(text, timeout)
+    UIManager:show(InfoMessage:new{ text = tostring(text), timeout = timeout })
 end
 
 function Plugin:error_text(value)
-    if type(value) ~= "table" then return tostring(value or _("Unknown server operation error.")) end
-    local code = value.code
-    if code == "network_error" then return _("Cannot connect to the Legado server.") end
+    if type(value) == "string" then
+        local localized = localize_local_error(value)
+        if localized then return localized end
+    end
+    local err = normalize_error(value)
+    if not err then return _("Unknown server operation error.") end
+    local code = err.code
+    local raw = type(err.message) == "string" and err.message ~= "" and err.message or nil
+    local server_url = type(err.server_url) == "string" and err.server_url ~= "" and err.server_url
+        or (self.settings and self.settings.server_url) or nil
+    local lines = {}
+    local function add_line(line)
+        if type(line) == "string" and line ~= "" then lines[#lines + 1] = line end
+    end
+
+    if code == "network_error" then
+        add_line(_("Cannot connect to the Legado server."))
+        add_line(network_reason_detail(raw))
+        if server_url then add_line(T(_("Server: %1"), server_url)) end
+        if err.rediscovery_tried then
+            add_line(_("Automatic LAN rediscovery also did not find this server."))
+        end
+        if raw then add_line(T(_("Details: %1"), raw)) end
+        return table.concat(lines, "\n")
+    end
     if code == "not_paired" then return _("Pair this Kindle with the server first.") end
+    if code == "device_revoked" then
+        add_line(_("This Kindle pairing was revoked on the server."))
+        add_line(_("Open the Server menu to forget the pairing, then pair this Kindle again."))
+        return table.concat(lines, "\n")
+    end
+    if code == "device_unauthorized" then
+        add_line(_("Server rejected this Kindle's device token."))
+        add_line(_("Check device status on WebUI, or forget the pairing and pair again."))
+        return table.concat(lines, "\n")
+    end
+    if code == "invalid_pairing_code" then
+        return _("The pairing code is invalid or expired. Generate a new code in WebUI.")
+    end
+    if code == "pairing_rate_limited" then
+        return _("Too many pairing attempts. Wait a moment and try again.")
+    end
     if code == "server_identity_mismatch" then return _("The discovered server identity does not match this Kindle pairing.") end
     if code == "invalid_pairing" then return _("The server returned invalid pairing data.") end
     if code == "foreign_server" then return _("The server response points to an unpaired address.") end
-    if code == "invalid_json" then return _("The server returned invalid data.") end
-    if code == "local_write_failed" then return _("Cannot save local Kindle data.") end
-    if code == "local_state_invalid" then return _("The local Kindle data is invalid.") end
-    if code == "invalid_sync" then return _("The server returned incomplete published-book data.") end
-    if code == "bundle_failed" then return _("A published-book package could not be installed.") end
-    if code == "epub_failed" then return _("A published-book EPUB could not be installed.") end
-    if code == "snapshot_failed" then return _("The published bookshelf could not be updated.") end
-    if code == "client_error" then return _("The server operation failed.") end
-    if code == "http_error" then return _("The server returned an HTTP error.") end
-    return tostring(value.message or _("Unknown server operation error."))
+    if code == "invalid_json" then
+        add_line(_("The server returned invalid data."))
+        if server_url then add_line(T(_("Server: %1"), server_url)) end
+        if raw then add_line(T(_("Details: %1"), raw)) end
+        return table.concat(lines, "\n")
+    end
+    if code == "local_write_failed" then
+        add_line(_("Cannot save local Kindle data."))
+        if raw then add_line(T(_("Details: %1"), raw)) end
+        return table.concat(lines, "\n")
+    end
+    if code == "local_state_invalid" then
+        add_line(_("The local Kindle data is invalid."))
+        if raw then add_line(T(_("Details: %1"), raw)) end
+        return table.concat(lines, "\n")
+    end
+    if code == "invalid_sync" then
+        add_line(_("The server returned incomplete published-book data."))
+        if raw then add_line(T(_("Details: %1"), raw)) end
+        return table.concat(lines, "\n")
+    end
+    if code == "bundle_failed" then
+        add_line(_("A published-book package could not be installed."))
+        if raw then add_line(T(_("Details: %1"), raw)) end
+        return table.concat(lines, "\n")
+    end
+    if code == "epub_failed" then
+        add_line(_("A published-book EPUB could not be installed."))
+        if raw then add_line(T(_("Details: %1"), raw)) end
+        return table.concat(lines, "\n")
+    end
+    if code == "snapshot_failed" then
+        add_line(_("The published bookshelf could not be updated."))
+        if raw then add_line(T(_("Details: %1"), raw)) end
+        return table.concat(lines, "\n")
+    end
+    if code == "worker_start_failed" then
+        add_line(_("Could not start the background worker process."))
+        if raw then add_line(T(_("Details: %1"), raw)) end
+        return table.concat(lines, "\n")
+    end
+    if code == "worker_result_missing" then
+        return _("The background worker exited without returning a result.")
+    end
+    if code == "client_error" then
+        add_line(_("The server operation failed."))
+        if raw then add_line(T(_("Details: %1"), raw)) end
+        return table.concat(lines, "\n")
+    end
+    if code == "http_error" then
+        add_line(err.status and T(_("The server returned HTTP %1."), err.status) or _("The server returned an HTTP error."))
+        if server_url then add_line(T(_("Server: %1"), server_url)) end
+        if raw and not raw:match("^server returned HTTP %d+$") then
+            add_line(T(_("Details: %1"), raw))
+        end
+        return table.concat(lines, "\n")
+    end
+    if raw then
+        add_line(raw)
+        if err.status then add_line(T(_("HTTP status: %1"), err.status)) end
+        if server_url and err.status then add_line(T(_("Server: %1"), server_url)) end
+        return table.concat(lines, "\n")
+    end
+    return _("Unknown server operation error.")
 end
 
 function Plugin:init()
@@ -107,7 +381,7 @@ function Plugin:init()
         self.reader = Reader.new{
             store = self.store, ui = self.ui, device_id = self.settings.device_id,
             on_toc = function(book_id) self:showChapters(book_id) end,
-            on_error = function(message) self:info(message) end,
+            on_error = function(message) self:info(self:error_text(message)) end,
             on_progress = function() self:invalidateMainMenuSummary() end,
         }
     else
@@ -116,7 +390,6 @@ function Plugin:init()
     active_plugin = self
     if self.ui.menu then self.ui.menu:registerToMainMenu(self) end
     if not automatic_tasks.sync.callback then self:scheduleAutomatic("sync", 5) end
-    if not automatic_tasks.inbox.callback then self:scheduleAutomatic("inbox", 5) end
 end
 
 function Plugin:addToMainMenu(items)
@@ -139,11 +412,6 @@ function Plugin:getMainMenuItems()
     library.text_func = function()
         return T(_("My Books · %1"), self:libraryMenuSubtitle())
     end
-    local pushed = action(function() self:showPushedBooks() end)
-    pushed.text = _("Pushed Books")
-    pushed.text_func = function()
-        return T(_("Pushed Books · %1"), self:pushedMenuSubtitle())
-    end
     local sync_now = {
         text = _("Sync Now"),
         callback = function() self:sync(false) end,
@@ -157,7 +425,7 @@ function Plugin:getMainMenuItems()
     local server = action(function() self:showServer() end)
     server.text = _("Server")
     server.text_func = function() return T(_("Server · %1"), self:serverMenuSubtitle()) end
-    return { library, pushed, sync_now, sync_center, server }
+    return { library, sync_now, sync_center, server }
 end
 
 function Plugin:invalidateMainMenuSummary()
@@ -175,7 +443,6 @@ function Plugin:mainMenuSummary()
     end
     local summary = {
         library = T(_("Count: %1"), dashboard.book_count),
-        pushed = T(_("Count: %1"), dashboard.inbox_count),
         server = dashboard.paired and (dashboard.server_name or _("Paired")) or _("Not paired"),
     }
     if active and dashboard.active_book then
@@ -190,9 +457,10 @@ function Plugin:mainMenuSummary()
         and T(_("%1 pending"), dashboard.pending_progress) or nil
     local conflicts = dashboard.conflict_count > 0
         and T(_("%1 conflicts"), dashboard.conflict_count) or nil
-    local retry = dashboard.last_sync_error and _("Retry needed") or nil
-    summary.sync = pending or conflicts or retry or display_sync_time(dashboard.last_sync_at)
-    summary.sync_center = conflicts or pending or retry or _("Up to date")
+    local sync_error = automatic_tasks.sync.last_error or dashboard.last_sync_error
+    local error_badge = sync_error and T(_("Failed: %1"), short_error_label(sync_error)) or nil
+    summary.sync = error_badge or conflicts or pending or display_sync_time(dashboard.last_sync_at)
+    summary.sync_center = error_badge or conflicts or pending or _("Up to date")
     self.main_menu_summary = summary
     return summary
 end
@@ -202,17 +470,18 @@ function Plugin:libraryMenuSubtitle()
     return summary.unavailable and _("Unavailable") or summary.library
 end
 
-function Plugin:pushedMenuSubtitle()
-    local summary = self:mainMenuSummary()
-    return summary.unavailable and _("Unavailable") or summary.pushed
-end
-
 function Plugin:syncMenuSubtitle()
+    if active_worker then
+        return T(_("%1 (%2)"), active_worker.short_label or _("Running"), format_duration(worker_elapsed_seconds()))
+    end
     local summary = self:mainMenuSummary()
     return summary.unavailable and _("Unavailable") or summary.sync
 end
 
 function Plugin:syncCenterMenuSubtitle()
+    if active_worker then
+        return T(_("%1 (%2)"), active_worker.short_label or _("Running"), format_duration(worker_elapsed_seconds()))
+    end
     local summary = self:mainMenuSummary()
     return summary.unavailable and _("Unavailable") or summary.sync_center
 end
@@ -256,6 +525,7 @@ function Plugin:withServerClient(operation)
     end
     local result, err = operation(client_for(settings))
     if result or type(err) ~= "table" or err.code ~= "network_error" or not settings.server_id then
+        if type(err) == "table" and not err.server_url then err.server_url = settings.server_url end
         return result, err
     end
 
@@ -263,29 +533,100 @@ function Plugin:withServerClient(operation)
         timeout = 1.5,
         port = settings.discovery_port,
     })
-    if not server or server.server_url == settings.server_url then return result, err end
+    if not server or server.server_url == settings.server_url then
+        err.server_url = err.server_url or settings.server_url
+        err.rediscovery_tried = true
+        return result, err
+    end
     local saved, save_err = self.store:update_settings(function(current)
         current.server_url = server.server_url
         current.server_name = server.server_name
         current.discovery_port = server.discovery_port
     end)
     if not saved then return nil, { code = "local_write_failed", message = save_err, retryable = true } end
+    logger.info("Legado server rediscovered at", server.server_url)
     return operation(client_for(saved))
 end
 
-function Plugin:run(message, task, finished, automatic_kind)
+function Plugin:notifyWorkerBusy(on_cancelled)
+    local worker = active_worker
+    if not worker then
+        if on_cancelled then on_cancelled() end
+        return
+    end
+    local elapsed = format_duration(worker_elapsed_seconds(worker))
+    local label = worker.label or _("Server operation")
+    if worker.automatic and worker.handle and type(worker.handle.cancel) == "function" then
+        local text
+        if type(worker.server_url) == "string" and worker.server_url ~= "" then
+            text = T(_("A background task is currently running:\n%1 (elapsed %2)\nServer: %3\n\nIf the server is unreachable, it may be waiting for a connection timeout."),
+                label, elapsed, worker.server_url)
+        else
+            text = T(_("A background task is currently running:\n%1 (elapsed %2)\n\nIf the server is unreachable, it may be waiting for a connection timeout."),
+                label, elapsed)
+        end
+        UIManager:show(ConfirmBox:new{
+            text = text,
+            cancel_text = _("Keep waiting"),
+            ok_text = _("Stop background task"),
+            ok_callback = function()
+                if active_worker == worker and worker.handle and worker.handle.cancel then
+                    worker.handle.cancel()
+                end
+                if on_cancelled then
+                    on_cancelled()
+                else
+                    self:info(T(_("Stopped background task: %1"), label), 2)
+                end
+            end,
+        })
+        return
+    end
+    if type(worker.server_url) == "string" and worker.server_url ~= "" then
+        self:info(T(_("Another server operation is already running:\n%1 (elapsed %2)\nServer: %3"),
+            label, elapsed, worker.server_url))
+    else
+        self:info(T(_("Another server operation is already running:\n%1 (elapsed %2)"),
+            label, elapsed))
+    end
+end
+
+function Plugin:run(message, task, finished, options)
+    local automatic_kind, label, short_label, server_url
+    if type(options) == "table" then
+        automatic_kind = options.automatic_kind
+        label = options.label
+        short_label = options.short_label
+        server_url = options.server_url
+    else
+        automatic_kind = options
+    end
+    label = label or message
+    short_label = short_label or _("Running")
+    if server_url == nil and self.settings and self.settings.server_url then
+        server_url = self.settings.server_url
+    end
     local function run_task()
         local called, result, err = pcall(task)
         if called and result then return { ok = true, result = result } end
         return {
             ok = false,
             code = type(err) == "table" and err.code or nil,
+            status = type(err) == "table" and err.status or nil,
+            server_url = type(err) == "table" and err.server_url or nil,
+            rediscovery_tried = type(err) == "table" and err.rediscovery_tried or nil,
             message = type(err) == "table" and err.message or tostring(err or result),
         }
     end
     local function finish(result)
-        worker_running = false
-        if active_plugin then active_plugin:invalidateMainMenuSummary() end
+        active_worker = nil
+        if active_plugin then
+            if result and result.ok and active_plugin.store then
+                local reloaded = active_plugin.store:settings()
+                if reloaded then active_plugin.settings = reloaded end
+            end
+            active_plugin:invalidateMainMenuSummary()
+        end
         for kind, scheduled in pairs(automatic_tasks) do
             if scheduled.waiting then
                 scheduled.waiting = nil
@@ -304,11 +645,24 @@ function Plugin:run(message, task, finished, automatic_kind)
     end
     local function execute()
         if self ~= active_plugin or self.suspended then return end
-        if worker_running then
-            if not automatic_kind then self:info(_("A server operation is already running.")) end
+        if active_worker then
+            if not automatic_kind then
+                self:notifyWorkerBusy(function()
+                    self:run(message, task, finished, options)
+                end)
+            end
             return
         end
-        worker_running = true
+        local worker = {
+            kind = automatic_kind or "manual",
+            label = label,
+            short_label = short_label,
+            automatic = automatic_kind ~= nil,
+            started_at = os.time(),
+            server_url = server_url ~= false and server_url or nil,
+        }
+        active_worker = worker
+        self:invalidateMainMenuSummary()
         if self.reader then
             local saved, err = self.reader:close(automatic_kind ~= nil)
             if automatic_kind and saved == nil then
@@ -316,16 +670,20 @@ function Plugin:run(message, task, finished, automatic_kind)
             end
         end
         if automatic_kind then
-            Background.run(run_task, finish)
+            worker.handle = Background.run(run_task, finish)
             return
         end
         local Trapper = require("ui/trapper")
+        local progress_text = format_progress_message(message, worker.server_url)
         Trapper:wrap(function()
             local completed, payload = Trapper:dismissableRunInSubprocess(function()
                 return json.encode(run_task())
-            end, message, true)
+            end, progress_text, true)
             if not completed then
                 finish(nil)
+                if active_plugin == self then
+                    self:info(T(_("Cancelled: %1"), label), 2)
+                end
                 return
             end
             local decoded, result = pcall(json.decode, payload or "")
@@ -335,8 +693,12 @@ function Plugin:run(message, task, finished, automatic_kind)
             finish(result)
         end)
     end
-    if worker_running then
-        if not automatic_kind then self:info(_("A server operation is already running.")) end
+    if active_worker then
+        if not automatic_kind then
+            self:notifyWorkerBusy(function()
+                self:run(message, task, finished, options)
+            end)
+        end
         return false
     end
     if automatic_kind then
@@ -345,25 +707,6 @@ function Plugin:run(message, task, finished, automatic_kind)
         NetworkMgr:runWhenConnected(execute)
     end
     return true
-end
-
-function Plugin:autoInboxEnabled()
-    return self.settings ~= nil and self.settings.auto_inbox ~= false
-end
-
-function Plugin:setAutoInbox(enabled)
-    if not self.store then self:info(self.storage_error); return end
-    local saved, err = self.store:update_settings(function(settings)
-        settings.auto_inbox = enabled == true
-    end)
-    if not saved then self:info(err); return end
-    self.settings = saved
-    self:invalidateMainMenuSummary()
-    if enabled then
-        self:scheduleAutomatic("inbox", 1)
-    else
-        cancel_automatic(automatic_tasks.inbox)
-    end
 end
 
 function Plugin:autoSyncEnabled()
@@ -421,7 +764,6 @@ function Plugin:canScheduleAutomatic(kind)
     return self == active_plugin and not self.suspended and not self.storage_error
         and self.settings and self.settings.server_url and self.settings.device_token
         and self.settings[automatic_tasks[kind].setting] ~= false
-        and (kind ~= "inbox" or not self.ui.document)
 end
 
 function Plugin:scheduleAutomatic(kind, delay)
@@ -442,37 +784,24 @@ end
 
 function Plugin:runAutomatic(kind)
     if not self:canScheduleAutomatic(kind) then return end
-    local retry_at = automatic_tasks[kind].retry_at
+    local task = automatic_tasks[kind]
+    local retry_at = task.retry_at
     if retry_at and time.now() < retry_at then
         self:scheduleAutomatic(kind, 0)
         return
     end
-    if worker_running then
-        automatic_tasks[kind].waiting = true
+    if active_worker then
+        task.waiting = true
         return
     end
     if not self:isNetworkReady() then
+        task.last_skip_reason = "offline"
+        task.retry_at_epoch = os.time() + AUTO_RETRY_INTERVAL
         self:scheduleAutomatic(kind, AUTO_RETRY_INTERVAL)
         return
     end
-    if kind == "sync" then self:sync(true) else self:pullInbox(true) end
-end
-
-function Plugin:pullInbox(automatic)
-    self:run(
-        automatic and _("Checking Kindle inbox…") or _("Pulling pushed books…"),
-        function()
-            return self:withServerClient(function(client) return client:pull_inbox() end)
-        end,
-        function(result)
-            if result.failed > 0 then
-                self:info(T(_("Pushed books: %1 downloaded, %2 will retry."), result.downloaded, result.failed))
-            else
-                self:info(T(_("Pushed books received: %1"), result.downloaded))
-            end
-        end,
-        automatic and "inbox" or nil
-    )
+    task.last_skip_reason = nil
+    self:sync(true)
 end
 
 function Plugin:sync(automatic)
@@ -490,13 +819,35 @@ function Plugin:sync(automatic)
         end
         return synced
     end, function(result)
-        if result.conflict_count > 0 then
-            self:info(T(_("Sync complete. %1 progress events sent; %2 conflicts need attention."),
-                result.progress_sent, result.conflict_count))
+        clear_automatic_failure("sync")
+        self:invalidateMainMenuSummary()
+        local lines = {}
+        local epubs = tonumber(result.epubs) or 0
+        local sent = tonumber(result.progress_sent) or 0
+        local conflicts = tonumber(result.conflict_count) or 0
+        if result.changed or epubs > 0 then
+            if epubs > 0 then
+                lines[#lines + 1] = T(_("Sync complete. Bookshelf updated (%1 EPUBs downloaded)."), epubs)
+            else
+                lines[#lines + 1] = _("Sync complete. Bookshelf updated.")
+            end
+            if sent > 0 then
+                lines[#lines + 1] = T(_("Reading progress uploaded: %1"), sent)
+            end
+        elseif sent > 0 then
+            lines[#lines + 1] = T(_("Sync complete. %1 progress events sent."), sent)
         else
-            self:info(T(_("Sync complete. %1 progress events sent."), result.progress_sent))
+            lines[#lines + 1] = _("Sync complete. Bookshelf and reading progress are up to date.")
         end
-    end, automatic and "sync" or nil)
+        if conflicts > 0 then
+            lines[#lines + 1] = T(_("%1 reading progress conflicts need attention (resolve in Sync Center)."), conflicts)
+        end
+        self:info(table.concat(lines, "\n"))
+    end, {
+        automatic_kind = automatic and "sync" or nil,
+        label = automatic and _("Automatic bookshelf & progress sync") or _("Manual bookshelf & progress sync"),
+        short_label = _("Syncing"),
+    })
 end
 
 function Plugin:sendProgress()
@@ -517,22 +868,78 @@ function Plugin:sendProgress()
             if result.conflict_count > 0 then
                 self:info(T(_("Reading progress acknowledged: %1; %2 conflicts need attention."),
                     result.sent, result.conflict_count))
+            elseif (tonumber(result.sent) or 0) == 0 then
+                self:info(_("No pending reading progress to upload."))
             else
                 self:info(T(_("Reading progress acknowledged: %1"), result.sent))
             end
-        end)
+        end,
+        {
+            label = _("Sending reading progress"),
+            short_label = _("Sending progress"),
+        })
+end
+
+function Plugin:automaticTaskSummary(kind, enabled)
+    if not enabled then return _("Off") end
+    local task = automatic_tasks[kind]
+    if active_worker and active_worker.kind == kind then
+        return T(_("On (running %1)"), format_duration(worker_elapsed_seconds()))
+    end
+    local parts = { _("On") }
+    if task.last_skip_reason == "offline" then
+        parts[#parts + 1] = _("waiting for Wi-Fi")
+    end
+    if (task.consecutive_failures or 0) > 0 then
+        parts[#parts + 1] = T(_("%1 failed"), task.consecutive_failures)
+    end
+    if task.retry_at_epoch then
+        local remaining = task.retry_at_epoch - os.time()
+        if remaining > 0 then
+            parts[#parts + 1] = T(_("retry in %1"), format_duration(remaining))
+        end
+    end
+    if #parts == 1 then return parts[1] end
+    return parts[1] .. " (" .. table.concat(parts, ", ", 2) .. ")"
 end
 
 function Plugin:showSyncStatus()
     if not self.store then self:info(self.storage_error); return end
     local status, err = self.store:sync_status()
-    if not status then self:info(err); return end
-    local text = T(_("Last sync: %1\nPending progress: %2\nUnresolved conflicts: %3"),
-        display_sync_time(status.last_sync_at), status.pending_progress, status.conflict_count)
-    if status.last_sync_error then
-        text = text .. "\n" .. T(_("Last error: %1"), status.last_sync_error)
+    if not status then self:info(self:error_text(err)); return end
+    local settings = self.store:settings() or {}
+    local lines = {}
+    if active_worker then
+        lines[#lines + 1] = T(_("Current task: %1 (running %2)"),
+            active_worker.label or _("Server operation"),
+            format_duration(worker_elapsed_seconds()))
+    else
+        lines[#lines + 1] = _("Current task: Idle")
     end
-    self:info(text)
+    if settings.server_url and settings.device_token then
+        lines[#lines + 1] = T(_("Server: %1 (%2)"),
+            settings.server_name or _("Legado server"), settings.server_url)
+    else
+        lines[#lines + 1] = _("Server: Not paired")
+    end
+    lines[#lines + 1] = T(_("Network: %1"),
+        self:isNetworkReady() and _("Wi-Fi connected") or _("Wi-Fi not connected"))
+    lines[#lines + 1] = T(_("Last successful sync: %1"), display_sync_time(status.last_sync_at))
+    if status.last_sync_attempt_at and status.last_sync_attempt_at ~= status.last_sync_at then
+        lines[#lines + 1] = T(_("Last sync attempt: %1"), display_sync_time(status.last_sync_attempt_at))
+    end
+    lines[#lines + 1] = T(_("Pending progress: %1"), status.pending_progress)
+    lines[#lines + 1] = T(_("Unresolved conflicts: %1"), status.conflict_count)
+    lines[#lines + 1] = T(_("Automatic synchronization: %1"),
+        self:automaticTaskSummary("sync", self:autoSyncEnabled()))
+
+    local sync_error = automatic_tasks.sync.last_error or status.last_sync_error
+    if sync_error then
+        lines[#lines + 1] = ""
+        lines[#lines + 1] = _("Last sync error:")
+        lines[#lines + 1] = self:error_text(sync_error)
+    end
+    self:info(table.concat(lines, "\n"))
 end
 
 function Plugin:showSyncCenter()
@@ -540,48 +947,61 @@ function Plugin:showSyncCenter()
     local status = self.store:sync_status()
     if not status then self:info(_("Cannot load synchronization status.")); return end
     local menu
-    local items = {
-        {
-            text = _("Sync status"),
-            mandatory = display_sync_time(status.last_sync_at),
-            callback = function() self:showSyncStatus() end,
-        },
-        {
-            text = _("Send reading progress"),
-            mandatory = status.pending_progress > 0
-                and T(_("%1 pending"), status.pending_progress) or _("Up to date"),
+    local items = {}
+    if active_worker then
+        local running_label = active_worker.label or _("Server operation")
+        items[#items + 1] = {
+            text = T(_("Active task: %1"), running_label),
+            mandatory = T(_("Running %1"), format_duration(worker_elapsed_seconds())),
             callback = function()
-                UIManager:close(menu)
-                self:sendProgress()
+                self:notifyWorkerBusy(function()
+                    UIManager:close(menu)
+                    self:info(T(_("Stopped background task: %1"), running_label), 2)
+                    self:showSyncCenter()
+                end)
             end,
-        },
-        {
-            text = _("Reading progress conflicts"),
-            mandatory = status.conflict_count > 0
-                and T(_("%1 conflicts"), status.conflict_count) or _("None"),
-            callback = function()
-                UIManager:close(menu)
-                self:showConflicts()
-            end,
-        },
-        {
-            text = T(_("Automatic synchronization: %1"),
-                self:autoSyncEnabled() and _("On") or _("Off")),
-            callback = function()
-                UIManager:close(menu)
-                self:setAutoSync(not self:autoSyncEnabled())
-                self:showSyncCenter()
-            end,
-        },
-        {
-            text = T(_("Receive pushed books automatically: %1"),
-                self:autoInboxEnabled() and _("On") or _("Off")),
-            callback = function()
-                UIManager:close(menu)
-                self:setAutoInbox(not self:autoInboxEnabled())
-                self:showSyncCenter()
-            end,
-        },
+        }
+    end
+    local sync_error = automatic_tasks.sync.last_error or status.last_sync_error
+    local status_badge
+    if active_worker then
+        status_badge = T(_("Running %1"), format_duration(worker_elapsed_seconds()))
+    elseif sync_error then
+        status_badge = short_error_label(sync_error)
+    else
+        status_badge = display_sync_time(status.last_sync_at)
+    end
+    items[#items + 1] = {
+        text = _("Sync status"),
+        mandatory = status_badge,
+        callback = function() self:showSyncStatus() end,
+    }
+    items[#items + 1] = {
+        text = _("Send reading progress"),
+        mandatory = status.pending_progress > 0
+            and T(_("%1 pending"), status.pending_progress) or _("Up to date"),
+        callback = function()
+            UIManager:close(menu)
+            self:sendProgress()
+        end,
+    }
+    items[#items + 1] = {
+        text = _("Reading progress conflicts"),
+        mandatory = status.conflict_count > 0
+            and T(_("%1 conflicts"), status.conflict_count) or _("None"),
+        callback = function()
+            UIManager:close(menu)
+            self:showConflicts()
+        end,
+    }
+    items[#items + 1] = {
+        text = T(_("Automatic synchronization: %1"),
+            self:autoSyncEnabled() and _("On") or _("Off")),
+        callback = function()
+            UIManager:close(menu)
+            self:setAutoSync(not self:autoSyncEnabled())
+            self:showSyncCenter()
+        end,
     }
     menu = MenuPage:new{
         title = _("Sync Center"),
@@ -600,11 +1020,20 @@ function Plugin:showServerDetails()
         self:info(_("This Kindle is not paired with a server."))
         return
     end
-    self:info(T(_("Server: %1\nAddress: %2\nAutomatic synchronization: %3\nAutomatic push delivery: %4"),
-        settings.server_name or _("Legado server"),
-        settings.server_url,
-        self:autoSyncEnabled() and _("On") or _("Off"),
-        self:autoInboxEnabled() and _("On") or _("Off")))
+    local lines = {
+        T(_("Server: %1"), settings.server_name or _("Legado server")),
+        T(_("Address: %1"), settings.server_url),
+        T(_("Network: %1"), self:isNetworkReady() and _("Wi-Fi connected") or _("Wi-Fi not connected")),
+        T(_("Automatic synchronization: %1"), self:autoSyncEnabled() and _("On") or _("Off")),
+    }
+    local status = self.store:sync_status()
+    local sync_error = automatic_tasks.sync.last_error or (status and status.last_sync_error)
+    if sync_error then
+        lines[#lines + 1] = ""
+        lines[#lines + 1] = _("Last connection error:")
+        lines[#lines + 1] = self:error_text(sync_error)
+    end
+    self:info(table.concat(lines, "\n"))
 end
 
 function Plugin:showServer()
@@ -615,10 +1044,18 @@ function Plugin:showServer()
     local menu
     local items
     if paired then
+        local status = self.store:sync_status()
+        local sync_error = normalize_error(automatic_tasks.sync.last_error or (status and status.last_sync_error))
+        local server_badge = _("Paired")
+        if sync_error and (sync_error.code == "network_error"
+                or sync_error.code == "device_revoked"
+                or sync_error.code == "device_unauthorized") then
+            server_badge = short_error_label(sync_error)
+        end
         items = {
             {
                 text = (settings.server_name or _("Paired server")) .. "\n" .. settings.server_url,
-                mandatory = _("Paired"),
+                mandatory = server_badge,
                 callback = function() self:showServerDetails() end,
             },
             {
@@ -711,7 +1148,10 @@ function Plugin:showConflicts()
     end, function(conflicts)
         self:invalidateMainMenuSummary()
         self:renderConflicts(conflicts)
-    end)
+    end, {
+        label = _("Refreshing reading progress conflicts"),
+        short_label = _("Checking conflicts"),
+    })
 end
 
 function Plugin:resolveConflict(conflict, resolution)
@@ -738,7 +1178,10 @@ function Plugin:resolveConflict(conflict, resolution)
         self:invalidateMainMenuSummary()
         self:info(_("Reading progress conflict resolved."))
         if #result.conflicts > 0 then self:renderConflicts(result.conflicts) end
-    end)
+    end, {
+        label = _("Resolving reading progress conflict"),
+        short_label = _("Resolving conflict"),
+    })
 end
 
 function Plugin:showBooks()
@@ -800,79 +1243,12 @@ end
 
 function Plugin:openBook(book_id)
     local opened, open_err = self.reader:open(book_id, nil, { resume = true })
-    if not opened then self:info(open_err) end
-end
-
-function Plugin:openPushed(path)
-    if not self.store or not path or not self.store.fs:exists(path) then
-        self:info(_("The pushed EPUB is not available locally."))
-        return
-    end
-    if self.reader then self.reader:close() end
-    if self.ui.document and type(self.ui.switchDocument) == "function" then
-        self.ui:switchDocument(path, true)
-    elseif type(self.ui.showReader) == "function" then
-        self.ui:showReader(path, nil, true)
-    elseif type(self.ui.openFile) == "function" then
-        self.ui:openFile(path)
-    else
-        self:info(_("Cannot open the pushed EPUB."))
-    end
-end
-
-function Plugin:showPushedBooks()
-    if not self.store then self:info(self.storage_error); return end
-    local books, err = self.store:inbox_books()
-    if not books then self:info(err); return end
-    local items = {
-        {
-            text = _("Check for new pushes"),
-            mandatory = T(_("Count: %1"), #books),
-            action = "pull",
-        },
-    }
-    for book_index, book in ipairs(books) do
-        local files = book.files or {}
-        local multiple_files = #files > 1
-        local author = type(book.author) == "string" and book.author ~= "" and book.author or nil
-        for file_index, file in ipairs(files) do
-            -- KOReader subtracts the full width of the right-hand label from the title column.
-            local label = multiple_files and type(file.file_name) == "string" and file.file_name or book.title
-            items[#items + 1] = {
-                text = author and (label .. " · " .. author) or label,
-                mandatory = multiple_files and T("%1/%2", file_index, #files) or nil,
-                path = file.path,
-            }
-        end
-    end
-    if #books == 0 then
-        items[#items + 1] = {
-            text = _("No pushed books have been received."),
-            dim = true,
-        }
-    end
-    local menu = MenuPage:new{
-        title = T(_("Pushed Books · %1"), #books),
-        item_table = items,
-        items_per_page = 12,
-        items_max_lines = 3,
-        onMenuSelect = function(instance, item)
-            if item.action == "pull" then
-                UIManager:close(instance)
-                self:pullInbox(false)
-            elseif item.path then
-                UIManager:close(instance)
-                self:openPushed(item.path)
-            end
-        end,
-    }
-    UIManager:show(menu)
-    return menu
+    if not opened then self:info(self:error_text(open_err)) end
 end
 
 function Plugin:showChapters(book_id, parent_menu)
     local book, err = self.store:book(book_id)
-    if not book then self:info(err); return end
+    if not book then self:info(self:error_text(err)); return end
     if #book.chapters == 0 then self:info(_("No chapters have been published yet.")); return end
     local current = self.reader:current_position(book)
     local items = {}
@@ -894,7 +1270,7 @@ function Plugin:showChapters(book_id, parent_menu)
             UIManager:close(instance)
             if parent_menu then UIManager:close(parent_menu) end
             local opened, open_err = self.reader:open(book_id, item.lua_position, { resume = item.lua_position == current })
-            if not opened then self:info(open_err) end
+            if not opened then self:info(self:error_text(open_err)) end
         end,
     }
     UIManager:show(menu)
@@ -933,14 +1309,17 @@ function Plugin:pairDiscovered(server)
             self:invalidateMainMenuSummary()
             self:info(T(_("Kindle paired with %1."), server.server_name))
             self:scheduleAutomatic("sync", 1)
-            self:scheduleAutomatic("inbox", 1)
-        end)
+        end, {
+            label = _("Pairing Kindle"),
+            short_label = _("Pairing"),
+            server_url = server.server_url,
+        })
     end, true)
 end
 
 function Plugin:showDiscoveredServers(servers)
     if type(servers) ~= "table" or #servers == 0 then
-        self:info(_("No Legado server was found on this LAN. Check that both devices are on the same Wi-Fi and that discovery is enabled."))
+        self:info(_("No Legado server was found on this LAN.\n\nCheck that both devices are on the same Wi-Fi, the server is running with UDP port 47832 allowed, or use Pair manually instead."))
         return
     end
     local items = {}
@@ -974,11 +1353,18 @@ function Plugin:findServer()
         return Discovery.scan{ timeout = 2.5 }
     end, function(servers)
         self:showDiscoveredServers(servers)
-    end)
+    end, {
+        label = _("Searching LAN for server"),
+        short_label = _("Searching LAN"),
+        server_url = false,
+    })
 end
 
 function Plugin:forgetServer(parent_menu)
-    if worker_running then self:info(_("Wait for the current server operation to finish.")); return end
+    if active_worker then
+        self:notifyWorkerBusy(function() self:forgetServer(parent_menu) end)
+        return
+    end
     if not self.store then self:info(self.storage_error); return end
     local settings = self.store:settings() or {}
     if not settings.device_token and not settings.device_id and not settings.server_id then
@@ -989,20 +1375,25 @@ function Plugin:forgetServer(parent_menu)
         text = _("Forget the server pairing? Downloaded books and reading state will be kept on this Kindle."),
         ok_text = _("Forget"),
         ok_callback = function()
-            if worker_running then self:info(_("Wait for the current server operation to finish.")); return end
+            if active_worker then
+                self:notifyWorkerBusy(function() self:forgetServer(parent_menu) end)
+                return
+            end
             local cleared, clear_err = self.store:forget_server_pairing()
-            if not cleared then self:info(clear_err); return end
+            if not cleared then self:info(self:error_text(clear_err)); return end
             settings.server_url = nil
             settings.server_id = nil
             settings.server_name = nil
             settings.device_id = nil
             settings.device_token = nil
             local saved, save_err = self.store:save_settings(settings)
-            if not saved then self:info(save_err); return end
+            if not saved then self:info(self:error_text(save_err)); return end
             self.settings = settings
             for kind, task in pairs(automatic_tasks) do
                 cancel_automatic(task)
-                task.retry_at, task.retry_delay = nil, nil
+                task.retry_at, task.retry_delay, task.retry_at_epoch = nil, nil, nil
+                task.consecutive_failures, task.last_error, task.last_error_at = 0, nil, nil
+                task.last_skip_reason = nil
             end
             if self.reader then self.reader.device_id = nil end
             self:invalidateMainMenuSummary()
@@ -1035,8 +1426,11 @@ function Plugin:showPairing()
                 self:invalidateMainMenuSummary()
                 self:info(_("Kindle paired. Sync published books to begin."))
                 self:scheduleAutomatic("sync", 1)
-                self:scheduleAutomatic("inbox", 1)
-            end)
+            end, {
+                label = _("Pairing Kindle"),
+                short_label = _("Pairing"),
+                server_url = candidate.server_url,
+            })
         end, true)
     end)
 end
@@ -1048,7 +1442,7 @@ end
 function Plugin:onPosUpdate()
     if self.reader then self.reader:page_changed() end
 end
-function Plugin:onSaveSettings() if self.reader and not worker_running then self.reader:capture() end end
+function Plugin:onSaveSettings() if self.reader and not active_worker then self.reader:capture() end end
 function Plugin:onCloseDocument()
     if self.reader and self.reader:session() then
         self.reader:close()
@@ -1063,19 +1457,18 @@ function Plugin:onSuspend()
     self.suspended = true
     if self == active_plugin then
         cancel_automatic(automatic_tasks.sync)
-        cancel_automatic(automatic_tasks.inbox)
     end
     if self.reader then self.reader:close() end
 end
 function Plugin:onResume()
     self.suspended = false
     self:scheduleAutomatic("sync", 2)
-    self:scheduleAutomatic("inbox", 2)
 end
 function Plugin:onNetworkConnected()
     if self ~= active_plugin then return end
     for kind, task in pairs(automatic_tasks) do
-        task.retry_at, task.retry_delay = nil, nil
+        task.retry_at, task.retry_delay, task.retry_at_epoch = nil, nil, nil
+        task.last_skip_reason = nil
         self:scheduleAutomatic(kind, 2)
     end
 end

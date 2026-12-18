@@ -21,17 +21,6 @@ local function identifier(value)
         and not value:find("[%z\1-\31\127]")
 end
 
-local function safe_file_name(value)
-    value = type(value) == "string" and value or "book.epub"
-    value = value:gsub("[\\/:*?\"<>|%z\1-\31]", "_"):gsub("^%s+", ""):gsub("%s+$", "")
-    if value == "" then value = "book.epub" end
-    if value:lower():sub(-5) ~= ".epub" then value = value .. ".epub" end
-    if #value > 160 then
-        value = value:sub(1, 155 - #".epub") .. ".epub"
-    end
-    return value
-end
-
 local function integer(value)
     return type(value) == "number" and value >= 0 and value == math.floor(value)
         and value < 9007199254740992
@@ -146,7 +135,7 @@ function Store:update_settings(update)
 end
 
 -- Clear protocol state that belongs to one server/device pairing. Published
--- content, pushed books and local reading positions intentionally remain.
+-- content and local reading positions intentionally remain.
 function Store:forget_server_pairing()
     return checked(function()
         local state = self:state()
@@ -161,10 +150,6 @@ function Store:forget_server_pairing()
         state.conflicts = self:array()
         need(self:_save("state", state))
         need(self:save_shelf_reading_groups(nil))
-
-        local inbox = self:inbox_state()
-        inbox.cursor = "0"
-        need(self:_save("inbox", inbox))
 
         self:_progress_transaction(function()
             local progress = self:_progress()
@@ -185,106 +170,6 @@ end
 
 function Store:save_reader_state(state)
     return checked(function() return self:_save("reader", state) end)
-end
-
-function Store:inbox_state()
-    return checked(function()
-        local state = self:_load("inbox", { protocol_version = 1, cursor = "0", books = {} })
-        need(state.protocol_version == 1 and type(state.cursor) == "string"
-            and state.cursor:match("^%d+$") and type(state.books) == "table", "invalid pushed-book state")
-        return state
-    end)
-end
-
-function Store:inbox_file_path(book_id, delivery_id, file_id, file_name)
-    need(identifier(book_id) and identifier(delivery_id) and identifier(file_id),
-        "invalid pushed book identity")
-    return self.root .. "/pushed/" .. Digest.hex(book_id) .. "/"
-        .. Digest.hex(delivery_id) .. "/"
-        .. Digest.hex(file_id):sub(1, 16) .. "-" .. safe_file_name(file_name)
-end
-
-function Store:inbox_file_valid(path, file)
-    return self.fs:exists(path) and self.fs:size(path) == file.size_bytes
-        and self.digest_file(path) == file.sha256
-end
-
-function Store:record_inbox_delivery(delivery, files)
-    return checked(function()
-        need(type(delivery) == "table" and identifier(delivery.delivery_id)
-            and identifier(delivery.book_id) and type(delivery.title) == "string"
-            and delivery.format == "epub" and type(files) == "table" and #files > 0,
-            "invalid pushed-book delivery")
-        local state = self:inbox_state()
-        need(state, "cannot load pushed-book state")
-        local previous = state.books[delivery.book_id]
-        local keep = {}
-        for file_index, file in ipairs(files) do keep[file.path] = true end
-        state.books[delivery.book_id] = {
-            delivery_id = delivery.delivery_id,
-            book_id = delivery.book_id,
-            title = delivery.title,
-            author = delivery.author,
-            created_at = delivery.created_at,
-            installed_at = os.date("!%Y-%m-%dT%H:%M:%SZ"),
-            files = copy(files),
-        }
-        local saved = self:_save("inbox", state)
-        if previous and type(previous.files) == "table" then
-            for file_index, file in ipairs(previous.files) do
-                if type(file.path) == "string" and not keep[file.path] then self.fs:remove(file.path) end
-            end
-        end
-        return saved
-    end)
-end
-
-function Store:inbox_books()
-    local state, err = self:inbox_state()
-    if not state then return nil, err end
-    local books = {}
-    for book_key, book in pairs(state.books) do books[#books + 1] = book end
-    table.sort(books, function(left, right)
-        if left.title == right.title then return left.delivery_id < right.delivery_id end
-        return tostring(left.title) < tostring(right.title)
-    end)
-    return books
-end
-
-function Store:remove_inbox_book(book_id)
-    return checked(function()
-        need(identifier(book_id), "invalid pushed-book identity")
-        local state = self:inbox_state()
-        need(state, "cannot load pushed-book state")
-        local book = state.books[book_id]
-        need(book, "pushed book is not available locally")
-        state.books[book_id] = nil
-        need(self:_save("inbox", state))
-        for file_index, file in ipairs(book.files or {}) do
-            local path = type(file) == "table" and file.path or nil
-            need(type(path) == "string" and path:sub(1, #self.root + 8) == self.root .. "/pushed/",
-                "invalid pushed-book file path")
-            need(self.fs:remove(path), "cannot remove pushed-book file")
-        end
-        return true
-    end)
-end
-
-function Store:inbox_cursor()
-    local state, err = self:inbox_state()
-    if not state then return nil, err end
-    return state.cursor
-end
-
-function Store:confirm_inbox_ack(cursor)
-    return checked(function()
-        need(type(cursor) == "string" and cursor:match("^%d+$"), "invalid inbox acknowledgement")
-        local state = self:inbox_state()
-        need(state, "cannot load pushed-book state")
-        if state.cursor == cursor then return true end
-        state.cursor = cursor
-        return self:_save("inbox", state)
-    end)
 end
 
 function Store:state()
@@ -583,14 +468,6 @@ function Store:dashboard(active_book_id)
         for event_index, event in ipairs(progress.pending) do
             pending[event.book_id] = event
         end
-        local inbox, inbox_err = self:inbox_state()
-        need(inbox, inbox_err)
-        local inbox_count = 0
-        for book_id, book in pairs(inbox.books) do
-            if type(book_id) == "string" and type(book) == "table" then
-                inbox_count = inbox_count + 1
-            end
-        end
         local settings = self:_load("settings", {})
         local dashboard = {
             book_count = #shelf.books,
@@ -600,7 +477,6 @@ function Store:dashboard(active_book_id)
                 positions = progress.positions,
                 versions = progress.versions,
             },
-            inbox_count = inbox_count,
             pending_progress = #progress.pending,
             conflict_count = sync.conflict_count or 0,
             last_sync_at = sync.last_sync_at,

@@ -1,7 +1,6 @@
 -- V1 device protocol only. There are no management cookies, CSRF tokens,
 -- source rules, or direct upstream requests in this adapter.
 local TLS = require("legado_server/tls")
-local Digest = require("legado_server/digest")
 
 local Client = {}
 Client.__index = Client
@@ -14,11 +13,6 @@ end
 local function identifier(value)
     return type(value) == "string" and #value > 0 and #value <= 512
         and not value:find("[%z\1-\31\127]")
-end
-
-local function integer(value)
-    return type(value) == "number" and value >= 0 and value == math.floor(value)
-        and value < 9007199254740992
 end
 
 local function encode_query(value)
@@ -111,7 +105,7 @@ end
 function Client:_request(method, path, payload, unauthenticated, sink, max_bytes, extra_headers)
     local url = path:match("^https?://") and path or self.server_url .. path
     if origin(url) ~= self.server_origin or url:sub(1, #self.server_url + 1) ~= self.server_url .. "/" then
-        return nil, { code = "foreign_server", message = "sync URL does not belong to the paired server", retryable = false }
+        return nil, { code = "foreign_server", message = "sync URL does not belong to the paired server", server_url = self.server_url, retryable = false }
     end
     local headers = { Accept = sink and "application/zip" or "application/json", ["Accept-Encoding"] = "identity" }
     for key, value in pairs(extra_headers or {}) do headers[key] = value end
@@ -131,23 +125,24 @@ function Client:_request(method, path, payload, unauthenticated, sink, max_bytes
         method = method, url = url, headers = headers, body = body,
         timeout = self.timeout, redirect = false, max_bytes = max_bytes or 16 * 1024 * 1024,
     }, sink)
-    if not response then return nil, { code = "network_error", message = type(err) == "string" and err or "server connection failed", retryable = true } end
+    if not response then return nil, { code = "network_error", message = type(err) == "string" and err or "server connection failed", server_url = self.server_url, retryable = true } end
     local status = tonumber(response.status)
     if not status or status < 200 or status >= 300 then
         local decoded, value = pcall(self.json.decode, response.body or "")
         local failure = decoded and type(value) == "table" and value.error
         if type(failure) ~= "table" then failure = { code = "http_error", message = "server returned HTTP " .. tostring(status), retryable = status and status >= 500 or false } end
         failure.status = status
+        failure.server_url = self.server_url
         return nil, failure
     end
     if sink then return response end
     if status == 204 then return {} end
     local decoded, value = pcall(self.json.decode, response.body or "")
     if not decoded or type(value) ~= "table" then
-        return nil, { code = "invalid_json", message = "server returned invalid JSON", retryable = false }
+        return nil, { code = "invalid_json", message = "server returned invalid JSON", server_url = self.server_url, retryable = false }
     end
     -- A large shelf response creates both a raw JSON buffer and a Lua graph.
-    -- Leave small status, inbox and progress replies to normal Lua GC.
+    -- Leave small status and progress replies to normal Lua GC.
     if #(response.body or "") >= 1024 * 1024 then
         response.body = nil
         collectgarbage("collect")
@@ -259,128 +254,6 @@ function Client:download_book_epub(book_id, descriptor, sink, resume_offset)
         return nil, "published EPUB ETag does not match its immutable hash"
     end
     return true
-end
-
-function Client:download_inbox_file(descriptor, sink, resume_offset)
-    local url = type(descriptor.url) == "string" and descriptor.url
-    if not url or url:sub(1, 2) == "//" or url:find("?", 1, true) then
-        return nil, "invalid pushed-book file URL"
-    end
-    local absolute = url:match("^https?://") and url or self.server_url .. url
-    local prefix = self.server_url .. "/api/v1/inbox/files/"
-    if absolute:sub(1, #prefix) ~= prefix or origin(absolute) ~= self.server_origin then
-        return nil, "pushed-book file URL does not belong to the paired server"
-    end
-    resume_offset = resume_offset or 0
-    if resume_offset < 0 or resume_offset > descriptor.size_bytes then
-        return nil, "invalid pushed-book resume offset"
-    end
-    local headers = {}
-    if resume_offset > 0 then
-        headers.Range = "bytes=" .. resume_offset .. "-"
-        headers["If-Range"] = '"' .. descriptor.sha256 .. '"'
-    end
-    local result, err = self:_request("GET", absolute, nil, false, sink, descriptor.size_bytes, headers)
-    if not result then return nil, { status = err.status, changed = err.status == 416, message = err.message } end
-    if resume_offset > 0 and result.status == 200 then
-        return nil, { changed = true, message = "pushed-book file changed on the server" }
-    end
-    if result.status ~= (resume_offset > 0 and 206 or 200) then
-        return nil, "unexpected pushed-book response status"
-    end
-    if resume_offset > 0 then
-        local expected_range = "bytes " .. resume_offset .. "-" .. (descriptor.size_bytes - 1) .. "/" .. descriptor.size_bytes
-        if header(result.headers, "Content-Range") ~= expected_range then
-            return nil, "pushed-book Content-Range does not match its descriptor"
-        end
-    end
-    if header(result.headers, "ETag") ~= '"' .. descriptor.sha256 .. '"' then
-        return nil, "pushed-book ETag does not match its immutable hash"
-    end
-    return true
-end
-
-function Client:pull_inbox()
-    return checked(function()
-        assert(self.store, "inbox storage is required")
-        local cursor, cursor_err = self.store:inbox_cursor()
-        need(cursor, cursor_err)
-        local path = "/api/v1/inbox?cursor=" .. encode_query(cursor)
-        local response, err = self:_request("GET", path)
-        if not response then return nil, err end
-        need(response.protocol_version == 1 and type(response.next_cursor) == "string"
-            and response.next_cursor:match("^%d+$") and type(response.deliveries) == "table",
-            "invalid pushed-book inbox response")
-        if response.next_cursor == cursor and #response.deliveries == 0 then
-            return { downloaded = 0, failed = 0 }
-        end
-        local results, downloaded_titles, failed_count = self.json.array(), {}, 0
-        for delivery_index, delivery in ipairs(response.deliveries) do
-            local ok, failure = pcall(function()
-                need(type(delivery) == "table" and identifier(delivery.delivery_id)
-                    and identifier(delivery.book_id) and type(delivery.title) == "string"
-                    and delivery.format == "epub" and type(delivery.files) == "table"
-                    and #delivery.files > 0, "invalid pushed-book delivery")
-                local installed = {}
-                for file_index, file in ipairs(delivery.files) do
-                    need(type(file) == "table" and identifier(file.file_id)
-                        and type(file.file_name) == "string" and file.content_type == "application/epub+zip"
-                        and type(file.sha256) == "string" and file.sha256:match("^[0-9a-f]+$") and #file.sha256 == 64
-                        and integer(file.size_bytes) and file.size_bytes > 0, "invalid pushed-book file")
-                    local target = self.store:inbox_file_path(
-                        delivery.book_id, delivery.delivery_id, file.file_id, file.file_name)
-                    if not self.store:inbox_file_valid(target, file) then
-                        if self.store.fs:exists(target) then need(self.store.fs:remove(target)) end
-                        local pending = target .. ".part"
-                        local resume = self.store.fs:exists(pending) and self.store.fs:size(pending) or 0
-                        if resume > file.size_bytes then self.store.fs:remove(pending); resume = 0 end
-                        local writer, writer_err = self.store.fs:writer(pending, file.size_bytes, resume)
-                        need(writer, writer_err)
-                        local fetched, fetch_err = self:download_inbox_file(file, function(chunk)
-                            return writer:write(chunk)
-                        end, resume)
-                        local closed, close_err = writer:close()
-                        if type(fetch_err) == "table" and fetch_err.changed then
-                            self.store.fs:remove(pending)
-                        end
-                        need(fetched, type(fetch_err) == "table" and fetch_err.message or fetch_err)
-                        need(closed and writer:size() == file.size_bytes, close_err or "incomplete pushed-book download")
-                        local digest = Digest.file(pending)
-                        if digest ~= file.sha256 then
-                            self.store.fs:remove(pending)
-                            error("pushed-book checksum mismatch", 0)
-                        end
-                        need(self.store.fs:rename(pending, target))
-                    end
-                    installed[#installed + 1] = {
-                        file_id = file.file_id, file_name = file.file_name, path = target,
-                        sha256 = file.sha256, size_bytes = file.size_bytes,
-                    }
-                end
-                need(self.store:record_inbox_delivery(delivery, installed))
-                downloaded_titles[#downloaded_titles + 1] = delivery.title
-            end)
-            if ok then
-                results[#results + 1] = { delivery_id = delivery.delivery_id, status = "applied" }
-            else
-                failed_count = failed_count + 1
-                local delivery_id = type(delivery) == "table" and delivery.delivery_id or ""
-                if identifier(delivery_id) then
-                    results[#results + 1] = {
-                        delivery_id = delivery_id, status = "failed", error = tostring(failure),
-                    }
-                end
-            end
-        end
-        local acknowledged, ack_err = self:_request("POST", "/api/v1/inbox/ack", {
-            cursor = response.next_cursor, results = results,
-        })
-        if not acknowledged then return nil, ack_err end
-        need(acknowledged.acked == true and type(acknowledged.cursor) == "string",
-            "invalid pushed-book acknowledgement")
-        need(self.store:confirm_inbox_ack(acknowledged.cursor))
-        return { downloaded = #downloaded_titles, failed = failed_count, titles = downloaded_titles }
-    end)
 end
 
 function Client:ack_pending()
