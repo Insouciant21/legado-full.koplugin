@@ -11,12 +11,14 @@ import io.ktor.server.response.*
 import io.ktor.server.routing.*
 import io.ktor.server.sessions.*
 import io.ktor.server.websocket.*
+import io.ktor.websocket.CloseReason
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
+import kotlin.time.Duration.Companion.seconds
 
 fun main(args: Array<String>) {
     if (args.firstOrNull() == "reset-password") {
@@ -112,8 +114,18 @@ fun Application.legadoApplication(
         database = database,
         enabled = config.kindleAutoPublishEnabled,
         debounceMs = config.kindleAutoPublishDebounceMs,
-        afterPublish = { kindleUpdates.refreshDueNow() },
+        afterPublish = { kindleUpdates.wakeNow() },
     ) { message -> log.info(message) }
+    val kindleRealtimeHub = KindleRealtimeHub(
+        service = kindleSync,
+        autoPublish = kindleAutoPublish,
+    ) { message -> log.info(message) }
+    kindleAutoPublish.attachDraftObserver(
+        kindleRealtimeHub::currentPlanSignalSeq,
+        kindleRealtimeHub::onSchedulerDraftEvaluated,
+        kindleRealtimeHub::withDraftRefreshLock,
+    )
+    database.setKindleChangeListener(kindleRealtimeHub::onDatabaseChanges)
     // WebDAV 存储区在多个地方用到（WebDAV 服务端 + 「从 WebDAV 导入书籍」+ 定时备份导出），
     // 因此在这里先建好，保证几边看到的是同一个根目录。
     val webDavStorage = WebDavStorage(config.webDavDirectory)
@@ -126,6 +138,7 @@ fun Application.legadoApplication(
     bookCache.start()
     kindleUpdates.start()
     kindleAutoPublish.start()
+    kindleRealtimeHub.start()
     backupExportScheduler.start()
     lanDiscovery.start()
     val kindleEpubMigrationJob = launch {
@@ -141,6 +154,8 @@ fun Application.legadoApplication(
     val stopServices = {
         kindleEpubMigrationJob.cancel()
         lanDiscovery.close()
+        database.setKindleChangeListener(null)
+        kindleRealtimeHub.stop()
         subscriptions.stop(); bookCache.stop(); bookExport.stop()
         bookshelfRefresh.stop()
         kindleAutoPublish.stop(); kindleUpdates.stop(); backupExportScheduler.stop()
@@ -161,7 +176,10 @@ fun Application.legadoApplication(
             cookie.extensions["SameSite"] = "Strict"
         }
     }
-    install(WebSockets)
+    install(WebSockets) {
+        pingPeriod = 25.seconds
+        timeout = 15.seconds
+    }
     install(StatusPages) {
         exception<Throwable> { call, cause ->
             this@legadoApplication.log.error("Unhandled request failure", cause)
@@ -241,8 +259,16 @@ fun Application.legadoApplication(
             environment.monitor.subscribe(ApplicationStopping) { audioGcJob.cancel() }
             environment.monitor.subscribe(ApplicationStopped) { audioGcJob.cancel() }
         }
-        authRoutes(auth)
-        kindleSyncRoutes(auth, kindleSync, kindleAutoPublish)
+        authRoutes(auth) { sessionId ->
+            kindleRealtimeHub.disconnectSession(sessionId, CloseReason(4401, "会话已退出"))
+        }
+        kindleSyncRoutes(
+            auth,
+            kindleSync,
+            kindleAutoPublish,
+            kindleRealtimeHub,
+            trustProxyHeaders = config.trustProxyHeaders,
+        )
         apiRoutes(
             database, auth, runner, coverCache, subscriptions, bookCache,
             config.localBooksDirectory,

@@ -317,14 +317,18 @@ fun Database.saveSource(parsed: ParsedSource, expectedVersion: Long?): SourceRec
             it.executeUpdate()
         }
         db.prepareStatement("delete from source_explore_cache where source_id = ?").use { it.setString(1, parsed.id); it.executeUpdate() }
-        db.commit(); SourceRecord(parsed.id, parsed.json, version, now)
+        db.commit()
+        recordKindleChange(KindleChangeSignal.PLAN_CHANGED)
+        SourceRecord(parsed.id, parsed.json, version, now)
     } catch (error: Throwable) { db.rollback(); throw error } finally { db.autoCommit = true }
 }
 
 fun Database.deleteSource(id: String): Boolean = writeTransaction { db ->
     db.prepareStatement("delete from source_explore_cache where source_id = ?").use { it.setString(1, id); it.executeUpdate() }
     db.prepareStatement("delete from source_explore_state where source_id = ?").use { it.setString(1, id); it.executeUpdate() }
-    db.prepareStatement("delete from source where id = ?").use { it.setString(1, id); it.executeUpdate() == 1 }
+    val deleted = db.prepareStatement("delete from source where id = ?").use { it.setString(1, id); it.executeUpdate() == 1 }
+    if (deleted) recordKindleChange(KindleChangeSignal.PLAN_CHANGED)
+    deleted
 }
 
 fun Database.batchUpdateSources(ids: List<String>, action: String, group: String? = null): Int {
@@ -393,6 +397,9 @@ fun Database.batchUpdateSources(ids: List<String>, action: String, group: String
                 }
             }
             db.commit()
+            if (action == "delete" && affectedTotal > 0) {
+                recordKindleChange(KindleChangeSignal.PLAN_CHANGED)
+            }
         } catch (error: Throwable) {
             db.rollback()
             throw error
@@ -463,6 +470,9 @@ fun Database.importSources(rawSources: List<String>, applyGroups: Boolean = fals
                 }
             }
             db.commit()
+            if (imported > 0 || updated > 0) {
+                recordKindleChange(KindleChangeSignal.PLAN_CHANGED)
+            }
         } catch (error: Throwable) { db.rollback(); throw error } finally { db.autoCommit = true }
     }
     return ImportResponse(imported, updated, rawSources.size - unique.size, errors, sourceGroups)

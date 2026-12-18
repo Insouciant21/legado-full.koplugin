@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useState } from 'react'
+import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import '../ui/mduiBoot'
 import { api, BookDetails, BookshelfItem, Chapter, setCsrfToken, SourceSummary } from '../api'
@@ -6,6 +6,7 @@ import { AppHeader } from '../AppHeader'
 import { pageFromPath, pathForPage, type AppPage } from '../appRoutes'
 import { ConfigImportModal } from '../ConfigImportModal'
 import { ErrorBoundary } from '../ErrorBoundary'
+import { kindleRealtimeStore } from '../kindleRealtimeStore'
 import { parseBookVariables } from '../lib/bookVariables'
 import { Login } from '../Login'
 import type { OpenBook } from '../openBook'
@@ -58,6 +59,7 @@ export default function App() {
     }
   })
   const search = useSearchStore()
+  const authCheckSeqRef = useRef(0)
 
   useEffect(() => {
     saveReaderSettings(settings)
@@ -75,8 +77,10 @@ export default function App() {
   }, [])
 
   useEffect(() => {
+    const seq = ++authCheckSeqRef.current
     void api.session()
       .then(async result => {
+        if (seq !== authCheckSeqRef.current) return
         setAuthenticated(result.authenticated)
         setCsrfToken(result.csrfToken ?? null)
         if (result.authenticated) {
@@ -84,9 +88,43 @@ export default function App() {
         }
       })
       .catch(() => {
+        if (seq !== authCheckSeqRef.current) return
         if (getShelfSnapshot() !== null) setAuthenticated(true)
       })
-      .finally(() => setReady(true))
+      .finally(() => {
+        if (seq === authCheckSeqRef.current) setReady(true)
+      })
+  }, [])
+
+  useEffect(() => {
+    return kindleRealtimeStore.onAuthError(event => {
+      const seq = ++authCheckSeqRef.current
+      void api.session()
+        .then(result => {
+          if (seq !== authCheckSeqRef.current) return
+          if (result.authenticated && result.csrfToken) {
+            setAuthenticated(true)
+            setCsrfToken(result.csrfToken)
+            if (event.source === 'http' && event.kind === 'forbidden') {
+              // HTTP snapshot returned 403 while session is valid: restore auth state and arm
+              // delayed periodic fallback recovery without triggering an immediate retry loop.
+              kindleRealtimeStore.recoverAuthenticatedSession('deferred_fallback', event.message)
+              return
+            }
+            kindleRealtimeStore.recoverAuthenticatedSession(
+              event.kind === 'forbidden' ? 'fallback_only' : 'realtime',
+            )
+          } else {
+            setAuthenticated(false)
+            setCsrfToken(null)
+          }
+        })
+        .catch(() => {
+          if (seq !== authCheckSeqRef.current) return
+          setAuthenticated(false)
+          setCsrfToken(null)
+        })
+    })
   }, [])
 
   useEffect(() => {
@@ -230,9 +268,11 @@ export default function App() {
   }
 
   const logout = async () => {
+    authCheckSeqRef.current += 1
     try {
       await api.logout()
     } finally {
+      authCheckSeqRef.current += 1
       setCsrfToken(null)
       setAuthenticated(false)
     }
@@ -256,6 +296,7 @@ export default function App() {
       ) : !authenticated ? (
         <Login
           onLogin={() => {
+            authCheckSeqRef.current += 1
             setAuthenticated(true)
             void api.sources().then(setSources).catch(() => undefined)
           }}

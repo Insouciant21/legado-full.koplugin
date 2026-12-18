@@ -1,19 +1,25 @@
 package io.legado.server
 
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import java.time.Instant
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 
 /**
- * Debounced automatic shelves books independently.
+ * Event-driven debounced automatic shelf scheduler.
  *
  * Each changed network book becomes visible to Kindle as soon as that book reports a
  * complete text cache. A failed or slow cache for another book only keeps that other
@@ -25,8 +31,9 @@ class KindleAutoPublishScheduler(
     private val enabled: Boolean = true,
     private val debounceMs: Long = 15_000,
     private val retryDelayMs: Long = 60_000,
-    private val scanIntervalMs: Long = 5_000,
-    private val planRefreshMs: Long = 60_000,
+    private val scanIntervalMs: Long = 5 * 60_000L,
+    private val planRefreshMs: Long = 5 * 60_000L,
+    private val cacheProgressThrottleMs: Long = 300L,
     private val afterPublish: suspend () -> Unit = {},
     private val now: () -> Instant = Instant::now,
     private val log: (String) -> Unit = {},
@@ -34,15 +41,48 @@ class KindleAutoPublishScheduler(
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val started = AtomicBoolean(false)
     private val retryRequested = AtomicBoolean(false)
+    private val planDirty = AtomicBoolean(true)
+    private val wakeups = Channel<Unit>(Channel.CONFLATED)
+
+    private val cacheProgressDirty = AtomicBoolean(false)
+    private val cacheProgressFlushScheduled = AtomicBoolean(false)
+    private val lastCacheProgressWakeMs = AtomicLong(0L)
 
     @Volatile
-    private var currentStatus = KindleAutoPublishStatus(
-        enabled = enabled,
-        state = if (enabled) "observing" else "disabled",
+    private var draftObserver: ((KindleDraftResponse, Long) -> Unit)? = null
+
+    @Volatile
+    private var planSeqProvider: (() -> Long)? = null
+
+    @Volatile
+    private var draftRefreshSerializer: (suspend (suspend () -> KindleAutoPublishPlan) -> KindleAutoPublishPlan)? = null
+
+    private val _statusFlow = MutableStateFlow(
+        KindleAutoPublishStatus(
+            enabled = enabled,
+            state = if (enabled) "observing" else "disabled",
+        ),
     )
+    val statusFlow: StateFlow<KindleAutoPublishStatus> = _statusFlow.asStateFlow()
+
+    private fun updateStatus(next: KindleAutoPublishStatus) {
+        _statusFlow.value = next
+    }
+
+    internal fun attachDraftObserver(
+        planSeqProvider: () -> Long,
+        observer: (KindleDraftResponse, Long) -> Unit,
+        serializer: (suspend (suspend () -> KindleAutoPublishPlan) -> KindleAutoPublishPlan)? = null,
+    ) {
+        this.planSeqProvider = planSeqProvider
+        this.draftObserver = observer
+        this.draftRefreshSerializer = serializer
+    }
 
     fun start() {
         if (!enabled || started.getAndSet(true)) return
+        planDirty.set(true)
+        wakeups.trySend(Unit)
         scope.launch { runLoop() }
     }
 
@@ -51,12 +91,72 @@ class KindleAutoPublishScheduler(
         scope.cancel()
     }
 
-    fun status(): KindleAutoPublishStatus = currentStatus
+    fun status(): KindleAutoPublishStatus = _statusFlow.value
+
+    /** Mark draft/auto-publish plan stale and wake the loop immediately. */
+    fun invalidatePlan() {
+        if (!enabled) return
+        planDirty.set(true)
+        wakeups.trySend(Unit)
+    }
+
+    /** Wake immediately on discrete cache state transitions (ready/failed/paused/pending/idle). */
+    fun wakeForCacheState() {
+        if (!enabled) return
+        cacheProgressDirty.set(false)
+        lastCacheProgressWakeMs.set(now().toEpochMilli())
+        wakeups.trySend(Unit)
+    }
+
+    /**
+     * Fixed-window throttled wakeup for high-frequency chapter cache progress writes.
+     * Guarantees trailing flush so the latest chapter count is never dropped.
+     */
+    fun wakeForCacheProgress() {
+        if (!enabled) return
+        val currentMs = now().toEpochMilli()
+        val lastMs = lastCacheProgressWakeMs.get()
+        val elapsed = currentMs - lastMs
+        if (elapsed >= cacheProgressThrottleMs && lastCacheProgressWakeMs.compareAndSet(lastMs, currentMs)) {
+            cacheProgressDirty.set(false)
+            wakeups.trySend(Unit)
+            return
+        }
+        cacheProgressDirty.set(true)
+        if (started.get() && cacheProgressFlushScheduled.compareAndSet(false, true)) {
+            val waitMs = (cacheProgressThrottleMs - elapsed).coerceIn(50L, cacheProgressThrottleMs)
+            scope.launch {
+                try {
+                    delay(waitMs)
+                } finally {
+                    cacheProgressFlushScheduled.set(false)
+                }
+                if (cacheProgressDirty.getAndSet(false)) {
+                    lastCacheProgressWakeMs.set(now().toEpochMilli())
+                    wakeups.trySend(Unit)
+                }
+            }
+        }
+    }
 
     /** Finish the current debounce immediately. Cache readiness remains mandatory. */
     fun retryNow(): KindleAutoPublishStatus {
-        if (enabled) retryRequested.set(true)
-        return currentStatus
+        if (enabled) {
+            retryRequested.set(true)
+            planDirty.set(true)
+            wakeups.trySend(Unit)
+        }
+        return _statusFlow.value
+    }
+
+    private suspend fun awaitWakeup(remainingMs: Long?) {
+        when {
+            remainingMs == null -> wakeups.receive()
+            remainingMs <= 0L -> return
+            else -> withTimeoutOrNull(remainingMs) {
+                wakeups.receive()
+            }
+        }
     }
 
     private suspend fun runLoop() {
@@ -64,6 +164,8 @@ class KindleAutoPublishScheduler(
         var armedAt = 0L
         var draining = false
         var singleBookFallback = false
+        var consecutiveScanErrors = 0
+        var scanErrorUntilMs = 0L
         val deferredUntil = mutableMapOf<String, Long>()
         val deferredErrors = mutableMapOf<String, String>()
         val failureCounts = mutableMapOf<String, Int>()
@@ -82,9 +184,22 @@ class KindleAutoPublishScheduler(
         }
 
         while (scope.isActive) {
+            // Respect scan error backoff unless an explicit retryNow() requested immediate wake.
+            if (scanErrorUntilMs > 0L && !retryRequested.get()) {
+                val remainingErr = scanErrorUntilMs - now().toEpochMilli()
+                if (remainingErr > 0L) {
+                    awaitWakeup(remainingErr)
+                    continue
+                }
+                scanErrorUntilMs = 0L
+            }
+            // Drain coalesced wakeups before this evaluation pass so any new signal arriving
+            // during evaluation will wake the next awaitWakeup immediately.
+            while (wakeups.tryReceive().isSuccess) { /* drained */ }
             try {
                 val force = retryRequested.getAndSet(false)
                 if (force) {
+                    scanErrorUntilMs = 0L
                     deferredUntil.clear()
                     deferredErrors.clear()
                     failureCounts.clear()
@@ -92,36 +207,62 @@ class KindleAutoPublishScheduler(
                     if (armedDraftVersion != null) armedAt = now().toEpochMilli() - debounceMs
                 }
                 val currentMillis = now().toEpochMilli()
-                if (force || cachedPlan == null || currentMillis - cachedPlanAt >= planRefreshMs) {
-                    cachedPlan = service.autoPublishPlan()
-                    cachedPlanAt = currentMillis
+                val shouldRecomputePlan = planDirty.getAndSet(false) ||
+                    force ||
+                    cachedPlan == null ||
+                    currentMillis - cachedPlanAt >= planRefreshMs
+                if (shouldRecomputePlan) {
+                    try {
+                        val serializer = draftRefreshSerializer
+                        val evaluatePlan: suspend () -> KindleAutoPublishPlan = {
+                            val seqBefore = planSeqProvider?.invoke() ?: 0L
+                            val freshPlan = service.autoPublishPlan()
+                            draftObserver?.invoke(freshPlan.draft, seqBefore)
+                            freshPlan
+                        }
+                        val freshPlan = if (serializer != null) {
+                            serializer(evaluatePlan)
+                        } else {
+                            evaluatePlan()
+                        }
+                        cachedPlan = freshPlan
+                        cachedPlanAt = currentMillis
+                    } catch (error: Throwable) {
+                        planDirty.set(true)
+                        throw error
+                    }
                 }
+
                 val plan = checkNotNull(cachedPlan)
                 val draft = plan.draft
                 if (draft.changes.isEmpty()) {
+                    consecutiveScanErrors = 0
                     armedDraftVersion = null
                     draining = false
                     singleBookFallback = false
                     deferredUntil.clear()
                     deferredErrors.clear()
                     failureCounts.clear()
-                    currentStatus = currentStatus.copy(
-                        enabled = true,
-                        state = "observing",
-                        draftVersion = null,
-                        changes = 0,
-                        blockers = emptyList(),
-                        currentBookId = null,
-                        currentBookTitle = null,
-                        waitingSince = null,
-                        lastError = null,
-                        nextRetryAt = null,
+                    updateStatus(
+                        _statusFlow.value.copy(
+                            enabled = true,
+                            state = "observing",
+                            draftVersion = null,
+                            changes = 0,
+                            blockers = emptyList(),
+                            currentBookId = null,
+                            currentBookTitle = null,
+                            waitingSince = null,
+                            lastError = null,
+                            nextRetryAt = null,
+                        ),
                     )
-                    delay(scanIntervalMs)
+                    awaitWakeup(scanIntervalMs)
                     continue
                 }
 
                 val blockers = cacheBlockers(plan.targets)
+                consecutiveScanErrors = 0
                 val blockedIds = blockers.mapTo(hashSetOf()) { it.bookId }
                 val readyTargets = plan.targets.filter { it.bookId !in blockedIds }
                 if (readyTargets.isEmpty()) {
@@ -129,19 +270,21 @@ class KindleAutoPublishScheduler(
                     draining = false
                     singleBookFallback = false
                     val hardBlocked = blockers.any { it.state == "failed" || it.state == "paused" }
-                    currentStatus = currentStatus.copy(
-                        enabled = true,
-                        state = if (hardBlocked) "blocked" else "caching",
-                        draftVersion = draft.draftVersion,
-                        changes = draft.changes.size,
-                        blockers = blockers,
-                        currentBookId = null,
-                        currentBookTitle = null,
-                        waitingSince = null,
-                        lastError = null,
-                        nextRetryAt = null,
+                    updateStatus(
+                        _statusFlow.value.copy(
+                            enabled = true,
+                            state = if (hardBlocked) "blocked" else "caching",
+                            draftVersion = draft.draftVersion,
+                            changes = draft.changes.size,
+                            blockers = blockers,
+                            currentBookId = null,
+                            currentBookTitle = null,
+                            waitingSince = null,
+                            lastError = null,
+                            nextRetryAt = null,
+                        ),
                     )
-                    delay(scanIntervalMs)
+                    awaitWakeup(scanIntervalMs)
                     continue
                 }
 
@@ -162,24 +305,28 @@ class KindleAutoPublishScheduler(
                     singleBookFallback = false
                     val nextRetryAt = readyTargets.minOf { deferredUntil[key(it)] ?: Long.MAX_VALUE }
                     val firstError = readyTargets.firstNotNullOfOrNull { deferredErrors[key(it)] }
-                    currentStatus = currentStatus.copy(
-                        state = "failed",
-                        draftVersion = draft.draftVersion,
-                        changes = draft.changes.size,
-                        blockers = blockers,
-                        currentBookId = null,
-                        currentBookTitle = null,
-                        waitingSince = null,
-                        lastError = firstError,
-                        nextRetryAt = Instant.ofEpochMilli(nextRetryAt).toString(),
+                    updateStatus(
+                        _statusFlow.value.copy(
+                            state = "failed",
+                            draftVersion = draft.draftVersion,
+                            changes = draft.changes.size,
+                            blockers = blockers,
+                            currentBookId = null,
+                            currentBookTitle = null,
+                            waitingSince = null,
+                            lastError = firstError,
+                            nextRetryAt = Instant.ofEpochMilli(nextRetryAt).toString(),
+                        ),
                     )
-                    delay(scanIntervalMs)
+                    val remainingRetry = (nextRetryAt - now().toEpochMilli()).coerceAtLeast(0L)
+                    awaitWakeup(minOf(remainingRetry, scanIntervalMs))
                     continue
                 }
 
                 // Prefer targets without prior failures so one broken item cannot starve newly ready books.
                 val orderedTargets = dueTargets.sortedBy { failureCounts[key(it)] ?: 0 }
-                val batch = if (singleBookFallback || (failureCounts[key(orderedTargets.first())] ?: 0) > 0) {
+                val retryingDueTarget = (failureCounts[key(orderedTargets.first())] ?: 0) > 0
+                val batch = if (singleBookFallback || retryingDueTarget) {
                     listOf(orderedTargets.first())
                 } else {
                     orderedTargets
@@ -196,18 +343,20 @@ class KindleAutoPublishScheduler(
                     armedDraftVersion = draft.draftVersion
                     armedAt = currentMillis
                 }
-                if (force || draining || currentMillis - armedAt >= debounceMs) {
+                if (force || draining || retryingDueTarget || currentMillis - armedAt >= debounceMs) {
                     draining = true
-                    currentStatus = currentStatus.copy(
-                        state = "publishing",
-                        draftVersion = draft.draftVersion,
-                        changes = draft.changes.size,
-                        blockers = blockers,
-                        currentBookId = batch.first().bookId,
-                        currentBookTitle = batchLabel,
-                        waitingSince = Instant.ofEpochMilli(armedAt).toString(),
-                        lastError = null,
-                        nextRetryAt = null,
+                    updateStatus(
+                        _statusFlow.value.copy(
+                            state = "publishing",
+                            draftVersion = draft.draftVersion,
+                            changes = draft.changes.size,
+                            blockers = blockers,
+                            currentBookId = batch.first().bookId,
+                            currentBookTitle = batchLabel,
+                            waitingSince = Instant.ofEpochMilli(armedAt).toString(),
+                            lastError = null,
+                            nextRetryAt = null,
+                        ),
                     )
                     try {
                         val publication = service.publishSelectedBooks(
@@ -219,6 +368,7 @@ class KindleAutoPublishScheduler(
                         val remainingChanges = (draft.changes.size - batch.size).coerceAtLeast(0)
                         armedDraftVersion = null
                         cachedPlan = null
+                        planDirty.set(true)
                         singleBookFallback = false
                         batch.forEach { target ->
                             val k = key(target)
@@ -229,18 +379,20 @@ class KindleAutoPublishScheduler(
                         if (remainingChanges == 0) {
                             draining = false
                         }
-                        currentStatus = currentStatus.copy(
-                            state = "observing",
-                            draftVersion = null,
-                            changes = remainingChanges,
-                            blockers = blockers,
-                            currentBookId = null,
-                            currentBookTitle = null,
-                            waitingSince = null,
-                            lastPublicationId = publication.publicationId,
-                            lastPublishedAt = publication.publishedAt,
-                            lastError = null,
-                            nextRetryAt = null,
+                        updateStatus(
+                            _statusFlow.value.copy(
+                                state = "observing",
+                                draftVersion = null,
+                                changes = remainingChanges,
+                                blockers = blockers,
+                                currentBookId = null,
+                                currentBookTitle = null,
+                                waitingSince = null,
+                                lastPublicationId = publication.publicationId,
+                                lastPublishedAt = publication.publishedAt,
+                                lastError = null,
+                                nextRetryAt = null,
+                            ),
                         )
                         log("automatic shelf completed: $batchLabel")
                         try {
@@ -250,22 +402,27 @@ class KindleAutoPublishScheduler(
                         } catch (error: Throwable) {
                             log("automatic shelf cache refresh failed: ${error.message}")
                         }
-                        if (remainingChanges > 0) continue
+                        // Immediately re-evaluate to pick up remaining targets or fresh empty draft.
+                        continue
                     } catch (error: KindleSyncException) {
                         if (error.code == "draft_conflict") {
                             armedDraftVersion = null
                             cachedPlan = null
+                            planDirty.set(true)
                             draining = false
                             singleBookFallback = false
-                            currentStatus = currentStatus.copy(
-                                state = "observing",
-                                draftVersion = draft.draftVersion,
-                                changes = draft.changes.size,
-                                blockers = blockers,
-                                currentBookId = null,
-                                currentBookTitle = null,
-                                lastError = null,
+                            updateStatus(
+                                _statusFlow.value.copy(
+                                    state = "observing",
+                                    draftVersion = draft.draftVersion,
+                                    changes = draft.changes.size,
+                                    blockers = blockers,
+                                    currentBookId = null,
+                                    currentBookTitle = null,
+                                    lastError = null,
+                                ),
                             )
+                            continue
                         } else if (batch.size > 1) {
                             // Isolate failing book individually instead of penalizing healthy books in this batch.
                             singleBookFallback = true
@@ -280,18 +437,21 @@ class KindleAutoPublishScheduler(
                             )
                             armedDraftVersion = null
                             singleBookFallback = false
-                            currentStatus = currentStatus.copy(
-                                state = "failed",
-                                draftVersion = draft.draftVersion,
-                                changes = draft.changes.size,
-                                blockers = blockers,
-                                currentBookId = candidate.bookId,
-                                currentBookTitle = candidate.title,
-                                lastError = error.message ?: error.code,
-                                nextRetryAt = Instant.ofEpochMilli(nextRetryAt).toString(),
+                            updateStatus(
+                                _statusFlow.value.copy(
+                                    state = "failed",
+                                    draftVersion = draft.draftVersion,
+                                    changes = draft.changes.size,
+                                    blockers = blockers,
+                                    currentBookId = candidate.bookId,
+                                    currentBookTitle = candidate.title,
+                                    lastError = error.message ?: error.code,
+                                    nextRetryAt = Instant.ofEpochMilli(nextRetryAt).toString(),
+                                ),
                             )
                             log("automatic shelf failed: ${candidate.title}, ${error.code}: ${error.message}")
-                            if (dueTargets.size > 1) continue
+                            // Re-enter loop so dueTargets / earliest nextRetryAt across ALL ready targets is used.
+                            continue
                         }
                     } catch (error: Throwable) {
                         if (batch.size > 1) {
@@ -307,42 +467,56 @@ class KindleAutoPublishScheduler(
                         )
                         armedDraftVersion = null
                         singleBookFallback = false
-                        currentStatus = currentStatus.copy(
-                            state = "failed",
+                        updateStatus(
+                            _statusFlow.value.copy(
+                                state = "failed",
+                                draftVersion = draft.draftVersion,
+                                changes = draft.changes.size,
+                                blockers = blockers,
+                                currentBookId = candidate.bookId,
+                                currentBookTitle = candidate.title,
+                                lastError = error.message ?: error.javaClass.simpleName,
+                                nextRetryAt = Instant.ofEpochMilli(nextRetryAt).toString(),
+                            ),
+                        )
+                        log("automatic shelf failed: ${candidate.title}, ${error.message}")
+                        // Re-enter loop so dueTargets / earliest nextRetryAt across ALL ready targets is used.
+                        continue
+                    }
+                } else {
+                    updateStatus(
+                        _statusFlow.value.copy(
+                            state = "waiting",
                             draftVersion = draft.draftVersion,
                             changes = draft.changes.size,
                             blockers = blockers,
-                            currentBookId = candidate.bookId,
-                            currentBookTitle = candidate.title,
-                            lastError = error.message ?: error.javaClass.simpleName,
-                            nextRetryAt = Instant.ofEpochMilli(nextRetryAt).toString(),
-                        )
-                        log("automatic shelf failed: ${candidate.title}, ${error.message}")
-                        if (dueTargets.size > 1) continue
-                    }
-                } else {
-                    currentStatus = currentStatus.copy(
-                        state = "waiting",
-                        draftVersion = draft.draftVersion,
-                        changes = draft.changes.size,
-                        blockers = blockers,
-                        currentBookId = batch.first().bookId,
-                        currentBookTitle = batchLabel,
-                        waitingSince = Instant.ofEpochMilli(armedAt).toString(),
-                        lastError = null,
-                        nextRetryAt = null,
+                            currentBookId = batch.first().bookId,
+                            currentBookTitle = batchLabel,
+                            waitingSince = Instant.ofEpochMilli(armedAt).toString(),
+                            lastError = null,
+                            nextRetryAt = null,
+                        ),
                     )
+                    val remainingDebounce = (armedAt + debounceMs - now().toEpochMilli()).coerceAtLeast(0L)
+                    awaitWakeup(minOf(remainingDebounce, scanIntervalMs))
+                    continue
                 }
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Throwable) {
-                currentStatus = currentStatus.copy(
-                    state = "failed",
-                    lastError = error.message ?: error.javaClass.simpleName,
+                consecutiveScanErrors = (consecutiveScanErrors + 1).coerceAtMost(4)
+                updateStatus(
+                    _statusFlow.value.copy(
+                        state = "failed",
+                        lastError = error.message ?: error.javaClass.simpleName,
+                    ),
                 )
                 log("automatic shelf scan failed: ${error.message}")
+                val backoffMs = (SCAN_ERROR_BASE_DELAY_MS shl (consecutiveScanErrors - 1))
+                    .coerceAtMost(SCAN_ERROR_MAX_DELAY_MS)
+                scanErrorUntilMs = now().toEpochMilli() + backoffMs
+                awaitWakeup(backoffMs)
             }
-            delay(scanIntervalMs)
         }
     }
 
@@ -367,5 +541,7 @@ class KindleAutoPublishScheduler(
     private companion object {
         const val MAX_BATCH_SIZE = 20
         const val MAX_RETRY_DELAY_MS = 30L * 60 * 1000
+        const val SCAN_ERROR_BASE_DELAY_MS = 5_000L
+        const val SCAN_ERROR_MAX_DELAY_MS = 60_000L
     }
 }
