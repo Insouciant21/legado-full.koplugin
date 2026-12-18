@@ -320,132 +320,41 @@ class RuleRunner(
      */
     fun exploreCategories(sourceJson: String): List<ExploreCategory> {
         val source = sourceJson.objectValue()
-        val rawExploreUrl = source.string("exploreUrl")?.trim() ?: return emptyList()
-        if (rawExploreUrl.isBlank()) return emptyList()
         val sourceUrl = source.string("bookSourceUrl") ?: ""
-        val execContext = sourceContext(source, sourceUrl)
-
-        val evaluated = jsSandbox.withSourceContext(execContext) {
-            if (rawExploreUrl.trimStart().startsWith("@js:") || rawExploreUrl.trimStart().startsWith("js:") || rawExploreUrl.contains("<js>")) {
-                val jsCode = if (rawExploreUrl.contains("<js>")) {
-                    rawExploreUrl.substringAfter("<js>").substringBefore("</js>")
-                } else {
-                    rawExploreUrl.trimStart().removePrefix("@js:").removePrefix("js:")
-                }
-                jsSandbox.eval(jsCode, mapOf("baseUrl" to sourceUrl, "sourceId" to sourceUrl), execContext) ?: ""
-            } else {
-                rawExploreUrl
-            }
-        }.trim()
-
-        if (evaluated.isBlank()) return emptyList()
-        return parseExploreCategoriesText(evaluated, sourceUrl)
-    }
-
-    private fun parseExploreCategoriesText(text: String, baseUrl: String): List<ExploreCategory> {
-        val trimmed = text.trim()
-        if (trimmed.startsWith("[") && trimmed.endsWith("]")) {
-            val jsonCategories = runCatching {
-                val element = json.parseToJsonElement(trimmed)
-                if (element is JsonArray) {
-                    parseJsonCategories(element, baseUrl)
-                } else null
-            }.getOrNull()
-            if (!jsonCategories.isNullOrEmpty()) {
-                return jsonCategories
-            }
-        }
-        return parseLineBasedCategories(text, baseUrl)
-    }
-
-    private fun parseJsonCategories(array: JsonArray, baseUrl: String): List<ExploreCategory> {
-        return array.mapNotNull { elem ->
-            if (elem !is JsonObject) return@mapNotNull null
-            val title = elem.string("title") ?: elem.string("name") ?: return@mapNotNull null
-            val urlElem = elem["url"]
-            if (urlElem is JsonArray) {
-                val sub = parseJsonCategories(urlElem, baseUrl)
-                ExploreCategory(title = title, url = null, subCategories = sub)
-            } else {
-                val rawUrl = (urlElem as? JsonPrimitive)?.contentOrNull
-                val subArray = (elem["subCategories"] ?: elem["children"] ?: elem["list"] ?: elem["items"]) as? JsonArray
-                val sub = if (subArray != null) parseJsonCategories(subArray, baseUrl) else emptyList()
-                ExploreCategory(
-                    title = title,
-                    url = rawUrl?.takeIf { it.isNotBlank() },
-                    subCategories = sub,
-                )
-            }
-        }
-    }
-
-    private fun parseLineBasedCategories(text: String, baseUrl: String): List<ExploreCategory> {
-        val lines = text.lines()
-        val result = mutableListOf<ExploreCategory>()
-        var currentGroup: String? = null
-        val currentGroupItems = mutableListOf<ExploreCategory>()
-
-        fun flushGroup() {
-            if (currentGroup != null) {
-                if (currentGroupItems.isNotEmpty()) {
-                    result.add(ExploreCategory(title = currentGroup!!, url = null, subCategories = currentGroupItems.toList()))
-                    currentGroupItems.clear()
-                } else {
-                    result.add(ExploreCategory(title = currentGroup!!, url = null))
-                }
-                currentGroup = null
-            }
-        }
-
-        for (line in lines) {
-            val trimmedLine = line.trim()
-            if (trimmedLine.isBlank()) continue
-
-            val separator = when {
-                line.contains("::") -> "::"
-                line.contains("&&") -> "&&"
-                else -> null
-            }
-
-            if (separator != null) {
-                val parts = line.split(separator)
-                val title = parts[0].trim()
-                val url = if (parts.size > 1) {
-                    val rawUrlPart = parts[1].trim()
-                    rawUrlPart.takeIf { it.isNotBlank() }
-                } else null
-
-                val hasIndent = line.startsWith(" ") || line.startsWith("\t") || line.startsWith("　")
-                val item = ExploreCategory(title = title, url = url)
-
-                if (hasIndent && currentGroup != null) {
-                    currentGroupItems.add(item)
-                } else if (currentGroup != null) {
-                    currentGroupItems.add(item)
-                } else {
-                    result.add(item)
-                }
-            } else {
-                flushGroup()
-                currentGroup = trimmedLine
-            }
-        }
-        flushGroup()
-        return result
+        // 校验链路不读写发现页共享缓存，避免覆盖已生效版本的缓存项。
+        val (kinds, _) = resolveInternalExploreKinds(
+            sourceId = sourceUrl,
+            sourceJson = sourceJson,
+            sourceVersion = 0L,
+            sourceUpdatedAt = 0L,
+            forceRefresh = true,
+            persistCache = false,
+        )
+        return kinds.map { ExploreCategory(title = it.title, url = it.url) }
     }
 
     /**
      * 根据分类 URL 获取发现书籍列表。
      *
-     * 遵循 Legado 生态规范：优先使用 ruleExplore，若为空自动回退至 ruleSearch。
+     * 遵循 Legado 生态规范：优先使用 ruleExplore，若为空自动回退至 ruleSearch；
+     * 注入该书源的 `infoMap`（对齐 Android `WebBook.exploreBook` → `AnalyzeUrl`）。
      */
-    fun exploreBooks(sourceJson: String, exploreUrl: String, page: Int = 1): List<SearchResult> {
+    fun exploreBooks(
+        sourceJson: String,
+        exploreUrl: String,
+        page: Int = 1,
+        infoMap: MutableMap<String, String>? = null,
+    ): List<SearchResult> {
         val source = sourceJson.objectValue()
         val sourceKey = sourceId(source)
         val sourceUrl = sourceBaseUrl(source)
-        val execContext = sourceContext(source, sourceKey)
+        val effectiveInfoMap = infoMap ?: database?.getExploreInfoMap(sourceKey) ?: linkedMapOf()
+        val beforeSnapshot = effectiveInfoMap.toMap()
+        val execContext = sourceContext(source, sourceKey).copy(
+            exploreInfoMap = effectiveInfoMap,
+        )
 
-        return jsSandbox.withSourceContext(execContext) {
+        val results = jsSandbox.withSourceContext(execContext) {
             val evaluatedUrl = if (exploreUrl.trimStart().startsWith("@js:") || exploreUrl.trimStart().startsWith("js:") || exploreUrl.contains("<js>")) {
                 val jsCode = if (exploreUrl.contains("<js>")) {
                     exploreUrl.substringAfter("<js>").substringBefore("</js>")
@@ -514,6 +423,10 @@ class RuleRunner(
                 results
             }
         }
+        if (infoMap == null && effectiveInfoMap != beforeSnapshot) {
+            database?.saveExploreInfoMap(sourceKey, effectiveInfoMap)
+        }
+        return results
     }
 
     /**

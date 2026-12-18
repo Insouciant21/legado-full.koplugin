@@ -8,7 +8,21 @@ import {
 } from './offlineStorage'
 import i18n, { getCurrentLocale } from './i18n'
 
-export type SourceSummary = { id: string; name: string; url: string; group?: string; enabled: boolean; isJsSource: boolean; hasLogin: boolean; updatedAt: number; version: number }
+export type SourceSummary = {
+  id: string
+  name: string
+  url: string
+  group?: string
+  enabled: boolean
+  isJsSource: boolean
+  hasLogin: boolean
+  updatedAt: number
+  version: number
+  enabledExplore?: boolean
+  hasExplore?: boolean
+  customOrder?: number
+  bookSourceType?: number
+}
 export type SourceRecord = { id: string; json: string; version: number; updatedAt: number }
 export type SearchResult = {
   sourceId: string
@@ -410,6 +424,59 @@ export type SourceCheckResponse = {
   results: SourceCheckResult[]
 }
 
+export type ExploreKindItem = {
+  id: string
+  title: string
+  displayTitle: string
+  type: 'url' | 'button' | 'toggle' | 'select' | 'text' | string
+  hasUrl: boolean
+  hasAction: boolean
+  chars?: string[] | null
+  default?: string | null
+  style?: FlexChildStyle | null
+}
+
+export type ExploreCategoriesResponse = {
+  sourceId: string
+  sourceName: string
+  cached: boolean
+  items: ExploreKindItem[]
+  infoMap: Record<string, string>
+  error?: string | null
+}
+
+export type ExploreBooksResponse = {
+  sourceId: string
+  categoryId: string
+  title: string
+  page: number
+  books: SearchResult[]
+  hasMore: boolean
+}
+
+export type ExploreActionRequest = {
+  controlId: string
+  value?: string | null
+  infoMap?: Record<string, string>
+  isLongClick?: boolean
+}
+
+export type ExploreActionResponse = {
+  success: boolean
+  error?: string | null
+  toastMessages: string[]
+  openUrl?: string | null
+  copyText?: string | null
+  infoMap: Record<string, string>
+  refreshExplore: boolean
+}
+
+export type ExploreSettingsRequest = {
+  enabledExplore?: boolean
+  pinToTop?: boolean
+  customOrder?: number
+}
+
 
 export type BookRecleanResponse = {
   sourceId: string
@@ -593,6 +660,31 @@ export const api = {
     request<SourceHealthCheckResponse>('/api/sources/health-check', { method: 'POST', body: JSON.stringify({ ids, timeoutMs }) }),
   checkSources: (ids?: string[], options?: SourceCheckOptions) =>
     request<SourceCheckResponse>('/api/sources/check', { method: 'POST', body: JSON.stringify({ ids, options: options ?? {} }) }),
+  exploreSources: (query = '', group = '') => {
+    const params = new URLSearchParams()
+    if (query.trim()) params.set('q', query.trim())
+    if (group.trim()) params.set('group', group.trim())
+    const suffix = params.toString() ? `?${params.toString()}` : ''
+    return request<SourceSummary[]>(`/api/explore/sources${suffix}`)
+  },
+  exploreCategories: (sourceId: string) =>
+    request<ExploreCategoriesResponse>(`/api/sources/${encodeURIComponent(sourceId)}/explore/categories`),
+  refreshExploreCategories: (sourceId: string) =>
+    request<ExploreCategoriesResponse>(`/api/sources/${encodeURIComponent(sourceId)}/explore/categories/refresh`, { method: 'POST' }),
+  exploreBooks: (sourceId: string, catId: string, page = 1) =>
+    request<ExploreBooksResponse>(
+      `/api/sources/${encodeURIComponent(sourceId)}/explore/books?catId=${encodeURIComponent(catId)}&page=${page}`,
+    ),
+  executeExploreAction: (sourceId: string, payload: ExploreActionRequest) =>
+    request<ExploreActionResponse>(`/api/sources/${encodeURIComponent(sourceId)}/explore/action`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  updateExploreSettings: (sourceId: string, payload: ExploreSettingsRequest) =>
+    request<SourceSummary>(`/api/sources/${encodeURIComponent(sourceId)}/explore/settings`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
   exportSources: (ids?: string[]) =>
     request<string[]>(`/api/sources/export${ids && ids.length > 0 ? `?${ids.map(id => `id=${encodeURIComponent(id)}`).join('&')}` : ''}`),
   /** 浏览器直接上传 Android Legado 备份 ZIP。 */

@@ -103,6 +103,7 @@ fun Route.apiRoutes(
     )
     route("/api") {
         registerSourceRoutes(ctx)
+        registerExploreRoutes(ctx)
         registerMediaRoutes(ctx)
         registerBookshelfRoutes(ctx)
         registerVerificationRoutes(ctx)

@@ -1,7 +1,8 @@
-export type AppPage = 'sources' | 'library' | 'shelf' | 'devices' | 'reader'
+export type AppPage = 'sources' | 'library' | 'explore' | 'shelf' | 'devices' | 'reader'
 
 const PAGE_PATHS: Record<AppPage, string> = {
   library: '/',
+  explore: '/explore/',
   shelf: '/library/',
   sources: '/sources/',
   devices: '/devices/',
@@ -9,6 +10,7 @@ const PAGE_PATHS: Record<AppPage, string> = {
 }
 
 const LEGACY_HASH_PAGES: Record<string, AppPage> = {
+  '#explore': 'explore',
   '#sources': 'sources',
   '#shelf': 'shelf',
   '#devices': 'devices',
@@ -17,6 +19,7 @@ const LEGACY_HASH_PAGES: Record<string, AppPage> = {
 
 function normalizePath(pathname: string): string {
   const normalized = pathname.replace(/\/+$/, '') || '/'
+  if (normalized === '/explore') return '/explore/'
   if (normalized === '/library') return '/library/'
   if (normalized === '/sources') return '/sources/'
   if (normalized === '/devices') return '/devices/'
@@ -29,6 +32,8 @@ export function pageFromPath(pathname: string, hash = ''): AppPage {
   if (legacyPage) return legacyPage
 
   switch (normalizePath(pathname)) {
+    case '/explore/':
+      return 'explore'
     case '/library/':
       return 'shelf'
     case '/sources/':
