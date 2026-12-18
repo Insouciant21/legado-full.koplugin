@@ -63,6 +63,8 @@ data class JsExecutionContext(
     val database: Database? = null,
     val initialLoginInfo: MutableMap<String, String> = mutableMapOf(),
     val loginUiDefaults: MutableMap<String, String> = mutableMapOf(),
+    /** 发现页控件状态表（对齐 Android `InfoMap`），注入为 `infoMap`。 */
+    val exploreInfoMap: MutableMap<String, String>? = null,
     val isLongClick: Boolean = false,
     val toastMessages: MutableList<String> = mutableListOf(),
     var openUrl: String? = null,
@@ -472,6 +474,10 @@ class JsSandbox(private val runner: RuleRunner? = null) {
             ScriptableObject.putProperty(scope, "book", createBookBridge(scope, context))
             // chapter 对象：正文规则会引用 chapter.index / chapter.title
             ScriptableObject.putProperty(scope, "chapter", createChapterBridge(scope, context))
+            // 发现页 infoMap 对象：对齐 Android `InfoMap(sourceUrl)`，支持方法调用与键值下标访问
+            context?.exploreInfoMap?.let { infoMap ->
+                ScriptableObject.putProperty(scope, "infoMap", createInfoMapBridge(scope, infoMap))
+            }
 
             // 先单独求值 jsLib：只建立函数定义，其结果不参与补全值。
             // 失败不中断解析，但必须保留诊断；登录动作视 lastError 为失败。
@@ -776,6 +782,113 @@ class JsSandbox(private val runner: RuleRunner? = null) {
             }
         })
         return book
+    }
+
+    /**
+     * 对齐 Android `InfoMap(sourceUrl)`：支持 `infoMap['k']`、`infoMap['k'] = 'v'`
+     * 以及 `infoMap.get(k)` / `infoMap.get()` / `infoMap.put(k, v)` / `infoMap.set(obj)` /
+     * `infoMap.remove(k)` / `infoMap.clear()` / `infoMap.containsKey(k)` / `infoMap.save()` / `infoMap.saveNow()`。
+     */
+    private fun createInfoMapBridge(scope: Scriptable, backing: MutableMap<String, String>): ScriptableObject {
+        val reservedMethods = setOf("get", "put", "set", "remove", "clear", "containsKey", "save", "saveNow", "keys", "size", "isEmpty")
+        val obj = object : ScriptableObject() {
+            override fun getClassName(): String = "InfoMap"
+
+            override fun get(name: String, start: Scriptable): Any? {
+                if (name in reservedMethods) return super.get(name, start)
+                return backing[name] ?: super.get(name, start)
+            }
+
+            override fun has(name: String, start: Scriptable): Boolean {
+                return name in reservedMethods || backing.containsKey(name) || super.has(name, start)
+            }
+
+            override fun put(name: String, start: Scriptable, value: Any?) {
+                if (name in reservedMethods) {
+                    super.put(name, start, value)
+                    return
+                }
+                if (value == null || value == Context.getUndefinedValue()) {
+                    backing.remove(name)
+                } else {
+                    backing[name] = stringifyJsValue(value) ?: value.toString()
+                }
+            }
+
+            override fun delete(name: String) {
+                backing.remove(name)
+                super.delete(name)
+            }
+
+            override fun getIds(): Array<Any> = backing.keys.toTypedArray()
+        }
+        obj.parentScope = scope
+        obj.prototype = ScriptableObject.getObjectPrototype(scope)
+
+        ScriptableObject.putProperty(obj, "get", object : BaseFunction() {
+            override fun call(cx: Context, s: Scriptable, thisObj: Scriptable, args: Array<out Any?>): Any? {
+                if (args.isEmpty() || args[0] == null || args[0] == Context.getUndefinedValue()) {
+                    return toJsValue(backing.toMap(), s)
+                }
+                val key = stringifyJsValue(args[0]) ?: return null
+                return backing[key]
+            }
+        })
+        ScriptableObject.putProperty(obj, "put", object : BaseFunction() {
+            override fun call(cx: Context, s: Scriptable, thisObj: Scriptable, args: Array<out Any?>): Any? {
+                val key = args.getOrNull(0)?.let(::stringifyJsValue) ?: return null
+                val raw = args.getOrNull(1)
+                val prev = backing[key]
+                if (raw == null || raw == Context.getUndefinedValue()) {
+                    backing.remove(key)
+                } else {
+                    backing[key] = stringifyJsValue(raw) ?: raw.toString()
+                }
+                return prev
+            }
+        })
+        ScriptableObject.putProperty(obj, "set", object : BaseFunction() {
+            override fun call(cx: Context, s: Scriptable, thisObj: Scriptable, args: Array<out Any?>): Any {
+                val raw = args.getOrNull(0)
+                if (raw is Scriptable) {
+                    backing.clear()
+                    raw.ids.forEach { id ->
+                        val k = id?.toString() ?: return@forEach
+                        val v = ScriptableObject.getProperty(raw, k)
+                        if (v != null && v != Scriptable.NOT_FOUND && v != Context.getUndefinedValue()) {
+                            backing[k] = stringifyJsValue(v) ?: v.toString()
+                        }
+                    }
+                }
+                return Context.getUndefinedValue()
+            }
+        })
+        ScriptableObject.putProperty(obj, "remove", object : BaseFunction() {
+            override fun call(cx: Context, s: Scriptable, thisObj: Scriptable, args: Array<out Any?>): Any? {
+                val key = args.getOrNull(0)?.let(::stringifyJsValue) ?: return null
+                return backing.remove(key)
+            }
+        })
+        ScriptableObject.putProperty(obj, "clear", object : BaseFunction() {
+            override fun call(cx: Context, s: Scriptable, thisObj: Scriptable, args: Array<out Any?>): Any {
+                backing.clear()
+                return Context.getUndefinedValue()
+            }
+        })
+        ScriptableObject.putProperty(obj, "containsKey", object : BaseFunction() {
+            override fun call(cx: Context, s: Scriptable, thisObj: Scriptable, args: Array<out Any?>): Any {
+                val key = args.getOrNull(0)?.let(::stringifyJsValue) ?: return false
+                return backing.containsKey(key)
+            }
+        })
+        val noOpSave = object : BaseFunction() {
+            override fun call(cx: Context, s: Scriptable, thisObj: Scriptable, args: Array<out Any?>): Any {
+                return Context.getUndefinedValue()
+            }
+        }
+        ScriptableObject.putProperty(obj, "save", noOpSave)
+        ScriptableObject.putProperty(obj, "saveNow", noOpSave)
+        return obj
     }
 
     /**

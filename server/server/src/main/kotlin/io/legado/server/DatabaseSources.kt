@@ -29,9 +29,9 @@ import kotlin.concurrent.withLock
 
 fun Database.listSources(query: String?): List<SourceSummary> = connect { db ->
     val sql = if (query.isNullOrBlank()) {
-        "select id, name, source_url, source_group, enabled, is_js, updated_at, version, has_login from source order by name collate nocase"
+        "select id, name, source_url, source_group, enabled, is_js, updated_at, version, has_login, enabled_explore, has_explore, custom_order, book_source_type from source order by name collate nocase"
     } else {
-        "select id, name, source_url, source_group, enabled, is_js, updated_at, version, has_login from source where name like ? or source_url like ? order by name collate nocase"
+        "select id, name, source_url, source_group, enabled, is_js, updated_at, version, has_login, enabled_explore, has_explore, custom_order, book_source_type from source where name like ? or source_url like ? order by name collate nocase"
     }
     db.prepareStatement(sql).use { statement ->
         if (!query.isNullOrBlank()) { statement.setString(1, "%$query%"); statement.setString(2, "%$query%") }
@@ -49,6 +49,10 @@ fun Database.listSources(query: String?): List<SourceSummary> = connect { db ->
                             hasLogin = rs.getInt(9) == 1,
                             updatedAt = rs.getLong(7),
                             version = rs.getLong(8),
+                            enabledExplore = rs.getInt(10) == 1,
+                            hasExplore = rs.getInt(11) == 1,
+                            customOrder = rs.getInt(12),
+                            bookSourceType = rs.getInt(13),
                         )
                     )
                 }
@@ -87,7 +91,7 @@ fun Database.searchSourcePicker(query: String?, groups: List<String> = emptyList
         }
         conditions += "(${groupConditions.joinToString(" or ")})"
     }
-    val sql = "select id, name, source_url, source_group, enabled, is_js, updated_at, version, has_login from source where ${conditions.joinToString(" and ")} order by name collate nocase"
+    val sql = "select id, name, source_url, source_group, enabled, is_js, updated_at, version, has_login, enabled_explore, has_explore, custom_order, book_source_type from source where ${conditions.joinToString(" and ")} order by name collate nocase"
     val items = db.prepareStatement(sql).use { statement ->
         params.forEachIndexed { index, value -> statement.setString(index + 1, value) }
         statement.executeQuery().use { rs ->
@@ -104,6 +108,10 @@ fun Database.searchSourcePicker(query: String?, groups: List<String> = emptyList
                             hasLogin = rs.getInt(9) == 1,
                             updatedAt = rs.getLong(7),
                             version = rs.getLong(8),
+                            enabledExplore = rs.getInt(10) == 1,
+                            hasExplore = rs.getInt(11) == 1,
+                            customOrder = rs.getInt(12),
+                            bookSourceType = rs.getInt(13),
                         )
                     )
                 }
@@ -302,15 +310,22 @@ fun Database.saveSource(parsed: ParsedSource, expectedVersion: Long?): SourceRec
         val current = db.prepareStatement("select version from source where id = ?").use { it.setString(1, parsed.id); it.executeQuery().use { rs -> if (rs.next()) rs.getLong(1) else null } }
         if (expectedVersion != null && current != expectedVersion) throw VersionConflict()
         val version = (current ?: 0) + 1; val now = System.currentTimeMillis()
-        db.prepareStatement("""insert into source(id,name,source_url,source_group,enabled,is_js,payload,version,updated_at,has_login)
-            values(?,?,?,?,?,?,?,?,?,?) on conflict(id) do update set name=excluded.name,source_url=excluded.source_url,source_group=excluded.source_group,enabled=excluded.enabled,is_js=excluded.is_js,payload=excluded.payload,version=excluded.version,updated_at=excluded.updated_at,has_login=excluded.has_login""").use {
-            it.setString(1, parsed.id); it.setString(2, parsed.name); it.setString(3, parsed.url); it.setString(4, parsed.group); it.setInt(5, if (parsed.enabled) 1 else 0); it.setInt(6, if (parsed.isJs) 1 else 0); it.setString(7, parsed.json); it.setLong(8, version); it.setLong(9, now); it.setInt(10, if (parsed.hasLogin) 1 else 0); it.executeUpdate()
+        db.prepareStatement("""insert into source(id,name,source_url,source_group,enabled,is_js,payload,version,updated_at,has_login,enabled_explore,has_explore,custom_order,book_source_type)
+            values(?,?,?,?,?,?,?,?,?,?,?,?,?,?) on conflict(id) do update set name=excluded.name,source_url=excluded.source_url,source_group=excluded.source_group,enabled=excluded.enabled,is_js=excluded.is_js,payload=excluded.payload,version=excluded.version,updated_at=excluded.updated_at,has_login=excluded.has_login,enabled_explore=excluded.enabled_explore,has_explore=excluded.has_explore,custom_order=excluded.custom_order,book_source_type=excluded.book_source_type""").use {
+            it.setString(1, parsed.id); it.setString(2, parsed.name); it.setString(3, parsed.url); it.setString(4, parsed.group); it.setInt(5, if (parsed.enabled) 1 else 0); it.setInt(6, if (parsed.isJs) 1 else 0); it.setString(7, parsed.json); it.setLong(8, version); it.setLong(9, now); it.setInt(10, if (parsed.hasLogin) 1 else 0)
+            it.setInt(11, if (parsed.enabledExplore) 1 else 0); it.setInt(12, if (parsed.hasExplore) 1 else 0); it.setInt(13, parsed.customOrder); it.setInt(14, parsed.bookSourceType)
+            it.executeUpdate()
         }
+        db.prepareStatement("delete from source_explore_cache where source_id = ?").use { it.setString(1, parsed.id); it.executeUpdate() }
         db.commit(); SourceRecord(parsed.id, parsed.json, version, now)
     } catch (error: Throwable) { db.rollback(); throw error } finally { db.autoCommit = true }
 }
 
-fun Database.deleteSource(id: String): Boolean = write { db -> db.prepareStatement("delete from source where id = ?").use { it.setString(1, id); it.executeUpdate() == 1 } }
+fun Database.deleteSource(id: String): Boolean = writeTransaction { db ->
+    db.prepareStatement("delete from source_explore_cache where source_id = ?").use { it.setString(1, id); it.executeUpdate() }
+    db.prepareStatement("delete from source_explore_state where source_id = ?").use { it.setString(1, id); it.executeUpdate() }
+    db.prepareStatement("delete from source where id = ?").use { it.setString(1, id); it.executeUpdate() == 1 }
+}
 
 fun Database.batchUpdateSources(ids: List<String>, action: String, group: String? = null): Int {
     val distinctIds = ids.filter { it.isNotBlank() }.distinct()
@@ -408,11 +423,13 @@ fun Database.importSources(rawSources: List<String>, applyGroups: Boolean = fals
         try {
             db.prepareStatement("select version from source where id = ?").use { current ->
                 db.prepareStatement(
-                    "insert into source(id,name,source_url,source_group,enabled,is_js,payload,version,updated_at,has_login) " +
-                        "values(?,?,?,?,?,?,?,?,?,?) on conflict(id) do update set " +
+                    "insert into source(id,name,source_url,source_group,enabled,is_js,payload,version,updated_at,has_login,enabled_explore,has_explore,custom_order,book_source_type) " +
+                        "values(?,?,?,?,?,?,?,?,?,?,?,?,?,?) on conflict(id) do update set " +
                         "name=excluded.name,source_url=excluded.source_url,${groupOnConflict}enabled=excluded.enabled," +
                         "is_js=excluded.is_js,payload=excluded.payload,version=excluded.version," +
-                        "updated_at=excluded.updated_at,has_login=excluded.has_login",
+                        "updated_at=excluded.updated_at,has_login=excluded.has_login," +
+                        "enabled_explore=excluded.enabled_explore,has_explore=excluded.has_explore," +
+                        "custom_order=excluded.custom_order,book_source_type=excluded.book_source_type",
                 ).use { save ->
                     unique.values.forEach { parsed ->
                         current.setString(1, parsed.id)
@@ -420,9 +437,19 @@ fun Database.importSources(rawSources: List<String>, applyGroups: Boolean = fals
                         if (version == null) imported++ else updated++
                         save.setString(1, parsed.id); save.setString(2, parsed.name); save.setString(3, parsed.url); save.setString(4, parsed.group)
                         save.setInt(5, if (parsed.enabled) 1 else 0); save.setInt(6, if (parsed.isJs) 1 else 0); save.setString(7, parsed.json)
-                        save.setLong(8, (version ?: 0) + 1); save.setLong(9, System.currentTimeMillis()); save.setInt(10, if (parsed.hasLogin) 1 else 0); save.addBatch()
+                        save.setLong(8, (version ?: 0) + 1); save.setLong(9, System.currentTimeMillis()); save.setInt(10, if (parsed.hasLogin) 1 else 0)
+                        save.setInt(11, if (parsed.enabledExplore) 1 else 0); save.setInt(12, if (parsed.hasExplore) 1 else 0)
+                        save.setInt(13, parsed.customOrder); save.setInt(14, parsed.bookSourceType)
+                        save.addBatch()
                     }
                     save.executeBatch()
+                }
+                db.prepareStatement("delete from source_explore_cache where source_id = ?").use { clearCache ->
+                    unique.keys.forEach { id ->
+                        clearCache.setString(1, id)
+                        clearCache.addBatch()
+                    }
+                    clearCache.executeBatch()
                 }
             }
             db.commit()
@@ -800,5 +827,215 @@ fun Database.parseCookieString(cookieStr: String): Map<String, String> {
         }
     }
     return result
+}
+
+// =========================================================================
+// 发现（Explore）查询、置顶/开关、infoMap 持久化与分类缓存
+// =========================================================================
+
+/**
+ * 列出支持发现的书源（对齐 Android `BookSourceDao.flowExplore()`）：
+ * 只要求 `enabled_explore = 1` 且 `has_explore = 1`，**不要求**搜索总开关 `enabled = 1`；
+ * 按 `custom_order asc, name collate nocase` 排序。
+ */
+fun Database.listExploreSources(query: String? = null, group: String? = null): List<SourceSummary> = connect { db ->
+    val conditions = mutableListOf("enabled_explore = 1", "has_explore = 1")
+    val params = mutableListOf<String>()
+    val q = query?.trim()?.takeIf { it.isNotEmpty() }
+    if (q != null) {
+        conditions += "(name like ? collate nocase or source_url like ? collate nocase or coalesce(source_group, '') like ? collate nocase)"
+        val pattern = "%$q%"
+        params += pattern
+        params += pattern
+        params += pattern
+    }
+    val g = group?.trim()?.takeIf { it.isNotEmpty() }
+    if (g != null) {
+        if (g == SourceGroupFilter.UNGROUPED) {
+            conditions += "(source_group is null or trim(source_group) = '')"
+        } else {
+            conditions += "source_group = ? collate nocase"
+            params += g
+        }
+    }
+    val sql = """
+        select id, name, source_url, source_group, enabled, is_js, updated_at, version, has_login,
+               enabled_explore, has_explore, custom_order, book_source_type
+        from source
+        where ${conditions.joinToString(" and ")}
+        order by custom_order asc, name collate nocase
+    """.trimIndent()
+    db.prepareStatement(sql).use { stmt ->
+        params.forEachIndexed { idx, value -> stmt.setString(idx + 1, value) }
+        stmt.executeQuery().use { rs ->
+            buildList {
+                while (rs.next()) {
+                    add(
+                        SourceSummary(
+                            id = rs.getString(1),
+                            name = rs.getString(2),
+                            url = rs.getString(3),
+                            group = rs.getString(4),
+                            enabled = rs.getInt(5) == 1,
+                            isJsSource = rs.getInt(6) == 1,
+                            hasLogin = rs.getInt(9) == 1,
+                            updatedAt = rs.getLong(7),
+                            version = rs.getLong(8),
+                            enabledExplore = rs.getInt(10) == 1,
+                            hasExplore = rs.getInt(11) == 1,
+                            customOrder = rs.getInt(12),
+                            bookSourceType = rs.getInt(13),
+                        )
+                    )
+                }
+            }
+        }
+    }
+}
+
+/**
+ * 在同一事务内更新单个书源的发现开关（`enabledExplore`）和/或排序权重（`pinToTop` / `customOrder`），
+ * 同步更新 `payload` 与索引列，不改动 `enabled`（搜索开关）。
+ */
+fun Database.updateSourceExploreSettings(
+    id: String,
+    enabledExplore: Boolean? = null,
+    pinToTop: Boolean? = null,
+    customOrder: Int? = null,
+): SourceSummary? = writeTransaction { db ->
+    val row = db.prepareStatement(
+        """
+        select name, source_url, source_group, enabled, is_js, payload, version, has_login,
+               enabled_explore, has_explore, custom_order, book_source_type
+        from source where id = ?
+        """.trimIndent(),
+    ).use { stmt ->
+        stmt.setString(1, id)
+        stmt.executeQuery().use { rs ->
+            if (!rs.next()) null else object {
+                val name = rs.getString(1)
+                val url = rs.getString(2)
+                val group = rs.getString(3)
+                val enabled = rs.getInt(4) == 1
+                val isJs = rs.getInt(5) == 1
+                val payload = rs.getString(6)
+                val version = rs.getLong(7)
+                val hasLogin = rs.getInt(8) == 1
+                val enabledExplore = rs.getInt(9) == 1
+                val hasExplore = rs.getInt(10) == 1
+                val customOrder = rs.getInt(11)
+                val bookSourceType = rs.getInt(12)
+            }
+        }
+    } ?: return@writeTransaction null
+
+    val targetOrder = when {
+        pinToTop == true -> {
+            val minOrder = db.createStatement().use { stmt ->
+                stmt.executeQuery("select coalesce(min(custom_order), 0) from source").use { rs ->
+                    if (rs.next()) rs.getInt(1) else 0
+                }
+            }
+            minOrder - 1
+        }
+        customOrder != null -> customOrder
+        else -> row.customOrder
+    }
+    val targetEnabledExplore = enabledExplore ?: row.enabledExplore
+    val syncedPayload = SourceCodec.withExploreSettings(row.payload, targetEnabledExplore, targetOrder)
+    val nextVersion = row.version + 1
+    val now = System.currentTimeMillis()
+    db.prepareStatement(
+        "update source set payload = ?, enabled_explore = ?, custom_order = ?, version = ?, updated_at = ? where id = ?",
+    ).use { stmt ->
+        stmt.setString(1, syncedPayload)
+        stmt.setInt(2, if (targetEnabledExplore) 1 else 0)
+        stmt.setInt(3, targetOrder)
+        stmt.setLong(4, nextVersion)
+        stmt.setLong(5, now)
+        stmt.setString(6, id)
+        stmt.executeUpdate()
+    }
+    SourceSummary(
+        id = id,
+        name = row.name,
+        url = row.url,
+        group = row.group,
+        enabled = row.enabled,
+        isJsSource = row.isJs,
+        hasLogin = row.hasLogin,
+        updatedAt = now,
+        version = nextVersion,
+        enabledExplore = targetEnabledExplore,
+        hasExplore = row.hasExplore,
+        customOrder = targetOrder,
+        bookSourceType = row.bookSourceType,
+    )
+}
+
+fun Database.getExploreInfoMap(sourceId: String): MutableMap<String, String> = connect { db ->
+    db.prepareStatement("select info_map from source_explore_state where source_id = ?").use { stmt ->
+        stmt.setString(1, sourceId)
+        stmt.executeQuery().use { rs ->
+            if (!rs.next()) return@connect linkedMapOf()
+            val raw = rs.getString(1) ?: return@connect linkedMapOf()
+            runCatching {
+                Json.decodeFromString<Map<String, String>>(raw).toMutableMap()
+            }.getOrDefault(linkedMapOf())
+        }
+    }
+}
+
+fun Database.saveExploreInfoMap(sourceId: String, infoMap: Map<String, String>) = write { db ->
+    val now = System.currentTimeMillis()
+    val payload = Json.encodeToString(infoMap)
+    db.prepareStatement(
+        """
+        insert into source_explore_state(source_id, info_map, updated_at) values(?, ?, ?)
+        on conflict(source_id) do update set info_map = excluded.info_map, updated_at = excluded.updated_at
+        """.trimIndent(),
+    ).use { stmt ->
+        stmt.setString(1, sourceId)
+        stmt.setString(2, payload)
+        stmt.setLong(3, now)
+        stmt.executeUpdate()
+    }
+}
+
+data class ExploreCacheEntry(val cacheKey: String, val kindsJson: String, val updatedAt: Long)
+
+fun Database.getExploreCache(sourceId: String, cacheKey: String): ExploreCacheEntry? = connect { db ->
+    db.prepareStatement("select cache_key, kinds_json, updated_at from source_explore_cache where source_id = ?").use { stmt ->
+        stmt.setString(1, sourceId)
+        stmt.executeQuery().use { rs ->
+            if (!rs.next()) return@connect null
+            val storedKey = rs.getString(1)
+            if (storedKey != cacheKey) return@connect null
+            ExploreCacheEntry(storedKey, rs.getString(2), rs.getLong(3))
+        }
+    }
+}
+
+fun Database.saveExploreCache(sourceId: String, cacheKey: String, kindsJson: String) = write { db ->
+    val now = System.currentTimeMillis()
+    db.prepareStatement(
+        """
+        insert into source_explore_cache(source_id, cache_key, kinds_json, updated_at) values(?, ?, ?, ?)
+        on conflict(source_id) do update set cache_key = excluded.cache_key, kinds_json = excluded.kinds_json, updated_at = excluded.updated_at
+        """.trimIndent(),
+    ).use { stmt ->
+        stmt.setString(1, sourceId)
+        stmt.setString(2, cacheKey)
+        stmt.setString(3, kindsJson)
+        stmt.setLong(4, now)
+        stmt.executeUpdate()
+    }
+}
+
+fun Database.clearExploreCache(sourceId: String) = write { db ->
+    db.prepareStatement("delete from source_explore_cache where source_id = ?").use { stmt ->
+        stmt.setString(1, sourceId)
+        stmt.executeUpdate()
+    }
 }
 

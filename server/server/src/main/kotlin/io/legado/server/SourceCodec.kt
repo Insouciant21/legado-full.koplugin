@@ -17,6 +17,10 @@ data class ParsedSource(
     val isJs: Boolean,
     val hasLogin: Boolean = false,
     val json: String,
+    val enabledExplore: Boolean = true,
+    val hasExplore: Boolean = false,
+    val customOrder: Int = 0,
+    val bookSourceType: Int = 0,
 )
 
 object SourceCodec {
@@ -80,6 +84,10 @@ object SourceCodec {
         val hasLogin = !objectValue.string("loginUi").isNullOrBlank() ||
             !objectValue.string("loginUrl").isNullOrBlank() ||
             !objectValue.string("loginCheckJs").isNullOrBlank()
+        val enabledExplore = objectValue.boolean("enabledExplore") ?: true
+        val hasExplore = !objectValue.string("exploreUrl").isNullOrBlank()
+        val customOrder = objectValue.int("customOrder") ?: 0
+        val bookSourceType = objectValue.int("bookSourceType") ?: 0
         return ParsedSource(
             id = fixedUrl,
             name = name,
@@ -89,6 +97,10 @@ object SourceCodec {
             isJs = !objectValue.string("mainJs").isNullOrBlank(),
             hasLogin = hasLogin,
             json = normalizedJson,
+            enabledExplore = enabledExplore,
+            hasExplore = hasExplore,
+            customOrder = customOrder,
+            bookSourceType = bookSourceType,
         )
     }
 
@@ -163,6 +175,11 @@ object SourceCodec {
         return primitive.contentOrNull?.trim()
     }
 
+    private fun JsonObject.int(key: String): Int? {
+        val primitive = get(key) as? JsonPrimitive ?: return null
+        return primitive.contentOrNull?.trim()?.toIntOrNull()
+    }
+
     private fun JsonObject.boolean(key: String): Boolean? {
         val primitive = get(key) as? JsonPrimitive ?: return null
         primitive.booleanOrNull?.let { return it }
@@ -215,6 +232,43 @@ object SourceCodec {
         mutable["enabled"] = JsonPrimitive(enabled)
         return json.encodeToString(JsonElement.serializer(), JsonObject(mutable))
     }
+
+    /**
+     * 同步书源 JSON 中的 `enabledExplore` 与 `customOrder`，保持与派生索引列一致。
+     */
+    fun withExploreSettings(jsonText: String, enabledExplore: Boolean? = null, customOrder: Int? = null): String {
+        if (enabledExplore == null && customOrder == null) return jsonText
+        val cleanText = jsonText.trim().removePrefix("\uFEFF")
+        val objectValue = try { json.parseToJsonElement(cleanText) as? JsonObject } catch (_: Exception) { null } ?: return jsonText
+        val mutable = objectValue.toMutableMap()
+        if (enabledExplore != null) {
+            mutable["enabledExplore"] = JsonPrimitive(enabledExplore)
+        }
+        if (customOrder != null) {
+            mutable["customOrder"] = JsonPrimitive(customOrder)
+        }
+        return json.encodeToString(JsonElement.serializer(), JsonObject(mutable))
+    }
+
+    /** 提取源 payload 的发现索引元数据（用于老库迁移回填，不改写 payload 原文）。 */
+    fun extractExploreIndex(jsonText: String): ExploreIndexMeta {
+        val cleanText = jsonText.trim().removePrefix("\uFEFF")
+        val obj = try { json.parseToJsonElement(cleanText) as? JsonObject } catch (_: Exception) { null }
+            ?: return ExploreIndexMeta()
+        return ExploreIndexMeta(
+            enabledExplore = obj.boolean("enabledExplore") ?: true,
+            hasExplore = !obj.string("exploreUrl").isNullOrBlank(),
+            customOrder = obj.int("customOrder") ?: 0,
+            bookSourceType = obj.int("bookSourceType") ?: 0,
+        )
+    }
+
+    data class ExploreIndexMeta(
+        val enabledExplore: Boolean = true,
+        val hasExplore: Boolean = false,
+        val customOrder: Int = 0,
+        val bookSourceType: Int = 0,
+    )
 
     /** `bookSourceGroup` 的各种历史写法；`keepGroup = false` 时全部删净。 */
     private val GROUP_KEYS = listOf("bookSourceGroup", "sourceGroup", "group")

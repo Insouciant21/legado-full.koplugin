@@ -217,8 +217,64 @@ internal fun Database.migrateSourceTable(db: Connection) {
             it.executeUpdate("alter table source add column has_login integer not null default 0")
         }
     }
+    var addedExploreColumn = false
+    if ("enabled_explore" !in columns) {
+        db.createStatement().use {
+            it.executeUpdate("alter table source add column enabled_explore integer not null default 1")
+        }
+        addedExploreColumn = true
+    }
+    if ("has_explore" !in columns) {
+        db.createStatement().use {
+            it.executeUpdate("alter table source add column has_explore integer not null default 0")
+        }
+        addedExploreColumn = true
+    }
+    if ("custom_order" !in columns) {
+        db.createStatement().use {
+            it.executeUpdate("alter table source add column custom_order integer not null default 0")
+        }
+        addedExploreColumn = true
+    }
+    if ("book_source_type" !in columns) {
+        db.createStatement().use {
+            it.executeUpdate("alter table source add column book_source_type integer not null default 0")
+        }
+        addedExploreColumn = true
+    }
     db.createStatement().use {
         it.executeUpdate("update source set has_login = 1 where (payload like '%\"loginUi\"%' or payload like '%\"loginUrl\"%' or payload like '%\"loginCheckJs\"%') and (has_login is null or has_login = 0)")
+    }
+    if (addedExploreColumn) {
+        // 一次性回填派生索引列，严禁修改 payload 原文。
+        val rows = db.createStatement().use { stmt ->
+            stmt.executeQuery("select id, payload from source").use { rs ->
+                buildList {
+                    while (rs.next()) {
+                        add(rs.getString(1) to rs.getString(2))
+                    }
+                }
+            }
+        }
+        if (rows.isNotEmpty()) {
+            db.prepareStatement(
+                "update source set enabled_explore = ?, has_explore = ?, custom_order = ?, book_source_type = ? where id = ?",
+            ).use { update ->
+                rows.forEach { (id, payload) ->
+                    val meta = SourceCodec.extractExploreIndex(payload)
+                    update.setInt(1, if (meta.enabledExplore) 1 else 0)
+                    update.setInt(2, if (meta.hasExplore) 1 else 0)
+                    update.setInt(3, meta.customOrder)
+                    update.setInt(4, meta.bookSourceType)
+                    update.setString(5, id)
+                    update.addBatch()
+                }
+                update.executeBatch()
+            }
+        }
+    }
+    db.createStatement().use {
+        it.executeUpdate("create index if not exists idx_source_explore on source(enabled_explore, has_explore, custom_order asc)")
     }
 }
 internal fun Database.migrateBookContentCache(db: Connection) {
