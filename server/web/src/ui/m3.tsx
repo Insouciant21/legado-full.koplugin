@@ -461,51 +461,49 @@ export function M3Select({
     const collectScrollAncestors = () => {
       const targets: EventTarget[] = []
       const clipContainers: HTMLElement[] = []
-      const seen = new Set<EventTarget>()
+      const seenTargets = new Set<EventTarget>()
+      const visitedNodes = new Set<Node>([el])
+      const queue: Node[] = []
+
+      const enqueue = (node: Node | null | undefined) => {
+        if (node && !visitedNodes.has(node)) {
+          visitedNodes.add(node)
+          queue.push(node)
+        }
+      }
 
       const addTarget = (target: EventTarget | null | undefined) => {
-        if (target && !seen.has(target)) {
-          seen.add(target)
+        if (target && !seenTargets.has(target)) {
+          seenTargets.add(target)
           targets.push(target)
         }
       }
 
-      const inspectContainer = (node: HTMLElement) => {
-        if (node === document.documentElement || node === document.body) return
-        const { overflowY, overflowX } = window.getComputedStyle(node)
-        const scrollsY = /(auto|scroll|overlay)/.test(overflowY) && node.scrollHeight > node.clientHeight
-        const scrollsX = /(auto|scroll|overlay)/.test(overflowX) && node.scrollWidth > node.clientWidth
-        if (scrollsY || scrollsX) {
-          addTarget(node)
-          clipContainers.push(node)
-        }
-      }
+      if (el.assignedSlot) enqueue(el.assignedSlot)
+      enqueue(el.parentNode)
 
-      let cur: Node | null = el.parentNode
-      while (cur) {
-        if (cur instanceof HTMLElement) {
-          inspectContainer(cur)
-          if (cur.assignedSlot) {
-            let slotCur: Node | null = cur.assignedSlot
-            while (slotCur) {
-              if (slotCur instanceof HTMLElement) {
-                inspectContainer(slotCur)
-              }
-              const slotRoot = slotCur.getRootNode()
-              if (slotRoot instanceof ShadowRoot) {
-                addTarget(slotRoot)
-              }
-              slotCur = slotCur.parentNode
-            }
+      while (queue.length > 0) {
+        const node = queue.shift()!
+        if (
+          node instanceof HTMLElement &&
+          node !== document.documentElement &&
+          node !== document.body
+        ) {
+          const { overflowY, overflowX } = window.getComputedStyle(node)
+          const hasScrollableOverflow =
+            /(auto|scroll|overlay)/.test(overflowY) || /(auto|scroll|overlay)/.test(overflowX)
+          if (hasScrollableOverflow) {
+            addTarget(node)
+            clipContainers.push(node)
           }
+          if (node.assignedSlot) enqueue(node.assignedSlot)
         }
-        const root = cur.getRootNode()
-        if (root instanceof ShadowRoot && cur === root) {
-          addTarget(root)
-          cur = root.host
-          continue
+        if (node instanceof ShadowRoot) {
+          addTarget(node)
+          enqueue(node.host)
+        } else {
+          enqueue(node.parentNode)
         }
-        cur = cur.parentNode
       }
 
       return { targets, clipContainers }
@@ -552,12 +550,14 @@ export function M3Select({
         if (!container.isConnected) return false
         const cRect = container.getBoundingClientRect()
         if (cRect.width === 0 && cRect.height === 0) return false
-        return (
-          rect.bottom <= cRect.top ||
-          rect.top >= cRect.bottom ||
-          rect.right <= cRect.left ||
-          rect.left >= cRect.right
-        )
+        const { overflowY, overflowX } = window.getComputedStyle(container)
+        const clipsY =
+          /(auto|scroll|overlay)/.test(overflowY) &&
+          (rect.bottom <= cRect.top || rect.top >= cRect.bottom)
+        const clipsX =
+          /(auto|scroll|overlay)/.test(overflowX) &&
+          (rect.right <= cRect.left || rect.left >= cRect.right)
+        return clipsY || clipsX
       })
     }
 
