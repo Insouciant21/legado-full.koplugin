@@ -73,8 +73,13 @@ class BackupImporter(
         val parsedGroups = readSection(zip, entries, "bookgroup.json")?.let(::parseGroups).orEmpty()
         val parsedShelf = readSection(zip, entries, "bookshelf.json")?.let { parseShelf(it, parsedGroups) }.orEmpty()
         val parsedBookmarks = readSection(zip, entries, "bookmark.json")?.let(::parseBookmarks).orEmpty()
-        require(sources.isNotEmpty() || rules.isNotEmpty() || parsedShelf.isNotEmpty()) {
-            "不是 Legado 备份包：未找到 bookSource.json / replaceRule.json / bookshelf.json"
+        val rssSources = readSection(zip, entries, "rsssources.json")?.let(::parseRssSources).orEmpty()
+        val rssStars = readSection(zip, entries, "rssstar.json")?.let(::parseRssStars).orEmpty()
+        require(
+            sources.isNotEmpty() || rules.isNotEmpty() || parsedShelf.isNotEmpty() ||
+                rssSources.isNotEmpty() || rssStars.isNotEmpty(),
+        ) {
+            "不是 Legado 备份包：未找到 bookSource.json / replaceRule.json / bookshelf.json / rssSources.json / rssStar.json"
         }
 
         val shelf = parsedShelf.filter { it.kind != ShelfKind.LOCAL }
@@ -94,6 +99,8 @@ class BackupImporter(
             bookmarks = parsedBookmarks,
             importableBookmarks = importableBookmarks,
             skippedLocal = skippedLocal,
+            rssSources = rssSources,
+            rssStars = rssStars,
         )
     }
 
@@ -140,6 +147,8 @@ class BackupImporter(
         // 备份导入是**唯一**会采用书源自带分组（`bookSourceGroup`）的入口：
         // 那是用户在手机端整理好的成果，必须原样带过来。
         val sourceResult = database.importSources(backup.sources, applyGroups = true)
+        val rssSourceResult = database.importRssSources(backup.rssSources, applyGroups = true)
+        val rssStarsImported = database.importRssStars(backup.rssStars)
         val ruleResult = database.importReplaceRules(backup.rules)
         val library = database.importLibrary(shelf)
         // 书源已经在库里了 ⇒ 立刻按**书源自身声明**回填类型（`bookSourceType == 2` ⇒ comic）。
@@ -148,15 +157,6 @@ class BackupImporter(
         // 分组必须在书架导入**之后**执行：它要把 book_shelf.group_name 补上对应分组名。
         database.importBookGroups(groups, shelf)
         val bookmarksImported = database.importBookmarks(bookmarks)
-        // 备份包只带封面 URL、不带图片本体，落库后 cover_key 为空。
-        // 这里把封面抓成本地副本，否则书架封面会完全依赖外部图床
-        // （图床挂了 / 离线阅读时就只剩文字占位符）。
-        // **失败必须如实计数**：备份里的 `coverUrl` 常是带过期签名的图床地址（实测番茄
-        // `x-expires` 早已过期 ⇒ 403），静默失败会让用户只看到"封面全裂"却不知道原因。
-        //
-        // ⚠️ **不限数量、不阻塞导入**（用户明确要求「导入时优先全补上，不限数量上限」）：
-        // 有 [coverBackfillScope] 时这里只是把全部待补书**受理**下来（`coversQueued`），
-        // 真正的下载/回源在后台继续跑；进程退出可中断，重启后由常驻的 `CoverSelfHeal` 接续。
         val covers = startCoverBackfill(shelf)
         BackupImportSummary(
             sources = sourceResult.imported,
@@ -176,6 +176,9 @@ class BackupImporter(
             // 书源分组没有独立条目：它是书源自带的 `bookSourceGroup`，随书源一起落库，
             // 这里只回报「带进来几个分组」（见 Database.importSources）。
             sourceGroups = sourceResult.sourceGroups,
+            rssSources = rssSourceResult.imported,
+            rssSourcesUpdated = rssSourceResult.updated,
+            rssStars = rssStarsImported,
         )
     }
 
@@ -186,6 +189,7 @@ class BackupImporter(
     fun preview(file: Path): BackupImportPreview = ZipFile(file.toFile()).use { zip ->
         val backup = parseBackup(zip)
         val sourceBatch = parseSourceBatch(backup.sources)
+        val validRssCount = backup.rssSources.count { raw -> runCatching { RssSourceCodec.parse(raw) }.isSuccess }
 
         BackupImportPreview(
             sources = sourceBatch.sources.size,
@@ -200,6 +204,8 @@ class BackupImporter(
             bookmarks = backup.importableBookmarks.size,
             skippedLocal = backup.skippedLocal,
             bookmarksSkipped = backup.bookmarksSkipped,
+            rssSources = validRssCount,
+            rssStars = backup.rssStars.size,
             errors = sourceBatch.errors,
         )
     }
@@ -313,6 +319,30 @@ class BackupImporter(
 
     private fun parseSources(text: String): List<String> =
         array(text, "bookSource.json").mapNotNull { element -> (element as? JsonObject)?.toString() }
+
+    private fun parseRssSources(text: String): List<String> =
+        array(text, "rssSources.json").mapNotNull { element -> (element as? JsonObject)?.toString() }
+
+    private fun parseRssStars(text: String): List<RssStarImportEntry> = array(text, "rssStar.json").mapNotNull { element ->
+        val obj = element as? JsonObject ?: return@mapNotNull null
+        val origin = obj.text("origin")?.trim()?.takeIf { it.isNotEmpty() } ?: return@mapNotNull null
+        val link = obj.text("link")?.trim()?.takeIf { it.isNotEmpty() } ?: return@mapNotNull null
+        RssStarImportEntry(
+            origin = origin,
+            sort = obj.text("sort").orEmpty(),
+            title = obj.text("title")?.takeIf { it.isNotBlank() } ?: link,
+            starTime = obj.number("starTime") ?: 0L,
+            link = link,
+            pubDate = obj.text("pubDate"),
+            description = obj.text("description"),
+            content = obj.text("content"),
+            image = obj.text("image"),
+            group = obj.text("group")?.trim()?.takeIf { it.isNotEmpty() } ?: "默认分组",
+            variable = obj.text("variable"),
+            type = obj.number("type")?.toInt()?.coerceIn(0, 2) ?: 0,
+            durPos = obj.number("durPos")?.toInt() ?: 0,
+        )
+    }
 
     private fun parseRules(text: String): List<ReplaceRule> = array(text, "replaceRule.json").mapNotNull { element ->
         val rule = element as? JsonObject ?: return@mapNotNull null
@@ -475,6 +505,8 @@ class BackupImporter(
         val bookmarks: List<BackupBookmarkEntry>,
         val importableBookmarks: List<BackupBookmarkEntry>,
         val skippedLocal: Int,
+        val rssSources: List<String> = emptyList(),
+        val rssStars: List<RssStarImportEntry> = emptyList(),
     ) {
         val bookmarksSkipped: Int get() = bookmarks.size - importableBookmarks.size
     }

@@ -119,6 +119,8 @@ data class JsExecutionContext(
     var redirectUrlOverride: String? = null,
     /** `java.setRuleName(...)`：与 Android `AnalyzeRule.ruleName` 同义，只影响日志标签。 */
     var ruleName: String? = null,
+    /** 区分 BookSource 与 RssSource，避免同源 URL 共用 `source_login_state` 与 CookieJar。 */
+    val stateKind: SourceStateKind = SourceStateKind.BOOK,
 )
 
 /**
@@ -173,7 +175,9 @@ class JsSandbox(private val runner: RuleRunner? = null) {
      * 读写都走内存、写入再穿透到 `source_login_state.source_kv`。
      * 源头少（每源一张小表），`java.get` 在高频 SVG/正文脚本里也不会变成逐次查库。
      */
-    private val sourceKvCache = ConcurrentHashMap<String, MutableMap<String, String>>()
+    private data class SourceKvCacheEntry(val epoch: Long, val map: MutableMap<String, String>)
+    private val sourceKvCache = ConcurrentHashMap<String, SourceKvCacheEntry>()
+    private val sourceKvLocks = ConcurrentHashMap<String, Any>()
     // Android CacheManager 是进程级共享；这里按沙箱实例共享，保证
     // 登录阶段 cache.put 的值在后续详情/正文 eval 中可读。
     private val cacheMemory = ConcurrentHashMap<String, Any>()
@@ -466,8 +470,9 @@ class JsSandbox(private val runner: RuleRunner? = null) {
             val sourceId = context?.sourceId ?: bindings["sourceId"]?.toString() ?: bindings["baseUrl"]?.toString() ?: bindings["bookSourceUrl"]?.toString()
             if (!sourceId.isNullOrBlank()) {
                 val db = context?.database ?: runner?.database
+                val stateKind = context?.stateKind ?: SourceStateKind.BOOK
                 ScriptableObject.putProperty(scope, "source", createSourceBridge(scope, sourceId, db, context))
-                ScriptableObject.putProperty(scope, "cookie", createCookieBridge(scope, sourceId, db))
+                ScriptableObject.putProperty(scope, "cookie", createCookieBridge(scope, sourceId, db, stateKind))
             }
 
             // Legado 的 book 对象：书源 JS 会用 book.getVariable('custom') 读取书籍级变量
@@ -991,11 +996,12 @@ class JsSandbox(private val runner: RuleRunner? = null) {
         }
 
         // source.getLoginInfo() -> JSON string
+        val stateKind = execContext?.stateKind ?: SourceStateKind.BOOK
         ScriptableObject.putProperty(api, "getLoginInfo", object : BaseFunction() {
             override fun call(cx: Context, scope: Scriptable, thisObj: Scriptable, args: Array<out Any?>): Any {
                 val current = mutableMapOf<String, String>().apply {
                     putAll(execContext?.loginUiDefaults ?: emptyMap())
-                    putAll(db?.getSourceLoginState(sourceId)?.loginInfo ?: emptyMap())
+                    putAll(db?.getSourceLoginState(sourceId, stateKind)?.loginInfo ?: emptyMap())
                     putAll(execContext?.initialLoginInfo ?: emptyMap())
                 }
                 return Json.encodeToString(current)
@@ -1008,7 +1014,7 @@ class JsSandbox(private val runner: RuleRunner? = null) {
                 val current = LinkedHashMap<String, String>()
                 current.apply {
                     putAll(execContext?.loginUiDefaults ?: emptyMap())
-                    putAll(db?.getSourceLoginState(sourceId)?.loginInfo ?: emptyMap())
+                    putAll(db?.getSourceLoginState(sourceId, stateKind)?.loginInfo ?: emptyMap())
                     putAll(execContext?.initialLoginInfo ?: emptyMap())
                 }
                 // Android 返回 Java Map：源脚本用 info.get('key') 读取；沙箱白名单
@@ -1026,7 +1032,7 @@ class JsSandbox(private val runner: RuleRunner? = null) {
                     execContext.initialLoginInfo.clear()
                     execContext.initialLoginInfo.putAll(map)
                 }
-                db?.saveSourceLoginInfo(sourceId, execContext?.initialLoginInfo ?: map)
+                db?.saveSourceLoginInfo(sourceId, execContext?.initialLoginInfo ?: map, stateKind)
                 return true
             }
         })
@@ -1035,7 +1041,7 @@ class JsSandbox(private val runner: RuleRunner? = null) {
         ScriptableObject.putProperty(api, "removeLoginInfo", object : BaseFunction() {
             override fun call(cx: Context, scope: Scriptable, thisObj: Scriptable, args: Array<out Any?>): Any {
                 execContext?.initialLoginInfo?.clear()
-                db?.removeSourceLoginInfo(sourceId)
+                db?.removeSourceLoginInfo(sourceId, stateKind)
                 return true
             }
         })
@@ -1043,14 +1049,14 @@ class JsSandbox(private val runner: RuleRunner? = null) {
         // source.getLoginHeader()
         ScriptableObject.putProperty(api, "getLoginHeader", object : BaseFunction() {
             override fun call(cx: Context, scope: Scriptable, thisObj: Scriptable, args: Array<out Any?>): Any {
-                return db?.getSourceLoginState(sourceId)?.loginHeader ?: ""
+                return db?.getSourceLoginState(sourceId, stateKind)?.loginHeader ?: ""
             }
         })
 
         // source.getLoginHeaderMap()
         ScriptableObject.putProperty(api, "getLoginHeaderMap", object : BaseFunction() {
             override fun call(cx: Context, scope: Scriptable, thisObj: Scriptable, args: Array<out Any?>): Any {
-                val header = db?.getSourceLoginState(sourceId)?.loginHeader ?: ""
+                val header = db?.getSourceLoginState(sourceId, stateKind)?.loginHeader ?: ""
                 val map = runCatching { Json.decodeFromString<Map<String, String>>(header) }.getOrDefault(emptyMap())
                 return toJsValue(map, scope) ?: NativeObject().also { it.parentScope = scope }
             }
@@ -1060,7 +1066,7 @@ class JsSandbox(private val runner: RuleRunner? = null) {
         ScriptableObject.putProperty(api, "putLoginHeader", object : BaseFunction() {
             override fun call(cx: Context, scope: Scriptable, thisObj: Scriptable, args: Array<out Any?>): Any {
                 val h = args.firstOrNull()?.toString() ?: ""
-                db?.saveSourceLoginHeader(sourceId, h)
+                db?.saveSourceLoginHeader(sourceId, h, kind = stateKind)
                 return true
             }
         })
@@ -1068,7 +1074,7 @@ class JsSandbox(private val runner: RuleRunner? = null) {
         // source.removeLoginHeader()
         ScriptableObject.putProperty(api, "removeLoginHeader", object : BaseFunction() {
             override fun call(cx: Context, scope: Scriptable, thisObj: Scriptable, args: Array<out Any?>): Any {
-                db?.removeSourceLoginHeader(sourceId)
+                db?.removeSourceLoginHeader(sourceId, stateKind)
                 return true
             }
         })
@@ -1076,7 +1082,7 @@ class JsSandbox(private val runner: RuleRunner? = null) {
         // source.getVariable()
         ScriptableObject.putProperty(api, "getVariable", object : BaseFunction() {
             override fun call(cx: Context, scope: Scriptable, thisObj: Scriptable, args: Array<out Any?>): Any {
-                return db?.getSourceVariable(sourceId) ?: ""
+                return db?.getSourceVariable(sourceId, stateKind) ?: ""
             }
         })
 
@@ -1084,7 +1090,7 @@ class JsSandbox(private val runner: RuleRunner? = null) {
         ScriptableObject.putProperty(api, "setVariable", object : BaseFunction() {
             override fun call(cx: Context, scope: Scriptable, thisObj: Scriptable, args: Array<out Any?>): Any {
                 val v = args.firstOrNull()?.toString() ?: ""
-                db?.saveSourceVariable(sourceId, v)
+                db?.saveSourceVariable(sourceId, v, stateKind)
                 return v
             }
         })
@@ -1096,11 +1102,11 @@ class JsSandbox(private val runner: RuleRunner? = null) {
                 val raw = args.getOrNull(1)?.takeUnless { it === Context.getUndefinedValue() }
                 if (raw == null) {
                     // Android `BaseSource.put(key, null)` → `CacheManager.put(key, null)` = 删除。
-                    sourceKvRemove(sourceId, db, k)
+                    sourceKvRemove(sourceId, db, k, stateKind)
                     return Context.getUndefinedValue()
                 }
                 val v = raw.toString()
-                sourceKvPut(sourceId, db, k, v)
+                sourceKvPut(sourceId, db, k, v, stateKind)
                 return v
             }
         })
@@ -1110,7 +1116,7 @@ class JsSandbox(private val runner: RuleRunner? = null) {
             override fun call(cx: Context, scope: Scriptable, thisObj: Scriptable, args: Array<out Any?>): Any {
                 val k = args.firstOrNull()?.toString() ?: return Context.getUndefinedValue()
                 // Android `BaseSource.get(key) = CacheManager.get("v_${getKey()}_${key}") ?: ""`。
-                return sourceKvGet(sourceId, db, k) ?: ""
+                return sourceKvGet(sourceId, db, k, stateKind) ?: ""
             }
         })
     }
@@ -1119,6 +1125,7 @@ class JsSandbox(private val runner: RuleRunner? = null) {
         scope: Scriptable,
         sourceId: String,
         db: Database?,
+        stateKind: SourceStateKind = SourceStateKind.BOOK,
     ): NativeObject = NativeObject().also { api ->
         api.parentScope = scope
 
@@ -1126,7 +1133,7 @@ class JsSandbox(private val runner: RuleRunner? = null) {
         ScriptableObject.putProperty(api, "getCookie", object : BaseFunction() {
             override fun call(cx: Context, scope: Scriptable, thisObj: Scriptable, args: Array<out Any?>): Any {
                 val url = args.firstOrNull()?.toString() ?: return ""
-                return db?.getSourceCookie(sourceId, url) ?: ""
+                return db?.getSourceCookie(sourceId, url, stateKind) ?: ""
             }
         })
 
@@ -1139,7 +1146,7 @@ class JsSandbox(private val runner: RuleRunner? = null) {
             override fun call(cx: Context, scope: Scriptable, thisObj: Scriptable, args: Array<out Any?>): Any {
                 val url = args.getOrNull(0)?.toString() ?: return Context.getUndefinedValue()
                 val c = args.getOrNull(1)?.toString() ?: return Context.getUndefinedValue()
-                db?.setSourceCookie(sourceId, url, c)
+                db?.setSourceCookie(sourceId, url, c, stateKind)
                 return Context.getUndefinedValue()
             }
         }
@@ -1151,7 +1158,7 @@ class JsSandbox(private val runner: RuleRunner? = null) {
         ScriptableObject.putProperty(api, "removeCookie", object : BaseFunction() {
             override fun call(cx: Context, scope: Scriptable, thisObj: Scriptable, args: Array<out Any?>): Any {
                 val url = args.firstOrNull()?.toString() ?: return Context.getUndefinedValue()
-                db?.removeSourceCookie(sourceId, url)
+                db?.removeSourceCookie(sourceId, url, stateKind)
                 return Context.getUndefinedValue()
             }
         })
@@ -1161,7 +1168,7 @@ class JsSandbox(private val runner: RuleRunner? = null) {
             override fun call(cx: Context, scope: Scriptable, thisObj: Scriptable, args: Array<out Any?>): Any {
                 val url = args.getOrNull(0)?.toString() ?: return ""
                 val key = args.getOrNull(1)?.toString() ?: return ""
-                val cookieStr = db?.getSourceCookie(sourceId, url) ?: ""
+                val cookieStr = db?.getSourceCookie(sourceId, url, stateKind) ?: ""
                 val map = parseCookieString(cookieStr)
                 return map[key] ?: ""
             }
@@ -1207,6 +1214,7 @@ class JsSandbox(private val runner: RuleRunner? = null) {
                         source = execContext?.sourceJson,
                         database = execContext?.database,
                         callTimeoutMillis = callTimeoutMillis,
+                        stateKind = execContext?.stateKind ?: SourceStateKind.BOOK,
                     )
                         ?.body ?: ""
                 } catch (error: Throwable) {
@@ -1239,6 +1247,7 @@ class JsSandbox(private val runner: RuleRunner? = null) {
                         firstResponseOnly = true,
                         formEncodeBody = false,
                         hostnamePolicy = SourceHostnamePolicy.ANDROID_JSOUP,
+                        stateKind = execContext?.stateKind ?: SourceStateKind.BOOK,
                     )
                         ?.let { toJsResponse(it, scope) } ?: ""
                 } catch (error: Throwable) {
@@ -1264,7 +1273,7 @@ class JsSandbox(private val runner: RuleRunner? = null) {
                     if (first == "bookName") return execContext?.bookName ?: ""
                     if (first == "title") return execContext?.chapterTitle ?: ""
                     execContext?.bookVariables?.get(first)?.let { return it }
-                    sourceKvGet(execContext?.sourceId, execContext?.database ?: runner?.database, first)?.let { return it }
+                    sourceKvGet(execContext?.sourceId, execContext?.database ?: runner?.database, first, execContext?.stateKind ?: SourceStateKind.BOOK)?.let { return it }
                     return sessionStore[first] ?: ""
                 }
                 val headers = args.getOrNull(1)?.let { parseJsMapOrJson(it) } ?: emptyMap()
@@ -1282,6 +1291,7 @@ class JsSandbox(private val runner: RuleRunner? = null) {
                         } ?: 30_000L,
                         firstResponseOnly = true,
                         hostnamePolicy = SourceHostnamePolicy.ANDROID_JSOUP,
+                        stateKind = execContext?.stateKind ?: SourceStateKind.BOOK,
                     )
                         ?.let { toJsResponse(it, scope) } ?: ""
                 } catch (error: Throwable) {
@@ -1310,9 +1320,10 @@ class JsSandbox(private val runner: RuleRunner? = null) {
                 val database = execContext?.database ?: runner?.database
                 val sourceId = execContext?.sourceId
                 if (sourceId.isNullOrBlank() || database == null) return ""
+                val stateKind = execContext?.stateKind ?: SourceStateKind.BOOK
                 val key = args.getOrNull(1)?.toString()
-                if (key == null) return database.getSourceCookie(sourceId, tag) ?: ""
-                return database.getSourceCookie(sourceId, tag)
+                if (key == null) return database.getSourceCookie(sourceId, tag, stateKind) ?: ""
+                return database.getSourceCookie(sourceId, tag, stateKind)
                     ?.let { parseCookieString(it)[key] } ?: ""
             }
         })
@@ -1445,7 +1456,7 @@ class JsSandbox(private val runner: RuleRunner? = null) {
             override fun call(cx: Context, scope: Scriptable, thisObj: Scriptable, args: Array<out Any?>): Any {
                 val url = args.firstOrNull()?.toString() ?: execContext?.baseUrl ?: ""
                 return try {
-                    JsStrResponseBridge(JsStrResponse(url, runner?.fetch(url, execContext?.sourceId, execContext?.database)))
+                    JsStrResponseBridge(JsStrResponse(url, runner?.fetch(url, execContext?.sourceId, execContext?.database, stateKind = execContext?.stateKind ?: SourceStateKind.BOOK)))
                 } catch (error: Throwable) {
                     JsStrResponseBridge(JsStrResponse(url, error.message ?: error.javaClass.simpleName, code = 0, message = error.javaClass.simpleName))
                 }
@@ -1454,7 +1465,7 @@ class JsSandbox(private val runner: RuleRunner? = null) {
         ScriptableObject.putProperty(api, "importScript", object : BaseFunction() {
             override fun call(cx: Context, scope: Scriptable, thisObj: Scriptable, args: Array<out Any?>): Any {
                 val path = args.firstOrNull()?.toString() ?: throw IllegalArgumentException("importScript path is required")
-                val content = runner?.fetch(path, execContext?.sourceId, execContext?.database)
+                val content = runner?.fetch(path, execContext?.sourceId, execContext?.database, stateKind = execContext?.stateKind ?: SourceStateKind.BOOK)
                     ?: throw IllegalStateException("$path 内容获取失败或者为空")
                 if (content.isBlank()) throw IllegalStateException("$path 内容获取失败或者为空")
                 return content
@@ -1923,6 +1934,7 @@ class JsSandbox(private val runner: RuleRunner? = null) {
                         firstResponseOnly = true,
                         formEncodeBody = false,
                         hostnamePolicy = SourceHostnamePolicy.ANDROID_JSOUP,
+                        stateKind = execContext?.stateKind ?: SourceStateKind.BOOK,
                     )?.let { toJsResponse(it, scope) } ?: ""
                 } catch (error: Throwable) {
                     throw normalizeScriptThrowable(error)
@@ -2266,7 +2278,7 @@ class JsSandbox(private val runner: RuleRunner? = null) {
                 if (value == null || value === Context.getUndefinedValue()) {
                     if (!execContext?.bookUrl.isNullOrBlank()) {
                         execContext.bookVariables.remove(key)
-                    } else if (!sourceKvRemove(execContext?.sourceId, kvDb, key)) {
+                    } else if (!sourceKvRemove(execContext?.sourceId, kvDb, key, execContext?.stateKind ?: SourceStateKind.BOOK)) {
                         sessionStore.remove(key)
                     }
                     return null
@@ -2288,7 +2300,7 @@ class JsSandbox(private val runner: RuleRunner? = null) {
                 // 搜索/发现/登录这类"还没有具体书"的脚本走书源级持久 KV，跨请求可见。
                 if (!execContext?.bookUrl.isNullOrBlank()) {
                     execContext.bookVariables[key] = text
-                } else if (!sourceKvPut(execContext?.sourceId, kvDb, key, text)) {
+                } else if (!sourceKvPut(execContext?.sourceId, kvDb, key, text, execContext?.stateKind ?: SourceStateKind.BOOK)) {
                     sessionStore[key] = text
                 }
                 return value
@@ -2362,6 +2374,7 @@ class JsSandbox(private val runner: RuleRunner? = null) {
                         source = execContext?.sourceJson,
                         database = execContext?.database,
                         callTimeoutMillis = callTimeoutMillis,
+                        stateKind = execContext?.stateKind ?: SourceStateKind.BOOK,
                     )?.body ?: ""
                     JsStrResponseBridge(JsStrResponse(url, body))
                 } catch (error: Throwable) {
@@ -2377,7 +2390,7 @@ class JsSandbox(private val runner: RuleRunner? = null) {
                 return cx.newArray(scope, Array<Any?>(urls.size) { index ->
                     val url = urls[index].toString()
                     // 复用既有安全 facade：StrResponse 以 JsStrResponseBridge 暴露，不把 host 对象交给 JS。
-                    toJsValue(JsStrResponse(url, runner?.fetch(url, execContext?.sourceId, execContext?.database) ?: ""), scope)
+                    toJsValue(JsStrResponse(url, runner?.fetch(url, execContext?.sourceId, execContext?.database, stateKind = execContext?.stateKind ?: SourceStateKind.BOOK) ?: ""), scope)
                 })
             }
         })
@@ -2392,7 +2405,7 @@ class JsSandbox(private val runner: RuleRunner? = null) {
                     toJsValue(
                         JsStrResponse(
                             url,
-                            runner?.fetch(url, execContext?.sourceId, execContext?.database, callTimeoutMillis) ?: "",
+                            runner?.fetch(url, execContext?.sourceId, execContext?.database, callTimeoutMillis, execContext?.stateKind ?: SourceStateKind.BOOK) ?: "",
                         ),
                         scope,
                     )
@@ -2963,30 +2976,56 @@ class JsSandbox(private val runner: RuleRunner? = null) {
      * `java.get` 最后一层回退：Android `BaseSource.get(key)` = CacheManager 的
      * `v_<bookSourceUrl>_<key>`；服务端对应 `source_login_state.source_kv`（每个书源一张表）。
      */
-    /** 取某个书源级 KV 的内存镜像（首次访问时从库里整表载入一次）。 */
-    private fun sourceKvMap(sourceId: String, db: Database?): MutableMap<String, String> =
-        sourceKvCache.computeIfAbsent(sourceId) {
-            db?.getSourceLoginState(sourceId)?.sourceKv?.toMutableMap() ?: mutableMapOf()
-        }
+    private fun sourceKvLock(cacheKey: String): Any =
+        sourceKvLocks.computeIfAbsent(cacheKey) { Any() }
 
-    private fun sourceKvGet(sourceId: String?, db: Database?, key: String): String? {
-        if (sourceId.isNullOrBlank()) return null
-        return sourceKvMap(sourceId, db)[key]?.takeIf { it.isNotEmpty() }
+    /** 取某个书源级 KV 的内存镜像（按 epoch 校验并在锁内按需重载，防止删/改源后读到过期缓存）。 */
+    private fun sourceKvEntryLocked(sourceId: String, db: Database?, stateKind: SourceStateKind): SourceKvCacheEntry {
+        val cacheKey = "${stateKind.name}:$sourceId"
+        val currentEpoch = db?.sourceKvEpoch(sourceId, stateKind) ?: 0L
+        val existing = sourceKvCache[cacheKey]
+        if (existing != null && existing.epoch == currentEpoch) {
+            return existing
+        }
+        val reloaded = db?.getSourceLoginState(sourceId, stateKind)?.sourceKv?.toMutableMap() ?: mutableMapOf()
+        val refreshed = SourceKvCacheEntry(epoch = db?.sourceKvEpoch(sourceId, stateKind) ?: currentEpoch, map = reloaded)
+        sourceKvCache[cacheKey] = refreshed
+        return refreshed
     }
 
-    /** 删库源级 KV（内存 + 落库）。没有书源 id 时返回 false，调用方退到 session store。 */
-    private fun sourceKvRemove(sourceId: String?, db: Database?, key: String): Boolean {
+    private fun sourceKvGet(sourceId: String?, db: Database?, key: String, stateKind: SourceStateKind = SourceStateKind.BOOK): String? {
+        if (sourceId.isNullOrBlank()) return null
+        val cacheKey = "${stateKind.name}:$sourceId"
+        return synchronized(sourceKvLock(cacheKey)) {
+            sourceKvEntryLocked(sourceId, db, stateKind).map[key]?.takeIf { it.isNotEmpty() }
+        }
+    }
+
+    /** 删库源级 KV（锁内校验 epoch 并串联内存与落库）。没有书源 id 时返回 false，调用方退到 session store。 */
+    private fun sourceKvRemove(sourceId: String?, db: Database?, key: String, stateKind: SourceStateKind = SourceStateKind.BOOK): Boolean {
         if (sourceId.isNullOrBlank()) return false
-        sourceKvMap(sourceId, db).remove(key)
-        db?.saveSourceKv(sourceId, key, null)
+        val cacheKey = "${stateKind.name}:$sourceId"
+        synchronized(sourceKvLock(cacheKey)) {
+            val entry = sourceKvEntryLocked(sourceId, db, stateKind)
+            entry.map.remove(key)
+            if (db != null && !db.saveSourceKv(sourceId, key, null, stateKind, expectedEpoch = entry.epoch)) {
+                sourceKvCache.remove(cacheKey)
+            }
+        }
         return true
     }
 
-    /** 写库源级 KV（内存先行 + 落库）。没有书源 id 时返回 false，调用方退到 session store。 */
-    private fun sourceKvPut(sourceId: String?, db: Database?, key: String, value: String): Boolean {
+    /** 写库源级 KV（锁内校验 epoch 并串联内存与落库）。没有书源 id 时返回 false，调用方退到 session store。 */
+    private fun sourceKvPut(sourceId: String?, db: Database?, key: String, value: String, stateKind: SourceStateKind = SourceStateKind.BOOK): Boolean {
         if (sourceId.isNullOrBlank()) return false
-        sourceKvMap(sourceId, db)[key] = value
-        db?.saveSourceKv(sourceId, key, value)
+        val cacheKey = "${stateKind.name}:$sourceId"
+        synchronized(sourceKvLock(cacheKey)) {
+            val entry = sourceKvEntryLocked(sourceId, db, stateKind)
+            entry.map[key] = value
+            if (db != null && !db.saveSourceKv(sourceId, key, value, stateKind, expectedEpoch = entry.epoch)) {
+                sourceKvCache.remove(cacheKey)
+            }
+        }
         return true
     }
 

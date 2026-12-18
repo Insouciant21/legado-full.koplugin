@@ -50,9 +50,15 @@ import javax.net.ssl.TrustManager
 import javax.net.ssl.X509TrustManager
 
 
-fun RuleRunner.parseLoginUi(sourceJson: String, evaluateViewNames: Boolean = true): List<SourceLoginUiItem> {
+fun RuleRunner.parseLoginUi(
+    sourceJson: String,
+    evaluateViewNames: Boolean = true,
+    stateKindOverride: SourceStateKind? = null,
+    sourceUrlOverride: String? = null,
+): List<SourceLoginUiItem> {
     val source = sourceJson.objectValue()
-    val sourceUrl = source.string("bookSourceUrl") ?: ""
+    val stateKind = stateKindOverride ?: inferStateKind(source)
+    val sourceUrl = sourceUrlOverride ?: source.string("bookSourceUrl") ?: source.string("sourceUrl") ?: ""
     val loginUi = source.string("loginUi")
     val loginUiStr = loginUi?.trim()
     val loginUrl = source.string("loginUrl")?.trim()
@@ -71,14 +77,14 @@ fun RuleRunner.parseLoginUi(sourceJson: String, evaluateViewNames: Boolean = tru
         return emptyList()
     }
 
-    val savedLoginInfo = database?.getSourceLoginState(sourceUrl)?.loginInfo.orEmpty()
+    val savedLoginInfo = database?.getSourceLoginState(sourceUrl, stateKind)?.loginInfo.orEmpty()
     val loginJs = getLoginJs(source)
-    val sourceName = source.string("bookSourceName") ?: sourceUrl
+    val sourceName = source.string("bookSourceName") ?: source.string("sourceName") ?: sourceUrl
 
     fun evalUiJs(jsExpr: String, currentResult: Map<String, String>): String? {
         // Android evalUiJs 将 getLoginJs() 与动态脚本放进同一次 evalJS，并注入 result=loginInfo。
         val mainScript = listOf("//", loginJs, jsExpr).joinToString("\n")
-        val execContext = sourceContext(source, sourceUrl).copy(
+        val execContext = sourceContext(source, sourceUrl, stateKind = stateKind).copy(
             sourceName = sourceName,
             initialLoginInfo = currentResult.toMutableMap(),
         )
@@ -154,13 +160,16 @@ fun RuleRunner.executeLoginAction(
     book: BookContext? = null,
     chapter: Chapter? = null,
     refreshTargets: MutableSet<SourceLoginRefreshTarget>? = null,
+    stateKindOverride: SourceStateKind? = null,
+    sourceUrlOverride: String? = null,
 ): SourceLoginActionResult {
     val source = sourceJson.objectValue()
-    val sourceUrl = source.string("bookSourceUrl") ?: ""
-    val sourceName = source.string("bookSourceName") ?: sourceUrl
+    val stateKind = stateKindOverride ?: inferStateKind(source)
+    val sourceUrl = sourceUrlOverride ?: source.string("bookSourceUrl") ?: source.string("sourceUrl") ?: ""
+    val sourceName = source.string("bookSourceName") ?: source.string("sourceName") ?: sourceUrl
 
     // Android 只在显式登录动作前拼 getLoginJs；普通规则始终只共享 jsLib。
-    val execContext = sourceContext(source, sourceUrl, book).copy(
+    val execContext = sourceContext(source, sourceUrl, book, stateKind).copy(
         sourceName = sourceName,
         initialLoginInfo = loginData.toMutableMap(),
         isLongClick = isLongClick,
@@ -171,7 +180,7 @@ fun RuleRunner.executeLoginAction(
         loginRefreshTargets = refreshTargets,
     )
     execContext.loginUiDefaults.putAll(
-        parseLoginUi(sourceJson, evaluateViewNames = false)
+        parseLoginUi(sourceJson, evaluateViewNames = false, stateKindOverride = stateKind, sourceUrlOverride = sourceUrl)
             .filter { it.type != "button" }
             .associate { item ->
                 val defaultVal = item.default
@@ -222,7 +231,7 @@ fun RuleRunner.executeLoginAction(
             }
         }
     }
-    val state = database?.getSourceLoginState(sourceUrl)
+    val state = database?.getSourceLoginState(sourceUrl, stateKind)
     val failure = execContext.lastError
     return SourceLoginActionResult(
         success = failure == null,
@@ -241,14 +250,19 @@ fun RuleRunner.executeLoginAction(
     )
 }
 
-fun RuleRunner.checkLoginStatus(sourceJson: String): SourceLoginCheckResult {
+fun RuleRunner.checkLoginStatus(
+    sourceJson: String,
+    stateKindOverride: SourceStateKind? = null,
+    sourceUrlOverride: String? = null,
+): SourceLoginCheckResult {
     val source = sourceJson.objectValue()
-    val sourceUrl = source.string("bookSourceUrl") ?: ""
+    val stateKind = stateKindOverride ?: inferStateKind(source)
+    val sourceUrl = sourceUrlOverride ?: source.string("bookSourceUrl") ?: source.string("sourceUrl") ?: ""
     // Android 的 loginCheckJs 只在 WebBook 每条真实响应上执行（见 SourceResponseLogin），
     // 没有“无响应独立执行”的语义；脱离响应跑脚本会把任意非空结果当登录成功。
     // 独立 /login-check 只如实报告凭据配置状态，不执行 loginCheckJs。
-    val jar = database?.getSourceCookieJar(sourceUrl)
-    val state = database?.getSourceLoginState(sourceUrl)
+    val jar = database?.getSourceCookieJar(sourceUrl, stateKind)
+    val state = database?.getSourceLoginState(sourceUrl, stateKind)
     val hasCookie = jar?.isNotEmpty() == true
     val hasInfo = state?.loginInfo?.isNotEmpty() == true
     return SourceLoginCheckResult(
@@ -263,27 +277,68 @@ fun RuleRunner.checkLoginStatus(sourceJson: String): SourceLoginCheckResult {
 }
 
 
-internal fun RuleRunner.parseSourceHeaders(source: JsonObject, sourceUrl: String? = null): Map<String, String> {
+internal fun RuleRunner.parseSourceHeaders(
+    source: JsonObject,
+    sourceUrl: String? = null,
+    stateKind: SourceStateKind = inferStateKind(source),
+    hasLoginHeader: Boolean = stateKind != SourceStateKind.RSS,
+    execContext: JsExecutionContext? = null,
+): Map<String, String> {
+    val sUrl = sourceUrl ?: (if (stateKind == SourceStateKind.RSS) source.string("sourceUrl") ?: source.string("bookSourceUrl") else source.string("bookSourceUrl") ?: source.string("sourceUrl"))
     val headers = mutableMapOf<String, String>()
     when (val rawHeader = source["header"]) {
         is JsonObject -> rawHeader.entries.filter { it.value is JsonPrimitive }
             .associateTo(headers) { it.key to ((it.value as JsonPrimitive).contentOrNull ?: "") }
-        is JsonPrimitive -> rawHeader.contentOrNull?.trim()?.takeIf { it.isNotBlank() }?.let { headers.putAll(parseHeaderMap(it)) }
+        is JsonPrimitive -> {
+            val rawText = rawHeader.contentOrNull?.trim().orEmpty()
+            if (rawText.isNotBlank()) {
+                val evaluated = evaluateDynamicHeader(rawText, source, sUrl, stateKind, execContext)
+                if (!evaluated.isNullOrBlank()) {
+                    headers.putAll(parseHeaderMap(evaluated))
+                }
+            }
+        }
         else -> Unit
     }
-    val sUrl = sourceUrl ?: source.string("bookSourceUrl")
     val db = database
     if (db != null && !sUrl.isNullOrBlank()) {
-        val state = db.getSourceLoginState(sUrl)
-        state?.loginHeader?.takeIf { it.isNotBlank() }?.let { h ->
-            headers.putAll(parseHeaderMap(h))
+        if (hasLoginHeader) {
+            val state = db.getSourceLoginState(sUrl, stateKind)
+            state?.loginHeader?.takeIf { it.isNotBlank() }?.let { h ->
+                headers.putAll(parseHeaderMap(h))
+            }
         }
-        val cookie = db.getSourceCookie(sUrl, sUrl)
+        val cookie = db.getSourceCookie(sUrl, sUrl, stateKind)
         if (!cookie.isNullOrBlank()) {
             headers["Cookie"] = cookie
         }
     }
     return headers
+}
+
+private fun RuleRunner.evaluateDynamicHeader(
+    rawText: String,
+    source: JsonObject,
+    sourceUrl: String?,
+    stateKind: SourceStateKind,
+    execContext: JsExecutionContext?,
+): String? {
+    val trimmed = rawText.trim()
+    val code = when {
+        trimmed.startsWith("@js:", ignoreCase = true) -> trimmed.substring(4)
+        trimmed.startsWith("js:", ignoreCase = true) -> trimmed.substring(3)
+        trimmed.contains("<js>") && trimmed.contains("</js>") -> trimmed.substringAfter("<js>").substringBefore("</js>")
+        else -> return rawText
+    }
+    val base = sourceUrl.orEmpty()
+    val ctx = execContext ?: sourceContext(source, sourceUrl, stateKind = stateKind)
+    return runCatching {
+        jsSandbox.eval(
+            code,
+            mapOf("baseUrl" to base, "sourceId" to base),
+            ctx,
+        )
+    }.getOrNull()
 }
 
 /**

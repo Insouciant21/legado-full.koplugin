@@ -20,7 +20,9 @@ import java.security.SecureRandom
 import java.sql.Connection
 import java.sql.ResultSet
 import java.util.Base64
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ConcurrentLinkedQueue
+import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.locks.ReentrantLock
 import javax.crypto.SecretKeyFactory
 import javax.crypto.spec.PBEKeySpec
@@ -35,6 +37,21 @@ class Database(private val path: String) : Closeable, AutoCloseable {
     private var _writeConnection: Connection? = null
     @Volatile private var kindleChangeListener: ((Set<KindleChangeSignal>) -> Unit)? = null
     private val pendingKindleSignalFrames = ArrayDeque<MutableSet<KindleChangeSignal>>()
+    private val sourceKvEpochs = ConcurrentHashMap<String, AtomicLong>()
+    private val pendingKvInvalidationFrames = ArrayDeque<MutableSet<Pair<SourceStateKind, String>>>()
+
+    internal fun sourceKvEpoch(sourceId: String, kind: SourceStateKind): Long =
+        sourceKvEpochs["${kind.name}:$sourceId"]?.get() ?: 0L
+
+    internal fun recordSourceKvInvalidation(kind: SourceStateKind, sourceId: String) {
+        if (sourceId.isBlank()) return
+        val key = kind to sourceId
+        if (writeLock.isHeldByCurrentThread && pendingKvInvalidationFrames.isNotEmpty()) {
+            pendingKvInvalidationFrames.last().add(key)
+        } else {
+            sourceKvEpochs.computeIfAbsent("${kind.name}:$sourceId") { AtomicLong(0) }.incrementAndGet()
+        }
+    }
 
     fun setKindleChangeListener(listener: ((Set<KindleChangeSignal>) -> Unit)?) {
         kindleChangeListener = listener
@@ -106,7 +123,9 @@ class Database(private val path: String) : Closeable, AutoCloseable {
         val result = writeLock.withLock {
             check(!isClosed) { "Database is closed" }
             val frame = mutableSetOf<KindleChangeSignal>()
+            val kvFrame = mutableSetOf<Pair<SourceStateKind, String>>()
             pendingKindleSignalFrames.addLast(frame)
+            pendingKvInvalidationFrames.addLast(kvFrame)
             var succeeded = false
             try {
                 val value = block(getWriteConnection())
@@ -114,11 +133,24 @@ class Database(private val path: String) : Closeable, AutoCloseable {
                 value
             } finally {
                 val finished = pendingKindleSignalFrames.removeLast()
-                if (succeeded && finished.isNotEmpty()) {
-                    if (pendingKindleSignalFrames.isEmpty()) {
-                        signalsToEmit = finished
-                    } else {
-                        pendingKindleSignalFrames.last().addAll(finished)
+                val finishedKv = pendingKvInvalidationFrames.removeLast()
+                if (succeeded) {
+                    if (finished.isNotEmpty()) {
+                        if (pendingKindleSignalFrames.isEmpty()) {
+                            signalsToEmit = finished
+                        } else {
+                            pendingKindleSignalFrames.last().addAll(finished)
+                        }
+                    }
+                    if (finishedKv.isNotEmpty()) {
+                        if (pendingKvInvalidationFrames.isEmpty()) {
+                            // 仍在 writeLock 内立即递增 epoch，确保阻塞等待 writeLock 的旧 KV 写入一进锁即看到新 epoch
+                            finishedKv.forEach { (kind, sourceId) ->
+                                sourceKvEpochs.computeIfAbsent("${kind.name}:$sourceId") { AtomicLong(0) }.incrementAndGet()
+                            }
+                        } else {
+                            pendingKvInvalidationFrames.last().addAll(finishedKv)
+                        }
                     }
                 }
             }
@@ -407,6 +439,107 @@ class Database(private val path: String) : Closeable, AutoCloseable {
                 );
                 create index if not exists idx_illustration_chapter on illustration_cache(source_id, book_url, chapter_url, segment_index);
                 create index if not exists idx_illustration_book on illustration_cache(source_id, book_url);
+                -- ------------------------------------------------------------------
+                -- RSS 订阅源体系（独立于 source / source_subscription）
+                -- ------------------------------------------------------------------
+                create table if not exists rss_source (
+                  id text primary key,
+                  source_url text not null unique,
+                  source_name text not null,
+                  source_group text,
+                  source_icon text,
+                  enabled integer not null default 1,
+                  single_url integer not null default 0,
+                  source_type integer not null default 0,
+                  article_style integer not null default 0,
+                  has_login integer not null default 0,
+                  has_search integer not null default 0,
+                  custom_order integer not null default 0,
+                  last_update_time integer not null default 0,
+                  payload text not null,
+                  version integer not null default 1,
+                  updated_at integer not null
+                );
+                create index if not exists idx_rss_source_order on rss_source(custom_order asc, source_name collate nocase asc);
+                create index if not exists idx_rss_source_enabled on rss_source(enabled, custom_order asc);
+                create table if not exists rss_source_login_state (
+                  source_url text primary key,
+                  login_info text,
+                  login_header text,
+                  source_variable text,
+                  source_kv text,
+                  cookie_jar text,
+                  updated_at integer not null
+                );
+                create table if not exists rss_source_sort_cache (
+                  source_url text primary key,
+                  cache_key text not null,
+                  sorts_json text not null,
+                  updated_at integer not null
+                );
+                create table if not exists rss_article (
+                  id text not null unique,
+                  origin text not null,
+                  link text not null,
+                  sort text not null default '',
+                  title text not null,
+                  article_order integer not null default 0,
+                  pub_date text,
+                  description text,
+                  content text,
+                  image text,
+                  group_name text not null default '默认分组',
+                  variable text,
+                  article_type integer not null default 0,
+                  dur_pos integer not null default 0,
+                  updated_at integer not null,
+                  primary key (origin, link, sort)
+                );
+                create index if not exists idx_rss_article_feed on rss_article(origin, sort, article_order desc);
+                create table if not exists rss_star (
+                  id text not null unique,
+                  origin text not null,
+                  link text not null,
+                  sort text not null default '',
+                  title text not null,
+                  star_time integer not null default 0,
+                  pub_date text,
+                  description text,
+                  content text,
+                  image text,
+                  group_name text not null default '默认分组',
+                  variable text,
+                  article_type integer not null default 0,
+                  dur_pos integer not null default 0,
+                  primary key (origin, link)
+                );
+                create index if not exists idx_rss_star_group on rss_star(group_name collate nocase, star_time desc);
+                create table if not exists rss_read_record (
+                  id text not null unique,
+                  record text primary key,
+                  title text,
+                  read_time integer,
+                  read_flag integer not null default 1,
+                  origin text not null default '',
+                  sort text not null default '',
+                  image text,
+                  article_type integer not null default 0,
+                  dur_pos integer not null default 0,
+                  pub_date text
+                );
+                create index if not exists idx_rss_read_record_origin on rss_read_record(origin, read_time desc);
+                create table if not exists rss_image_cache (
+                  cache_key text primary key,
+                  source_url text not null,
+                  image_url text not null,
+                  content_type text not null,
+                  file_path text not null,
+                  byte_size integer not null default 0,
+                  etag text,
+                  updated_at integer not null,
+                  last_accessed_at integer not null
+                );
+                create index if not exists idx_rss_image_accessed on rss_image_cache(last_accessed_at asc);
             """.trimIndent())
         }
         migrateReadingProgress(db)
@@ -416,6 +549,7 @@ class Database(private val path: String) : Closeable, AutoCloseable {
         migrateBookCacheStatus(db)
         migrateMangaImageCache(db)
         migrateCacheFilePaths(db)
+        migrateRssTables(db)
         healLocalBookCacheStatus(db)
         val userExists = db.prepareStatement("select 1 from app_user where id = 1").use { it.executeQuery().next() }
         if (!userExists) {

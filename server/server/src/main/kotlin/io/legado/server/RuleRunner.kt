@@ -74,7 +74,17 @@ class RuleRunner(
     /** `jsLib` JSON 里引用的 JS 文件下载缓存（Android `ACache` 的等价物）。 */
     private val jsLibFileCache = ConcurrentHashMap<String, CachedJsLibFile>()
 
-    internal fun sourceId(source: JsonObject): String = source.string("bookSourceUrl") ?: throw RuleExecutionException("书源缺少 bookSourceUrl")
+    internal fun sourceId(source: JsonObject): String =
+        source.string("bookSourceUrl")
+            ?: source.string("sourceUrl")
+            ?: throw RuleExecutionException("书源缺少 URL")
+
+    internal fun inferStateKind(source: JsonObject?): SourceStateKind =
+        if (source != null && !source.containsKey("bookSourceUrl") && source.containsKey("sourceUrl")) {
+            SourceStateKind.RSS
+        } else {
+            SourceStateKind.BOOK
+        }
     internal fun sourceBaseUrl(source: JsonObject): String = sourceId(source).substringBefore("##").substringBefore("#")
 
     fun search(
@@ -433,15 +443,20 @@ class RuleRunner(
      * 构造当前书源的 JS 执行上下文。与 Android getShareScope 一致，共享脚本库只来自
      * 书源 `jsLib`；`loginUrl` 是登录专用脚本，只在显式登录 UI/action 路径注入。
      */
-    internal fun sourceContext(source: JsonObject, sourceUrl: String?, book: BookContext? = null): JsExecutionContext {
+    internal fun sourceContext(
+        source: JsonObject,
+        sourceUrl: String?,
+        book: BookContext? = null,
+        stateKind: SourceStateKind = inferStateKind(source),
+    ): JsExecutionContext {
         val library = source.string("jsLib")?.takeIf { it.isNotBlank() }?.let(::resolveJsLibrary)
         // 书籍上下文一并注入：书源 JS 里的 `book.getVariable('custom')`（听书音色）就靠它。
         // 传 null 时保持原行为（各字段为空串），搜索等"还没有具体书"的场景走这条。
         return JsExecutionContext(
             sourceId = sourceUrl,
-            // Android `java.getTag()` / `source.bookSourceName` 都取书源名；桥接层文件族还要用整份书源取 header。
-            sourceName = source.string("bookSourceName"),
-            sourceComment = source.string("bookSourceComment"),
+            // Android `java.getTag()` / `source.bookSourceName` / `RssSource.sourceName`；桥接层文件族还要用整份源取 header。
+            sourceName = source.string("bookSourceName") ?: source.string("sourceName"),
+            sourceComment = source.string("bookSourceComment") ?: source.string("sourceComment"),
             sourceJson = source,
             database = database,
             jsLib = library?.text,
@@ -454,6 +469,7 @@ class RuleRunner(
             bookKind = book?.kind,
             bookVariables = book?.variables ?: mutableMapOf(),
             useReplaceRule = book?.useReplaceRule ?: true,
+            stateKind = stateKind,
         )
     }
 

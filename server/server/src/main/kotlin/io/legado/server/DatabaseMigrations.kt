@@ -392,3 +392,33 @@ internal fun Database.migrateCacheFilePaths(db: Connection) {
         }
     }
 }
+
+/** 幂等校验并补齐 RSS 相关表列与索引，同时写入 schema 版本标记。 */
+internal fun Database.migrateRssTables(db: Connection) {
+    fun tableCols(table: String): Set<String> = db.createStatement().use { statement ->
+        statement.executeQuery("pragma table_info($table)").use { rs ->
+            buildSet { while (rs.next()) add(rs.getString("name")) }
+        }
+    }
+    val sourceCols = tableCols("rss_source")
+    if (sourceCols.isNotEmpty()) {
+        if ("has_search" !in sourceCols) {
+            db.createStatement().use { it.executeUpdate("alter table rss_source add column has_search integer not null default 0") }
+        }
+        if ("last_update_time" !in sourceCols) {
+            db.createStatement().use { it.executeUpdate("alter table rss_source add column last_update_time integer not null default 0") }
+        }
+    }
+    val done = db.prepareStatement("select value from app_setting where key = 'rss_schema_v1'").use { stmt ->
+        stmt.executeQuery().use { rs -> rs.next() && rs.getString(1) == "1" }
+    }
+    if (!done) {
+        db.prepareStatement(
+            """insert into app_setting(key, value, updated_at) values('rss_schema_v1', '1', ?)
+               on conflict(key) do update set value=excluded.value, updated_at=excluded.updated_at""",
+        ).use { stmt ->
+            stmt.setLong(1, System.currentTimeMillis())
+            stmt.executeUpdate()
+        }
+    }
+}

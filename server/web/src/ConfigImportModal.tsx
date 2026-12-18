@@ -324,6 +324,10 @@ export function ConfigImportModal({ onClose, onImported }: Props) {
           <M3Alert tone="success" icon={<Icon name="checkCircle" size={18} />} title="导入完成">
             <div className="m3-row-wrap" style={{ marginTop: 6, gap: 6 }}>
               <M3Tag tone="primary">书源 {summary.sources + summary.sourcesUpdated}</M3Tag>
+              {((summary.rssSources ?? 0) + (summary.rssSourcesUpdated ?? 0) > 0) && (
+                <M3Tag tone="primary">订阅源 {(summary.rssSources ?? 0) + (summary.rssSourcesUpdated ?? 0)}</M3Tag>
+              )}
+              {(summary.rssStars ?? 0) > 0 && <M3Tag tone="success">订阅收藏 {summary.rssStars}</M3Tag>}
               <M3Tag tone="neutral">替换规则 {summary.rules + summary.rulesUpdated}</M3Tag>
               <M3Tag tone="success">书籍 {summary.books + summary.booksUpdated}</M3Tag>
               <M3Tag tone="neutral">进度 {summary.progress}</M3Tag>

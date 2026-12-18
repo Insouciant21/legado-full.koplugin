@@ -130,12 +130,13 @@ internal fun RuleRunner.fetch(
     sourceId: String? = null,
     database: Database? = null,
     callTimeoutMillis: Long? = null,
+    stateKind: SourceStateKind = SourceStateKind.BOOK,
 ): String {
     val (cleanUrl, options) = splitUrlOptions(url)
     val db = database ?: this.database
     val mergedOptions = if (db != null && !sourceId.isNullOrBlank()) {
         val headers = mutableMapOf<String, String>()
-        val state = db.getSourceLoginState(sourceId)
+        val state = db.getSourceLoginState(sourceId, stateKind)
         state?.loginHeader?.takeIf { it.isNotBlank() }?.let { h ->
             runCatching {
                 val elem = Json.parseToJsonElement(h)
@@ -146,7 +147,7 @@ internal fun RuleRunner.fetch(
                 }
             }
         }
-        val cookie = db.getSourceCookie(sourceId, cleanUrl)
+        val cookie = db.getSourceCookie(sourceId, cleanUrl, stateKind)
         if (!cookie.isNullOrBlank()) {
             headers["Cookie"] = cookie
         }
@@ -154,7 +155,7 @@ internal fun RuleRunner.fetch(
     } else {
         options
     }
-    return fetchUrl(cleanUrl, mergedOptions, null, sourceId, db, callTimeoutMillis)
+    return fetchUrl(cleanUrl, mergedOptions, null, sourceId, db, callTimeoutMillis, stateKind)
 }
 
 
@@ -235,6 +236,7 @@ internal fun RuleRunner.fetchUrl(
     sourceId: String? = null,
     database: Database? = null,
     callTimeoutMillis: Long? = null,
+    stateKind: SourceStateKind = SourceStateKind.BOOK,
 ): String = fetchResponse(
     url,
     keyword = keyword,
@@ -242,6 +244,7 @@ internal fun RuleRunner.fetchUrl(
     options = options,
     database = database,
     callTimeoutMillis = callTimeoutMillis,
+    stateKind = stateKind,
 ).body
 
 /**
@@ -273,6 +276,7 @@ internal fun RuleRunner.fetchResponse(
      * Android `postJson` 语义处理 body 与 Content-Type。
      */
     formEncodeBody: Boolean = true,
+    stateKind: SourceStateKind = inferStateKind(source),
 ): FetchedResponse {
     val (cleanUrl, parsedOptions) = if (options != null) url to options else splitUrlOptions(url)
     val jsOptions = if (callTimeoutMillis != null) {
@@ -281,7 +285,19 @@ internal fun RuleRunner.fetchResponse(
         parsedOptions
     }
     val db = database ?: this.database
-    val effectiveOptions = if (source != null) mergeOptions(parseSourceHeaders(source, sourceId), jsOptions) else jsOptions ?: UrlOptions()
+    val execContext = source?.let { sourceContext(it, sourceId, book, stateKind) }
+    val effectiveOptions = if (source != null) {
+        mergeOptions(
+            parseSourceHeaders(
+                source = source,
+                sourceUrl = sourceId,
+                stateKind = stateKind,
+                hasLoginHeader = stateKind != SourceStateKind.RSS,
+                execContext = execContext,
+            ),
+            jsOptions,
+        )
+    } else jsOptions ?: UrlOptions()
     // Android AnalyzeUrl：`javaScript = webJs ?: jsStr`（URL 选项优先，规则字段兜底），
     // 但**是否走 WebView 只由 URL 选项 useWebView 决定**——规则里的 webJs 不能自己开启浏览器通道，
     // 否则「规则带 webJs、但请求并不需要浏览器」的书源会被迫走 Chromium。
@@ -293,14 +309,14 @@ internal fun RuleRunner.fetchResponse(
             if (value.isString) value.content.lowercase() != "false" else value.content == "true"
         }
     }
-    val saveAutomaticCookies = source == null || sourceCookieJarEnabled == true
+    val saveAutomaticCookies = source == null ||
+        (if (stateKind == SourceStateKind.RSS) sourceCookieJarEnabled != false else sourceCookieJarEnabled == true)
     val hexTypedRequest = effectiveOptions.type != null
     dataUrlPayload(cleanUrl)?.let { payload ->
         // Android `getStrResponseAwait` 的 `type != null` 分支：`StrResponse(url, HexUtil.encodeHexStr(bytes))`。
         val body = if (hexTypedRequest) hexEncodeBytes(payload.toByteArray(Charsets.UTF_8)) else payload
         return FetchedResponse(cleanUrl, body, 200, emptyMap())
     }
-    val execContext = source?.let { sourceContext(it, sourceId, book) }
     var requestUrl = renderTemplate(cleanUrl, keyword, page, cleanUrl, execContext)
     val bodyJsBaseUrl = if (
         requestUrl.startsWith("http://", ignoreCase = true) ||
@@ -353,7 +369,7 @@ internal fun RuleRunner.fetchResponse(
         )
         return FetchedResponse(browserResult.url, browserResult.body, browserResult.status, browserResult.headers)
     }
-    applyConcurrentRateLimit(source, sourceId)
+    applyConcurrentRateLimit(source, sourceId?.let { "${stateKind.name}:$it" })
     var current = parseUri(requestUrl)
     var redirects = 0
     val retryCount = effectiveOptions.retry ?: 0
@@ -362,7 +378,7 @@ internal fun RuleRunner.fetchResponse(
         validateTarget(current)
         val headers = LinkedHashMap<String, List<String>>()
         effectiveOptions.headers.forEach { (name, value) -> if (value.isNotBlank()) headers[name] = listOf(value) }
-        val jarCookie = db?.getSourceCookie(sourceId.orEmpty(), current.toString())
+        val jarCookie = db?.getSourceCookie(sourceId.orEmpty(), current.toString(), stateKind)
         val explicitCookie = effectiveOptions.headers.entries.firstOrNull { it.key.equals("Cookie", true) }?.value
         val cookies = listOfNotNull(explicitCookie, jarCookie).filter { it.isNotBlank() }.distinct()
         if (cookies.isNotEmpty()) headers["Cookie"] = cookies
@@ -417,7 +433,7 @@ internal fun RuleRunner.fetchResponse(
         if (firstResponseOnly) {
             val setCookies = response.headers.filterKeys { it.equals("set-cookie", true) }.values.flatten()
             if (setCookies.isNotEmpty() && db != null && !sourceId.isNullOrBlank() && saveAutomaticCookies) {
-                setCookies.forEach { db.setSourceCookieFromSetCookie(sourceId, current.toString(), it) }
+                setCookies.forEach { db.setSourceCookieFromSetCookie(sourceId, current.toString(), it, stateKind) }
             }
             return FetchedResponse(response.finalUrl.toString(), body, response.status, response.headers)
         }
@@ -490,6 +506,7 @@ internal fun RuleRunner.fetchBytes(
     database: Database? = null,
     callTimeoutMillis: Long? = null,
     hostnamePolicy: SourceHostnamePolicy = SourceHostnamePolicy.ANDROID_OKHTTP,
+    stateKind: SourceStateKind = inferStateKind(source),
 ): ByteArray {
     val (cleanUrl, parsedOptions) = if (options != null) url to options else splitUrlOptions(url)
     val jsOptions = if (callTimeoutMillis != null) {
@@ -498,8 +515,19 @@ internal fun RuleRunner.fetchBytes(
         parsedOptions
     }
     val db = database ?: this.database
-    val effectiveOptions = if (source != null) mergeOptions(parseSourceHeaders(source, sourceId), jsOptions) else jsOptions ?: UrlOptions()
-    val execContext = source?.let { sourceContext(it, sourceId, book) }
+    val execContext = source?.let { sourceContext(it, sourceId, book, stateKind) }
+    val effectiveOptions = if (source != null) {
+        mergeOptions(
+            parseSourceHeaders(
+                source = source,
+                sourceUrl = sourceId,
+                stateKind = stateKind,
+                hasLoginHeader = stateKind != SourceStateKind.RSS,
+                execContext = execContext,
+            ),
+            jsOptions,
+        )
+    } else jsOptions ?: UrlOptions()
     dataUrlPayload(cleanUrl)?.let { payload -> return payload.toByteArray(Charsets.UTF_8) }
     var requestUrl = renderTemplate(cleanUrl, keyword, page, cleanUrl, execContext)
     if (effectiveOptions.js.isNotBlank()) {
@@ -529,7 +557,7 @@ internal fun RuleRunner.fetchBytes(
     )
     requestBody = postPlan.body
     val defaultPostContentType = postPlan.defaultContentType
-    applyConcurrentRateLimit(source, sourceId)
+    applyConcurrentRateLimit(source, sourceId?.let { "${stateKind.name}:$it" })
     var current = parseUri(requestUrl)
     var redirects = 0
     val retryCount = effectiveOptions.retry ?: 0
@@ -538,7 +566,7 @@ internal fun RuleRunner.fetchBytes(
         validateTarget(current)
         val headers = LinkedHashMap<String, List<String>>()
         effectiveOptions.headers.forEach { (name, value) -> if (value.isNotBlank()) headers[name] = listOf(value) }
-        val jarCookie = db?.getSourceCookie(sourceId.orEmpty(), current.toString())
+        val jarCookie = db?.getSourceCookie(sourceId.orEmpty(), current.toString(), stateKind)
         val explicitCookie = effectiveOptions.headers.entries.firstOrNull { it.key.equals("Cookie", true) }?.value
         val cookies = listOfNotNull(explicitCookie, jarCookie).filter { it.isNotBlank() }.distinct()
         if (cookies.isNotEmpty()) headers["Cookie"] = cookies
@@ -561,7 +589,7 @@ internal fun RuleRunner.fetchBytes(
         require(bytes.size <= MAX_BINARY_BYTES) { "上游响应超过二进制抓取上限 32 MiB" }
         val setCookies = response.headers.filterKeys { it.equals("set-cookie", true) }.values.flatten()
         if (setCookies.isNotEmpty() && db != null && !sourceId.isNullOrBlank()) {
-            setCookies.forEach { db.setSourceCookieFromSetCookie(sourceId, current.toString(), it) }
+            setCookies.forEach { db.setSourceCookieFromSetCookie(sourceId, current.toString(), it, stateKind) }
         }
         if (response.status in 300..399) {
             val location = response.headers.entries.firstOrNull { it.key.equals("location", true) }?.value?.firstOrNull()

@@ -240,6 +240,13 @@ export type BookshelfBatchRequest = {
   completed?: boolean
 }
 export type CoverUploadResponse = { coverKey: string; contentType: string; url: string }
+export function splitSourceGroups(raw?: string | null): string[] {
+  if (!raw) return []
+  return raw
+    .split(/[,，;；\n]+/)
+    .map(item => item.trim())
+    .filter(Boolean)
+}
 export type ImportResponse = { imported: number; updated: number; skipped: number; errors: string[]; sourceGroups?: number }
 export type BackupImportSummary = {
   sources: number
@@ -257,6 +264,188 @@ export type BackupImportSummary = {
   bookmarks: number
   bookmarksSkipped: number
   sourceGroups: number
+  rssSources?: number
+  rssSourcesUpdated?: number
+  rssStars?: number
+}
+
+export type RssSourceSummary = {
+  id: string
+  sourceUrl: string
+  sourceName: string
+  sourceIcon: string
+  group?: string | null
+  enabled: boolean
+  singleUrl: boolean
+  type: number
+  articleStyle: number
+  hasLogin: boolean
+  hasSearch: boolean
+  hasVariable: boolean
+  variableComment?: string | null
+  customOrder: number
+  lastUpdateTime: number
+  version: number
+  updatedAt: number
+}
+
+export type RssSourceDetail = {
+  id: string
+  sourceUrl: string
+  sourceName: string
+  sourceIcon: string
+  group?: string | null
+  enabled: boolean
+  singleUrl: boolean
+  type: number
+  articleStyle: number
+  hasLogin: boolean
+  hasSearch: boolean
+  customOrder: number
+  lastUpdateTime: number
+  json: string
+  version: number
+  updatedAt: number
+}
+
+export type RssSourcePatchRequest = {
+  enabled?: boolean
+  group?: string | null
+  articleStyle?: number
+  customOrder?: number
+}
+
+export type RssBatchAction = 'enable' | 'disable' | 'delete' | 'set_group' | 'top' | 'bottom'
+export type RssBatchSourcesRequest = {
+  ids: string[]
+  action: RssBatchAction
+  group?: string | null
+}
+
+export type RssBatchSourcesResponse = {
+  affected: number
+  ids: string[]
+}
+
+export type RssSortItem = {
+  name: string
+  url: string
+}
+
+export type RssSortsResponse = {
+  sourceId: string
+  singleUrl: boolean
+  resolvedUrl?: string | null
+  sorts: RssSortItem[]
+  fromCache: boolean
+}
+
+export type RssArticleSummary = {
+  id: string
+  origin: string
+  link: string
+  sort: string
+  title: string
+  order: number
+  pubDate?: string | null
+  description?: string | null
+  image?: string | null
+  imageProxyUrl?: string | null
+  group: string
+  read: boolean
+  variable?: string | null
+  type: number
+  durPos: number
+  hasRuleContent: boolean
+}
+
+export type RssArticlesRefreshRequest = {
+  sortName: string
+  sortUrl: string
+  searchKey?: string | null
+}
+
+export type RssArticlesResponse = {
+  sourceId: string
+  sortName: string
+  sortUrl: string
+  articles: RssArticleSummary[]
+  cursor?: string | null
+  hasMore: boolean
+  capped: boolean
+}
+
+export type RssArticleRenderMode = 'sanitized_html' | 'external_only' | 'media_image' | 'media_video'
+
+export type RssArticleContentResponse = {
+  sourceId: string
+  articleId: string
+  origin: string
+  link: string
+  sort: string
+  title: string
+  pubDate?: string | null
+  type: number
+  renderMode: RssArticleRenderMode | string
+  sanitizedHtml?: string | null
+  mediaUrl?: string | null
+  mediaProxyUrl?: string | null
+  degradedReason?: string | null
+  isStarred: boolean
+  starId?: string | null
+  starGroup: string
+  durPos: number
+}
+
+export type RssStarRecord = {
+  id: string
+  origin: string
+  sourceId?: string | null
+  sourceName?: string | null
+  link: string
+  sort: string
+  title: string
+  starTime: number
+  pubDate?: string | null
+  description?: string | null
+  content?: string | null
+  image?: string | null
+  imageProxyUrl?: string | null
+  group: string
+  variable?: string | null
+  type: number
+  durPos: number
+}
+
+export type RssReadHistoryItem = {
+  id: string
+  record: string
+  origin: string
+  sourceId?: string | null
+  sourceName?: string | null
+  sort: string
+  title: string
+  readTime: number
+  image?: string | null
+  imageProxyUrl?: string | null
+  type: number
+  durPos: number
+  pubDate?: string | null
+}
+
+export type RssDebugEvent = {
+  seq: number
+  stage: string
+  message: string
+  state: number
+  finished: boolean
+  listSrc?: string | null
+  contentSrc?: string | null
+  previewArticles: RssArticleSummary[]
+}
+
+export type RssDebugStartResponse = {
+  runId: string
 }
 export type ExternalWebDavConfig = {
   url: string
@@ -1105,6 +1294,199 @@ export const api = {
   },
   mergeProgress: (data: { sourceId: string; bookUrl: string; chapters: Chapter[]; bookKind?: string }) =>
     request<ProgressMergeResponse>('/api/progress-sync/merge', { method: 'POST', body: JSON.stringify(data) }),
+
+  // 订阅源（RSS）接口
+  rssSources: (filters?: { q?: string; group?: string; enabled?: boolean }, signal?: AbortSignal) => {
+    const params = new URLSearchParams()
+    if (filters?.q?.trim()) params.set('q', filters.q.trim())
+    if (filters?.group !== undefined && filters.group !== '') params.set('group', filters.group)
+    if (filters?.enabled !== undefined) params.set('enabled', String(filters.enabled))
+    const suffix = params.toString() ? `?${params.toString()}` : ''
+    return request<RssSourceSummary[]>(`/api/rss/sources${suffix}`, { signal })
+  },
+  rssSource: (id: string, signal?: AbortSignal) =>
+    request<RssSourceDetail>(`/api/rss/sources/${encodeURIComponent(id)}`, { signal }),
+  validateRssSource: (json: string) =>
+    request<{ valid: boolean; errors: string[]; warnings: string[] }>('/api/rss/sources/validate', {
+      method: 'POST',
+      body: JSON.stringify({ json }),
+    }),
+  createRssSource: (json: string) =>
+    request<RssSourceDetail>('/api/rss/sources', { method: 'POST', body: JSON.stringify({ json }) }),
+  updateRssSource: (id: string, json: string, version?: number) =>
+    request<RssSourceDetail>(`/api/rss/sources/${encodeURIComponent(id)}`, {
+      method: 'PUT',
+      body: JSON.stringify({ json, version }),
+    }),
+  patchRssSource: (id: string, patch: RssSourcePatchRequest) =>
+    request<RssSourceDetail>(`/api/rss/sources/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(patch),
+    }),
+  toggleRssSourceEnabled: (id: string, enabled: boolean) =>
+    request<RssSourceDetail>(`/api/rss/sources/${encodeURIComponent(id)}/enabled`, {
+      method: 'PATCH',
+      body: JSON.stringify({ enabled }),
+    }),
+  topRssSource: (id: string) =>
+    request<RssBatchSourcesResponse>(`/api/rss/sources/${encodeURIComponent(id)}/top`, { method: 'POST' }),
+  bottomRssSource: (id: string) =>
+    request<RssBatchSourcesResponse>(`/api/rss/sources/${encodeURIComponent(id)}/bottom`, { method: 'POST' }),
+  deleteRssSource: (id: string) =>
+    request<{ deleted: number }>(`/api/rss/sources/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  batchRssSources: (data: RssBatchSourcesRequest) =>
+    request<RssBatchSourcesResponse>('/api/rss/sources/batch', { method: 'POST', body: JSON.stringify(data) }),
+  importRssSources: (sources: string[]) =>
+    request<ImportResponse>('/api/rss/sources/import', { method: 'POST', body: JSON.stringify({ sources }) }),
+  previewRssUrlImport: (url: string) =>
+    request<NetworkImportPreview>('/api/rss/sources/import-url/preview', {
+      method: 'POST',
+      body: JSON.stringify({ url }),
+    }),
+  previewRssLocalJson: (content: string, label: string) =>
+    request<NetworkImportPreview>('/api/rss/sources/import-json/preview', {
+      method: 'POST',
+      body: JSON.stringify({ content, label }),
+    }),
+  commitRssImport: (token: string, selected: number[], group?: string | null) =>
+    request<ImportResponse>('/api/rss/sources/import-url/commit', {
+      method: 'POST',
+      body: JSON.stringify({ token, selected, group: group ?? null }),
+    }),
+  rssExportUrl: (ids?: string[]) =>
+    `/api/rss/sources/export${ids && ids.length > 0 ? `?ids=${encodeURIComponent(ids.join(','))}` : ''}`,
+  rssSourceGroups: (signal?: AbortSignal) =>
+    request<SourceGroupSummary[]>('/api/rss/source-groups', { signal }),
+  renameRssSourceGroup: (from: string, to: string) =>
+    request<SourceGroupMutationResponse>('/api/rss/source-groups/rename', {
+      method: 'PUT',
+      body: JSON.stringify({ from, to }),
+    }),
+  deleteRssSourceGroup: (group: string) =>
+    request<SourceGroupMutationResponse>(`/api/rss/source-groups/${encodeURIComponent(group)}`, { method: 'DELETE' }),
+  rssSorts: (sourceId: string, refresh = false, signal?: AbortSignal) =>
+    request<RssSortsResponse>(`/api/rss/sources/${encodeURIComponent(sourceId)}/sorts${refresh ? '?refresh=true' : ''}`, { signal }),
+  clearRssSortCache: (sourceId: string) =>
+    request<{ ok: boolean }>(`/api/rss/sources/${encodeURIComponent(sourceId)}/sorts/clear-cache`, { method: 'POST' }),
+  rssArticles: (sourceId: string, sortName = '', signal?: AbortSignal) =>
+    request<RssArticlesResponse>(
+      `/api/rss/sources/${encodeURIComponent(sourceId)}/articles?sortName=${encodeURIComponent(sortName)}`,
+      { signal },
+    ),
+  refreshRssArticles: (sourceId: string, payload: RssArticlesRefreshRequest, signal?: AbortSignal) =>
+    request<RssArticlesResponse>(`/api/rss/sources/${encodeURIComponent(sourceId)}/articles/refresh`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+      signal,
+    }),
+  loadMoreRssArticles: (sourceId: string, cursor: string, signal?: AbortSignal) =>
+    request<RssArticlesResponse>(`/api/rss/sources/${encodeURIComponent(sourceId)}/articles/page`, {
+      method: 'POST',
+      body: JSON.stringify({ cursor }),
+      signal,
+    }),
+  rssArticleContent: (sourceId: string, articleId: string, opts?: { refresh?: boolean; markRead?: boolean }, signal?: AbortSignal) => {
+    const params = new URLSearchParams()
+    if (opts?.refresh) params.set('refresh', 'true')
+    if (opts?.markRead === false) params.set('markRead', 'false')
+    const suffix = params.toString() ? `?${params.toString()}` : ''
+    return request<RssArticleContentResponse>(
+      `/api/rss/sources/${encodeURIComponent(sourceId)}/articles/${encodeURIComponent(articleId)}/content${suffix}`,
+      { signal },
+    )
+  },
+  markRssArticleRead: (sourceId: string, articleId: string, durPos = 0) =>
+    request<{ ok: boolean }>(`/api/rss/sources/${encodeURIComponent(sourceId)}/articles/${encodeURIComponent(articleId)}/read`, {
+      method: 'PUT',
+      body: JSON.stringify({ durPos }),
+    }),
+  getRssVariable: (sourceId: string) =>
+    request<{ sourceId: string; variable?: string | null; comment?: string | null }>(
+      `/api/rss/sources/${encodeURIComponent(sourceId)}/variable`,
+    ),
+  saveRssVariable: (sourceId: string, variable: string | null) =>
+    request<{ sourceId: string; variable?: string | null; comment?: string | null }>(
+      `/api/rss/sources/${encodeURIComponent(sourceId)}/variable`,
+      { method: 'PUT', body: JSON.stringify({ variable }) },
+    ),
+  getRssLoginUi: (sourceId: string) =>
+    request<SourceLoginUiResponse>(`/api/rss/sources/${encodeURIComponent(sourceId)}/login-ui`),
+  saveRssLoginInfo: (sourceId: string, loginInfo: Record<string, string>) =>
+    request<{ ok: boolean }>(`/api/rss/sources/${encodeURIComponent(sourceId)}/login-info`, {
+      method: 'POST',
+      body: JSON.stringify({ loginInfo }),
+    }),
+  clearRssLoginInfo: (sourceId: string) =>
+    request<{ ok: boolean }>(`/api/rss/sources/${encodeURIComponent(sourceId)}/login-info`, { method: 'DELETE' }),
+  saveRssLoginHeader: (sourceId: string, loginHeader: string) =>
+    request<{ ok: boolean }>(`/api/rss/sources/${encodeURIComponent(sourceId)}/login-header`, {
+      method: 'POST',
+      body: JSON.stringify({ loginHeader }),
+    }),
+  clearRssLoginHeader: (sourceId: string) =>
+    request<{ ok: boolean }>(`/api/rss/sources/${encodeURIComponent(sourceId)}/login-header`, { method: 'DELETE' }),
+  saveRssLoginCookie: (sourceId: string, cookie: string, url?: string) =>
+    request<{ ok: boolean; message?: string; count?: number }>(`/api/rss/sources/${encodeURIComponent(sourceId)}/login-cookie`, {
+      method: 'POST',
+      body: JSON.stringify({ cookie, url }),
+    }),
+  executeRssLoginAction: (sourceId: string, action: string, loginData: Record<string, string>, isLongClick = false) =>
+    request<SourceLoginActionResult>(`/api/rss/sources/${encodeURIComponent(sourceId)}/login-action`, {
+      method: 'POST',
+      body: JSON.stringify({ action, loginData, isLongClick }),
+    }),
+  checkRssLogin: (sourceId: string) =>
+    request<SourceLoginCheckResult>(`/api/rss/sources/${encodeURIComponent(sourceId)}/login-check`),
+  startRssDebug: (sourceId: string, key = '') =>
+    request<RssDebugStartResponse>(`/api/rss/sources/${encodeURIComponent(sourceId)}/debug`, {
+      method: 'POST',
+      body: JSON.stringify({ key }),
+    }),
+  rssDebugEventsUrl: (runId: string) => `/api/rss/debug/${encodeURIComponent(runId)}/events`,
+  cancelRssDebug: (runId: string) =>
+    request<{ cancelled: boolean }>(`/api/rss/debug/${encodeURIComponent(runId)}`, { method: 'DELETE' }),
+  rssStars: (filters?: { group?: string; sourceId?: string }, signal?: AbortSignal) => {
+    const params = new URLSearchParams()
+    if (filters?.group) params.set('group', filters.group)
+    if (filters?.sourceId) params.set('sourceId', filters.sourceId)
+    const suffix = params.toString() ? `?${params.toString()}` : ''
+    return request<RssStarRecord[]>(`/api/rss/stars${suffix}`, { signal })
+  },
+  createRssStar: (data: { sourceId: string; articleId: string; title?: string; group?: string }) =>
+    request<RssStarRecord>('/api/rss/stars', { method: 'POST', body: JSON.stringify(data) }),
+  rssStarContent: (starId: string, signal?: AbortSignal) =>
+    request<RssArticleContentResponse>(`/api/rss/stars/${encodeURIComponent(starId)}/content`, { signal }),
+  updateRssStar: (starId: string, patch: { title?: string; group?: string }) =>
+    request<RssStarRecord>(`/api/rss/stars/${encodeURIComponent(starId)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(patch),
+    }),
+  deleteRssStar: (starId: string) =>
+    request<{ deleted: number }>(`/api/rss/stars/${encodeURIComponent(starId)}`, { method: 'DELETE' }),
+  clearRssStars: () =>
+    request<{ deleted: number }>('/api/rss/stars', { method: 'DELETE' }),
+  rssStarsExportUrl: () => '/api/rss/stars/export',
+  rssStarGroups: (signal?: AbortSignal) =>
+    request<SourceGroupSummary[]>('/api/rss/star-groups', { signal }),
+  renameRssStarGroup: (from: string, to: string) =>
+    request<SourceGroupMutationResponse>(`/api/rss/star-groups/${encodeURIComponent(from)}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ from, to }),
+    }),
+  deleteRssStarGroup: (group: string) =>
+    request<{ deleted: number }>(`/api/rss/star-groups/${encodeURIComponent(group)}`, { method: 'DELETE' }),
+  rssHistory: (sourceId?: string, signal?: AbortSignal) =>
+    request<RssReadHistoryItem[]>(
+      `/api/rss/history${sourceId ? `?sourceId=${encodeURIComponent(sourceId)}` : ''}`,
+      { signal },
+    ),
+  deleteRssHistoryItem: (recordId: string) =>
+    request<{ deleted: number }>(`/api/rss/history/${encodeURIComponent(recordId)}`, { method: 'DELETE' }),
+  clearRssHistory: (sourceId?: string) =>
+    request<{ deleted: number }>(
+      `/api/rss/history${sourceId ? `?sourceId=${encodeURIComponent(sourceId)}` : ''}`,
+      { method: 'DELETE' },
+    ),
 }
 
 /**
