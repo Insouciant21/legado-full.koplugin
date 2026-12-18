@@ -1130,6 +1130,196 @@ mark.legado-highlight {
   background-color: color-mix(in srgb, rgb(var(--mdui-color-primary-container)) 32%, var(--surface));
 }
 
+/* Sources Master-Detail Responsive Layout */
+.m3-sources-layout {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 16px;
+  align-items: start;
+}
+
+.m3-sources-list-scroll {
+  max-height: calc(100dvh - 320px);
+  min-height: 240px;
+  overflow-x: hidden;
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+
+.m3-source-inline-switch {
+  display: inline-flex;
+  align-items: center;
+  transform: scale(0.82);
+  transform-origin: right center;
+}
+
+.m3-sources-empty {
+  min-height: 360px;
+}
+
+.m3-mobile-only {
+  display: block;
+}
+
+.m3-desktop-only {
+  display: none;
+}
+
+/* Source Editor */
+.m3-source-editor-card {
+  padding: 16px;
+}
+
+.m3-source-editor-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.m3-source-meta-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 14px;
+  border-radius: 12px;
+  background-color: rgb(var(--mdui-color-surface-container-low));
+  border: 1px solid color-mix(in srgb, rgb(var(--mdui-color-outline-variant)) 70%, transparent);
+}
+
+.m3-source-field-grid {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 12px;
+}
+
+.m3-source-field {
+  min-width: 0;
+}
+
+.m3-source-field-full {
+  grid-column: 1 / -1;
+}
+
+.m3-source-advanced {
+  padding-top: 8px;
+  border-top: 1px solid color-mix(in srgb, rgb(var(--mdui-color-outline-variant)) 60%, transparent);
+}
+
+.m3-source-advanced-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px;
+  margin-left: -10px;
+  border: none;
+  border-radius: 999px;
+  background: transparent;
+  color: rgb(var(--mdui-color-on-surface-variant));
+  font: inherit;
+  font-size: 0.875rem;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.m3-source-advanced-toggle:hover {
+  background-color: rgb(var(--mdui-color-surface-container-high));
+  color: rgb(var(--mdui-color-on-surface));
+}
+
+.m3-code-area {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid rgb(var(--mdui-color-outline-variant));
+  background-color: rgb(var(--mdui-color-surface-container-low));
+  color: rgb(var(--mdui-color-on-surface));
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 0.8125rem;
+  line-height: 1.5;
+  resize: vertical;
+  outline: none;
+  tab-size: 2;
+}
+
+.m3-code-area-text {
+  font-family: inherit;
+  font-size: 0.875rem;
+}
+
+.m3-code-area:focus {
+  border-color: rgb(var(--mdui-color-primary));
+  box-shadow: inset 0 0 0 1px rgb(var(--mdui-color-primary));
+}
+
+.m3-code-area-json {
+  min-height: min(62dvh, 560px);
+}
+
+.m3-code-area-lg {
+  min-height: min(64dvh, 520px);
+}
+
+.m3-debug-steps {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.m3-debug-step {
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid color-mix(in srgb, rgb(var(--mdui-color-outline-variant)) 70%, transparent);
+  background-color: rgb(var(--mdui-color-surface-container-low));
+}
+
+.m3-debug-step[data-ok='true'] {
+  border-color: color-mix(in srgb, #1e8e3e 45%, rgb(var(--mdui-color-outline-variant)));
+}
+
+.m3-debug-step[data-ok='false'] {
+  background-color: rgb(var(--mdui-color-error-container));
+  color: rgb(var(--mdui-color-on-error-container));
+  border-color: color-mix(in srgb, rgb(var(--mdui-color-error)) 40%, transparent);
+}
+
+@media (max-width: 839px) {
+  .m3-sources-layout[data-editor-open='true'] .m3-sources-list-pane {
+    display: none;
+  }
+  .m3-sources-layout:not([data-editor-open='true']) .m3-sources-editor-pane {
+    display: none;
+  }
+  .m3-source-editor-card {
+    padding: 12px;
+  }
+}
+
+@media (min-width: 840px) {
+  .m3-sources-layout {
+    grid-template-columns: minmax(290px, 350px) minmax(0, 1fr);
+  }
+  .m3-sources-layout[data-list-collapsed='true'] {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .m3-sources-layout[data-list-collapsed='true'] .m3-sources-list-pane {
+    display: none;
+  }
+  .m3-mobile-only {
+    display: none;
+  }
+  .m3-desktop-only {
+    display: block;
+  }
+  .m3-source-field-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
 /* Spin utility */
 @keyframes legado-spin {
   to {

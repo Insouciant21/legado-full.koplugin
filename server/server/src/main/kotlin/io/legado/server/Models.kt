@@ -68,6 +68,18 @@ data class SourceLoginInfoUpdateRequest(
 )
 
 @Serializable
+data class SourceVariableResponse(
+    val sourceId: String,
+    val variable: String? = null,
+    val comment: String? = null,
+)
+
+@Serializable
+data class SourceVariableRequest(
+    val variable: String? = null,
+)
+
+@Serializable
 data class SourceLoginActionRequest(
     val action: String,
     val loginData: Map<String, String> = emptyMap(),

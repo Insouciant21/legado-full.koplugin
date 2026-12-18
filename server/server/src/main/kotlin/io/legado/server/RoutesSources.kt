@@ -143,6 +143,22 @@ internal fun Route.registerSourceRoutes(ctx: ApiRouteContext) {
             if (auth.requireSession(call) == null) return@get
             call.respond(database.listSources(call.request.queryParameters["q"]))
         }
+        post("/sources") {
+            if (auth.requireSession(call, true) == null) return@post
+            val request = call.receive<SourceWriteRequest>()
+            try {
+                val parsed = SourceCodec.parse(request.json)
+                if (database.getSource(parsed.id) != null) {
+                    call.respond(HttpStatusCode.Conflict, ApiError("source_exists", "相同地址的书源已存在"))
+                    return@post
+                }
+                val created = database.saveSource(parsed, null)
+                call.application.log.info("source created: {}", created.id)
+                call.respond(HttpStatusCode.Created, created)
+            } catch (error: IllegalArgumentException) {
+                call.respond(HttpStatusCode.BadRequest, ApiError("invalid_source", error.message ?: "书源无效"))
+            }
+        }
         get("/sources/picker") {
             if (auth.requireSession(call) == null) return@get
             val groups = call.request.queryParameters.getAll("group").orEmpty()
@@ -406,6 +422,26 @@ internal fun Route.registerSourceRoutes(ctx: ApiRouteContext) {
                 if (auth.requireSession(call, true) == null) return@post
                 val source = database.getSource(call.parameters["id"]!!) ?: run { call.respond(HttpStatusCode.NotFound, ApiError("not_found", "书源不存在")); return@post }
                 call.respond(SourceCodec.validate(source.json))
+            }
+            get("/variable") {
+                if (auth.requireSession(call) == null) return@get
+                val sourceId = call.parameters["id"]!!
+                val source = database.getSource(sourceId) ?: run { call.respond(HttpStatusCode.NotFound, ApiError("not_found", "书源不存在")); return@get }
+                val sourceObj = runCatching { Json.parseToJsonElement(source.json).jsonObject }.getOrNull()
+                val comment = (sourceObj?.get("variableComment") as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() }
+                val variable = database.getSourceVariable(sourceId)
+                call.respond(SourceVariableResponse(sourceId = sourceId, variable = variable, comment = comment))
+            }
+            put("/variable") {
+                if (auth.requireSession(call, true) == null) return@put
+                val sourceId = call.parameters["id"]!!
+                val source = database.getSource(sourceId) ?: run { call.respond(HttpStatusCode.NotFound, ApiError("not_found", "书源不存在")); return@put }
+                val req = call.receive<SourceVariableRequest>()
+                val cleaned = req.variable?.takeIf { it.isNotEmpty() }
+                database.saveSourceVariable(sourceId, cleaned)
+                val sourceObj = runCatching { Json.parseToJsonElement(source.json).jsonObject }.getOrNull()
+                val comment = (sourceObj?.get("variableComment") as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() }
+                call.respond(SourceVariableResponse(sourceId = sourceId, variable = cleaned, comment = comment))
             }
             get("/debug") {
                 if (auth.requireSession(call) == null) return@get
