@@ -19,6 +19,7 @@ import java.sql.Connection
 import java.time.Instant
 import java.util.Base64
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 
@@ -249,16 +250,45 @@ class KindleSyncService(
             statement.executeQuery().use { rows -> buildList { while (rows.next()) add(rows.getString(1)) } }
         }
 
-    private inline fun <reified T> Connection.put(kind: String, key: String, value: T) {
-        prepareStatement("insert into kindle_sync_entry(kind,entry_key,payload) values(?,?,?) on conflict(kind,entry_key) do update set payload=excluded.payload").use {
-            it.setString(1, kind); it.setString(2, key); it.setString(3, json.encodeToString(value)); it.executeUpdate()
+    private val lastDeviceSeenNotifiedAt = ConcurrentHashMap<String, Long>()
+
+    private fun shouldNotifyDeviceSeen(deviceId: String, nowMs: Long): Boolean {
+        var shouldNotify = false
+        lastDeviceSeenNotifiedAt.compute(deviceId) { _, prev ->
+            if (prev == null || nowMs - prev >= DEVICE_SEEN_NOTIFY_INTERVAL_MS) {
+                shouldNotify = true
+                nowMs
+            } else {
+                prev
+            }
+        }
+        return shouldNotify
+    }
+
+    private fun recordKindleEntryChange(kind: String, key: String) {
+        when (kind) {
+            "device" -> database.recordKindleChange(KindleChangeSignal.DEVICES_CHANGED)
+            "conflict", "progress" -> database.recordKindleChange(KindleChangeSignal.CONFLICTS_CHANGED)
+            "published-book", "published-summary", "deleted-book" ->
+                database.recordKindleChange(KindleChangeSignal.PUBLICATION_CHANGED)
+            "meta" -> if (key == "publication") {
+                database.recordKindleChange(KindleChangeSignal.PUBLICATION_CHANGED)
+            }
         }
     }
 
-    private fun Connection.remove(kind: String, key: String) {
+    private inline fun <reified T> Connection.put(kind: String, key: String, value: T, notify: Boolean = true) {
+        prepareStatement("insert into kindle_sync_entry(kind,entry_key,payload) values(?,?,?) on conflict(kind,entry_key) do update set payload=excluded.payload").use {
+            it.setString(1, kind); it.setString(2, key); it.setString(3, json.encodeToString(value)); it.executeUpdate()
+        }
+        if (notify) recordKindleEntryChange(kind, key)
+    }
+
+    private fun Connection.remove(kind: String, key: String, notify: Boolean = true) {
         prepareStatement("delete from kindle_sync_entry where kind=? and entry_key=?").use {
             it.setString(1, kind); it.setString(2, key); it.executeUpdate()
         }
+        if (notify) recordKindleEntryChange(kind, key)
     }
 
     private fun id(prefix: String): String = prefix + UUID.randomUUID().toString().replace("-", "")
@@ -445,7 +475,13 @@ class KindleSyncService(
         val deviceId = db.read<String>("device-token", sha(token)) ?: fail(401, "device_unauthorized", "设备认证失败")
         val device = db.read<KindleStoredDevice>("device", deviceId) ?: fail(401, "device_unauthorized", "设备认证失败")
         if (device.revokedAt != null) fail(401, "device_revoked", "此设备已被撤销")
-        db.put("device", deviceId, device.copy(lastSeenAt = now().toString()))
+        val instant = now()
+        db.put(
+            "device",
+            deviceId,
+            device.copy(lastSeenAt = instant.toString()),
+            notify = shouldNotifyDeviceSeen(deviceId, instant.toEpochMilli()),
+        )
         deviceId
     }
 
@@ -1618,10 +1654,11 @@ class KindleSyncService(
                             resolution = "server",
                             resolvedProgressVersion = latest.progressVersion,
                         ),
+                        notify = false,
                     )
                     null
                 } else if (latest?.progressVersion != conflict.current?.progressVersion) {
-                    conflict.copy(current = latest).also { db.put("conflict", conflict.conflictId, it) }
+                    conflict.copy(current = latest).also { db.put("conflict", conflict.conflictId, it, notify = false) }
                 } else conflict
             }
             .sortedBy { it.createdAt })
@@ -1722,5 +1759,6 @@ class KindleSyncService(
         const val LIBRARY_VERSION_KEY = "library-version"
         const val BATCH_STORAGE_VERSION_KEY = "batch-storage-version"
         const val BATCH_STORAGE_VERSION = "2"
+        const val DEVICE_SEEN_NOTIFY_INTERVAL_MS = 10_000L
     }
 }

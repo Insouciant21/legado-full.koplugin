@@ -75,14 +75,17 @@ fun Database.saveBookshelf(request: BookshelfWriteRequest, cover: CachedCover?):
             on conflict(source_id,book_url) do update set name=excluded.name,author=excluded.author,toc_url=excluded.toc_url,cover_url=coalesce(excluded.cover_url,book_shelf.cover_url),cover_key=coalesce(book_shelf.cover_key,excluded.cover_key),last_read_at=excluded.last_read_at,alternate_sources=coalesce(excluded.alternate_sources,book_shelf.alternate_sources),group_name=coalesce(excluded.group_name,book_shelf.group_name),book_kind=coalesce(excluded.book_kind,book_shelf.book_kind),catalog_chapters=case when excluded.catalog_chapters > 0 then excluded.catalog_chapters else book_shelf.catalog_chapters end""").use {
             it.setString(1, request.sourceId); it.setString(2, request.bookUrl); it.setString(3, cleanName); it.setString(4, request.author); it.setString(5, request.tocUrl); it.setString(6, request.coverUrl?.trim()?.takeIf { u -> u.isNotEmpty() && !isSelfCoverReference(u, cover?.key) }); it.setString(7, cover?.key); it.setLong(8, now); it.setString(9, altJson); it.setString(10, cleanGroup); it.setString(11, request.bookKind); it.setInt(12, request.catalogChapters.coerceAtLeast(0)); it.executeUpdate()
         }
-        db.commit(); getBookshelf(db, request.sourceId, request.bookUrl)!!
+        db.commit()
+        recordKindleChange(KindleChangeSignal.PLAN_CHANGED)
+        getBookshelf(db, request.sourceId, request.bookUrl)!!
     } catch (error: Throwable) { db.rollback(); throw error } finally { db.autoCommit = true }
 }
 /** 静默回填书架类型（用于解析器在后端识别到漫画时的幂等修正）。 */
 fun Database.setBookKindSilently(sourceId: String, bookUrl: String, kind: String = "comic") = write { db ->
-    db.prepareStatement("update book_shelf set book_kind=? where source_id=? and book_url=?").use {
+    val updated = db.prepareStatement("update book_shelf set book_kind=? where source_id=? and book_url=?").use {
         it.setString(1, kind); it.setString(2, sourceId); it.setString(3, bookUrl); it.executeUpdate()
     }
+    if (updated > 0) recordKindleChange(KindleChangeSignal.PLAN_CHANGED)
 }
 
 /**
@@ -242,7 +245,7 @@ fun Database.updateBookshelfCover(sourceId: String, bookUrl: String, coverKey: S
         it.setString(2, contentType)
         it.executeUpdate()
     }
-    if (coverUrl.isNullOrBlank()) {
+    val updated = if (coverUrl.isNullOrBlank()) {
         db.prepareStatement("update book_shelf set cover_key=? where source_id=? and book_url=?").use {
             it.setString(1, coverKey)
             it.setString(2, sourceId)
@@ -258,6 +261,8 @@ fun Database.updateBookshelfCover(sourceId: String, bookUrl: String, coverKey: S
             it.executeUpdate() > 0
         }
     }
+    if (updated) recordKindleChange(KindleChangeSignal.PLAN_CHANGED)
+    updated
 }
 fun Database.listBookshelf(): List<BookshelfItem> = connect { db -> db.prepareStatement("""select s.source_id,s.book_url,s.name,s.author,s.toc_url,s.cover_key,p.chapter_index,p.scroll_position,s.last_read_at,coalesce(c.cached_chapters,0),coalesce(c.total_chapters,0),coalesce(c.state,'idle'),c.last_error,s.completed,s.alternate_sources,s.group_name,s.cover_url,s.book_kind,s.variable,p.position_ms,coalesce(s.catalog_chapters,0),coalesce(p.position_started,0),s.latest_chapter_title,s.latest_chapter_time,s.last_check_time,s.last_check_count,coalesce(s.can_update,1),coalesce(s.update_error,0) from book_shelf s left join reading_progress p on p.source_id=s.source_id and p.book_url=s.book_url left join book_cache_status c on c.source_id=s.source_id and c.book_url=s.book_url order by s.last_read_at desc""").use { query -> query.executeQuery().use { rs -> buildList { while (rs.next()) add(rs.toShelf()) } } } }
 internal fun Database.kindleShelfReadingGroups(db: Connection): Map<String, ShelfReadingGroups> = db.prepareStatement("""
@@ -359,6 +364,13 @@ fun Database.finishBookshelfRefresh(
         if (url.isNotBlank()) saveTocCache(db, item.sourceId, url, chaptersJson, checkedAt)
     }
     val shelf = getBookshelf(db, item.sourceId, item.bookUrl) ?: return@writeTransaction null
+    val metaChanged = shelf.name != item.name ||
+        shelf.author != item.author ||
+        shelf.tocUrl != item.tocUrl ||
+        shelf.coverUrl != item.coverUrl
+    if (metaChanged) {
+        recordKindleChange(KindleChangeSignal.PLAN_CHANGED)
+    }
     if (queueAutomaticCache && shelf.bookKind == BookKind.NOVEL.wire &&
         (shelf.cacheState == "ready" || shelf.cacheState == "idle")
     ) {
@@ -472,6 +484,7 @@ fun Database.updateBookshelfInfo(request: BookshelfInfoUpdateRequest, cover: Cac
         }
 
         db.commit()
+        recordKindleChange(KindleChangeSignal.PLAN_CHANGED)
         getBookshelf(db, request.sourceId, request.bookUrl)
     } catch (error: Throwable) {
         db.rollback(); throw error
@@ -491,7 +504,9 @@ fun Database.removeBookshelf(sourceId: String, bookUrl: String): String? = write
         db.prepareStatement("delete from book_toc_cache where source_id=? and (toc_url=? or toc_url like ?)").use { it.setString(1, sourceId); it.setString(2, bookUrl); it.setString(3, "%$bookUrl%"); it.executeUpdate() }
         val orphan = key?.takeIf { value -> db.prepareStatement("select 1 from book_shelf where cover_key=?").use { it.setString(1, value); !it.executeQuery().next() } }
         orphan?.let { value -> db.prepareStatement("delete from cover_cache where cache_key=?").use { it.setString(1, value); it.executeUpdate() } }
-        db.commit(); orphan
+        db.commit()
+        recordKindleChange(KindleChangeSignal.PLAN_CHANGED)
+        orphan
     } catch (error: Throwable) { db.rollback(); throw error } finally { db.autoCommit = true }
 }
 fun Database.switchBookshelf(oldSourceId: String, oldBookUrl: String, request: BookshelfWriteRequest, cover: CachedCover?, alternateSources: List<SearchResult>? = null, identityUpdate: ((Connection) -> Unit)? = null): Pair<BookshelfItem, String?> = write { db ->
@@ -563,7 +578,10 @@ fun Database.switchBookshelf(oldSourceId: String, oldBookUrl: String, request: B
         }
         val orphan = oldCover?.takeIf { value -> value != newCoverKey && db.prepareStatement("select 1 from book_shelf where cover_key=?").use { it.setString(1, value); !it.executeQuery().next() } }
         orphan?.let { value -> db.prepareStatement("delete from cover_cache where cache_key=?").use { it.setString(1, value); it.executeUpdate() } }
-        db.commit(); getBookshelf(db, request.sourceId, request.bookUrl)!! to orphan
+        db.commit()
+        recordKindleChange(KindleChangeSignal.PLAN_CHANGED)
+        recordKindleChange(KindleChangeSignal.CACHE_STATE)
+        getBookshelf(db, request.sourceId, request.bookUrl)!! to orphan
     } catch (error: Throwable) { db.rollback(); throw error } finally { db.autoCommit = true }
 }
 
@@ -804,6 +822,9 @@ fun Database.batchBookshelfOperation(request: BookshelfBatchRequest, onRemoveCov
             }
         }
         db.commit()
+        if (request.action == "delete" && affected > 0) {
+            recordKindleChange(KindleChangeSignal.PLAN_CHANGED)
+        }
         affected
     } catch (e: Throwable) {
         db.rollback()

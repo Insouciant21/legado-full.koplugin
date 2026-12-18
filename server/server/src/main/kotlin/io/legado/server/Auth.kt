@@ -72,7 +72,7 @@ class AuthService(val database: Database, private val secureCookies: Boolean) {
     }
 }
 
-fun Route.authRoutes(auth: AuthService) {
+fun Route.authRoutes(auth: AuthService, onLogout: (String) -> Unit = {}) {
     route("/api/auth") {
         get("/session") {
             val session = call.sessions.get<UserSession>()
@@ -94,7 +94,10 @@ fun Route.authRoutes(auth: AuthService) {
         }
         post("/logout") {
             val session = auth.requireSession(call, csrfRequired = true) ?: return@post
-            auth.database.deleteSession(session); call.sessions.clear<UserSession>(); call.respond(HttpStatusCode.NoContent)
+            auth.database.deleteSession(session)
+            runCatching { onLogout(session.id) }
+            call.sessions.clear<UserSession>()
+            call.respond(HttpStatusCode.NoContent)
             call.application.log.info("session logged out")
         }
     }

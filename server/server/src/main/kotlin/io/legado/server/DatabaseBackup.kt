@@ -103,6 +103,10 @@ fun Database.importLibrary(entries: List<BackupShelfEntry>): LibraryImportResult
                 }
             }
             db.commit()
+            if (imported > 0 || updated > 0) {
+                recordKindleChange(KindleChangeSignal.PLAN_CHANGED)
+                recordKindleChange(KindleChangeSignal.CACHE_STATE)
+            }
         } catch (error: Throwable) { db.rollback(); throw error } finally { db.autoCommit = true }
     }
     return LibraryImportResult(imported, updated, progressApplied)

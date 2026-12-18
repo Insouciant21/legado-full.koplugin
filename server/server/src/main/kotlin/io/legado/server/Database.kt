@@ -33,6 +33,21 @@ class Database(private val path: String) : Closeable, AutoCloseable {
     private val maxPoolSize = 16
     @Volatile private var isClosed = false
     private var _writeConnection: Connection? = null
+    @Volatile private var kindleChangeListener: ((Set<KindleChangeSignal>) -> Unit)? = null
+    private val pendingKindleSignals = mutableSetOf<KindleChangeSignal>()
+    private var writeDepth = 0
+
+    fun setKindleChangeListener(listener: ((Set<KindleChangeSignal>) -> Unit)?) {
+        kindleChangeListener = listener
+    }
+
+    internal fun recordKindleChange(signal: KindleChangeSignal) {
+        if (writeLock.isHeldByCurrentThread) {
+            pendingKindleSignals.add(signal)
+        } else {
+            runCatching { kindleChangeListener?.invoke(setOf(signal)) }
+        }
+    }
 
     private val sqliteConfig = SQLiteConfig().apply {
         setJournalMode(SQLiteConfig.JournalMode.WAL)
@@ -87,9 +102,30 @@ class Database(private val path: String) : Closeable, AutoCloseable {
         }
     }
 
-    internal fun <T> write(block: (Connection) -> T): T = writeLock.withLock {
-        check(!isClosed) { "Database is closed" }
-        block(getWriteConnection())
+    internal fun <T> write(block: (Connection) -> T): T {
+        var signalsToEmit: Set<KindleChangeSignal> = emptySet()
+        val result = writeLock.withLock {
+            check(!isClosed) { "Database is closed" }
+            writeDepth++
+            var succeeded = false
+            try {
+                val value = block(getWriteConnection())
+                succeeded = true
+                value
+            } finally {
+                writeDepth--
+                if (writeDepth == 0) {
+                    if (succeeded && pendingKindleSignals.isNotEmpty()) {
+                        signalsToEmit = pendingKindleSignals.toSet()
+                    }
+                    pendingKindleSignals.clear()
+                }
+            }
+        }
+        if (signalsToEmit.isNotEmpty()) {
+            runCatching { kindleChangeListener?.invoke(signalsToEmit) }
+        }
+        return result
     }
 
     /** Keep publication, cursors and progress events atomic with bookshelf mutations. */
