@@ -19,6 +19,7 @@ const NO_GROUP = ''
 const NEW_GROUP = '\u0000new'
 
 interface NetworkImportModalProps {
+  mode?: 'book' | 'rss'
   initialUrl?: string
   initialPreview?: NetworkImportPreview | null
   localLabel?: string
@@ -29,6 +30,7 @@ interface NetworkImportModalProps {
 }
 
 export const NetworkImportModal: React.FC<NetworkImportModalProps> = ({
+  mode = 'book',
   initialUrl,
   initialPreview = null,
   localLabel,
@@ -38,6 +40,8 @@ export const NetworkImportModal: React.FC<NetworkImportModalProps> = ({
   onToast,
 }) => {
   const { t } = useTranslation()
+  const isRss = mode === 'rss'
+  const itemLabel = isRss ? '订阅源' : '书源'
   const localMode = initialPreview !== null
   const [url, setUrl] = useState(initialUrl ?? '')
   const [fetching, setFetching] = useState(false)
@@ -57,12 +61,14 @@ export const NetworkImportModal: React.FC<NetworkImportModalProps> = ({
   const runPreview = useCallback(async (target: string) => {
     const value = target.trim()
     if (!value) {
-      onToast(t('source.networkImportUrlRequired', '请填写书源地址'), 'info')
+      onToast(isRss ? '请填写订阅源地址' : t('source.networkImportUrlRequired', '请填写书源地址'), 'info')
       return
     }
     setFetching(true)
     try {
-      const result = await api.previewNetworkImport(value)
+      const result = isRss
+        ? await api.previewRssUrlImport(value)
+        : await api.previewNetworkImport(value)
       setPreview(result)
       setSelected(new Set(result.sources.filter(item => item.status !== 'invalid').map(item => item.index)))
       setDetailIndex(null)
@@ -73,7 +79,7 @@ export const NetworkImportModal: React.FC<NetworkImportModalProps> = ({
     } finally {
       setFetching(false)
     }
-  }, [onToast, t])
+  }, [isRss, onToast, t])
 
   useEffect(() => {
     if (localMode || autoFetchedRef.current || !initialUrl?.trim()) return
@@ -103,12 +109,14 @@ export const NetworkImportModal: React.FC<NetworkImportModalProps> = ({
     if (!preview) return
     const indexes = [...selected].sort((a, b) => a - b)
     if (indexes.length === 0) {
-      onToast(t('source.networkImportEmptySelection', '请先勾选要导入的书源'), 'info')
+      onToast(isRss ? '请先勾选要导入的订阅源' : t('source.networkImportEmptySelection', '请先勾选要导入的书源'), 'info')
       return
     }
     setCommitting(true)
     try {
-      const result = await api.commitNetworkImport(preview.token, indexes, effectiveGroup || null)
+      const result = isRss
+        ? await api.commitRssImport(preview.token, indexes, effectiveGroup || null)
+        : await api.commitNetworkImport(preview.token, indexes, effectiveGroup || null)
       onToast(`导入完成：新增 ${result.imported} 个，更新 ${result.updated} 个`, 'success')
       onImported?.(result)
       onClose()
@@ -131,7 +139,7 @@ export const NetworkImportModal: React.FC<NetworkImportModalProps> = ({
         <div className="m3-between" style={{ flexWrap: 'wrap', gap: 8 }}>
           <div className="m3-row" style={{ gap: 8 }}>
             <Icon name="cloudDownload" size={18} />
-            <span>{t('source.networkImportTitle', '导入书源')}</span>
+            <span>{isRss ? `导入${itemLabel}` : t('source.networkImportTitle', '导入书源')}</span>
           </div>
           <div className="m3-row" style={{ gap: 6 }}>
             <M3Button

@@ -57,6 +57,7 @@ function buildInitialFormData(
 }
 
 interface SourceLoginModalProps {
+  mode?: 'book' | 'rss'
   sourceId: string
   sourceName?: string
   context?: SourceLoginContext
@@ -66,6 +67,7 @@ interface SourceLoginModalProps {
 }
 
 export const SourceLoginModal: React.FC<SourceLoginModalProps> = ({
+  mode = 'book',
   sourceId,
   sourceName,
   context,
@@ -73,6 +75,7 @@ export const SourceLoginModal: React.FC<SourceLoginModalProps> = ({
   onClose,
   onToast,
 }) => {
+  const isRss = mode === 'rss'
   const [loading, setLoading] = useState(true)
   const [executing, setExecuting] = useState(false)
   const [executingKey, setExecutingKey] = useState<string | null>(null)
@@ -104,7 +107,9 @@ export const SourceLoginModal: React.FC<SourceLoginModalProps> = ({
   const loadLoginUi = useCallback(async () => {
     try {
       setLoading(true)
-      const res = await api.getSourceLoginUi(sourceId)
+      const res = isRss
+        ? await api.getRssLoginUi(sourceId)
+        : await api.getSourceLoginUi(sourceId)
       if (!activeRef.current) return
       setUiResponse(res)
       setHeaderEditText(res.loginHeader || '')
@@ -117,7 +122,7 @@ export const SourceLoginModal: React.FC<SourceLoginModalProps> = ({
     } finally {
       if (activeRef.current) setLoading(false)
     }
-  }, [sourceId, onToast])
+  }, [isRss, sourceId, onToast])
 
   useEffect(() => {
     activeRef.current = true
@@ -134,16 +139,25 @@ export const SourceLoginModal: React.FC<SourceLoginModalProps> = ({
     if (!okClosedRef.current && hasChangeRef.current) {
       const latest = formDataRef.current
       if (Object.keys(latest).length > 0) {
-        void api.saveSourceLoginInfo(sourceId, latest).catch(() => undefined)
+        const req = isRss ? api.saveRssLoginInfo(sourceId, latest) : api.saveSourceLoginInfo(sourceId, latest)
+        void req.catch(() => undefined)
       }
     }
     onClose()
-  }, [clearAllTimers, onClose, sourceId])
+  }, [clearAllTimers, isRss, onClose, sourceId])
 
   const openBuiltInBrowser = useCallback((url?: string) => {
+    if (isRss) {
+      if (url && isHttpUrl(url)) {
+        window.open(url, '_blank', 'noopener,noreferrer')
+      } else {
+        onToast('订阅源暂不支持内置浏览器会话，请直接粘贴 Cookie/登录头', 'info')
+      }
+      return
+    }
     setWebViewStartUrl(url)
     setWebViewOpen(true)
-  }, [])
+  }, [isRss, onToast])
 
   const executeAction = useCallback(async (
     action: string,
@@ -151,13 +165,15 @@ export const SourceLoginModal: React.FC<SourceLoginModalProps> = ({
     overrideData?: Record<string, string>,
   ) => {
     const payload = overrideData ?? formDataRef.current
-    const result = await api.executeSourceLoginAction(sourceId, action, payload, isLongClick, context)
+    const result = isRss
+      ? await api.executeRssLoginAction(sourceId, action, payload, isLongClick)
+      : await api.executeSourceLoginAction(sourceId, action, payload, isLongClick, context)
     if (activeRef.current && result.bookRefresh && context) {
       onBookRefresh?.(result.bookRefresh, context)
       result.bookRefresh.errors?.forEach(error => onToast(error, 'error'))
     }
     return result
-  }, [sourceId, context, onBookRefresh, onToast])
+  }, [isRss, sourceId, context, onBookRefresh, onToast])
 
   const handleAction = useCallback(async (
     actionCode?: string | null,
@@ -229,7 +245,7 @@ export const SourceLoginModal: React.FC<SourceLoginModalProps> = ({
     try {
       setExecuting(true)
       setExecutingKey('__login__')
-      await api.saveSourceLoginInfo(sourceId, latest)
+      await (isRss ? api.saveRssLoginInfo(sourceId, latest) : api.saveSourceLoginInfo(sourceId, latest))
       hasChangeRef.current = false
       const res = await executeAction('login', false, latest)
       if (!activeRef.current) return
@@ -381,7 +397,7 @@ export const SourceLoginModal: React.FC<SourceLoginModalProps> = ({
   const handleSaveHeader = async () => {
     try {
       setExecuting(true)
-      await api.saveSourceLoginHeader(sourceId, headerEditText.trim())
+      await (isRss ? api.saveRssLoginHeader(sourceId, headerEditText.trim()) : api.saveSourceLoginHeader(sourceId, headerEditText.trim()))
       onToast('登录头已保存', 'success')
       setHeaderEditOpen(false)
       await loadLoginUi()
@@ -399,7 +415,7 @@ export const SourceLoginModal: React.FC<SourceLoginModalProps> = ({
     }
     try {
       setExecuting(true)
-      await api.saveSourceCookie(sourceId, cookieInputText.trim())
+      await (isRss ? api.saveRssLoginCookie(sourceId, cookieInputText.trim()) : api.saveSourceCookie(sourceId, cookieInputText.trim()))
       onToast('Cookie 已保存', 'success')
       setCookieModalOpen(false)
       setCookieInputText('')
@@ -414,7 +430,7 @@ export const SourceLoginModal: React.FC<SourceLoginModalProps> = ({
   const handleDeleteLoginHeader = async () => {
     if (!confirm('确定删除此书源保存的登录头吗？')) return
     try {
-      await api.clearSourceLoginHeader(sourceId)
+      await (isRss ? api.clearRssLoginHeader(sourceId) : api.clearSourceLoginHeader(sourceId))
       onToast('登录头已删除', 'success')
       void loadLoginUi()
     } catch (err: unknown) {
@@ -425,7 +441,7 @@ export const SourceLoginModal: React.FC<SourceLoginModalProps> = ({
   const handleClearLoginInfo = async () => {
     if (!confirm('确定清空此书源的所有登录输入信息吗？')) return
     try {
-      await api.clearSourceLoginInfo(sourceId)
+      await (isRss ? api.clearRssLoginInfo(sourceId) : api.clearSourceLoginInfo(sourceId))
       hasChangeRef.current = false
       const resetData = uiResponse ? buildInitialFormData(uiResponse.loginUi, {}) : {}
       formDataRef.current = resetData

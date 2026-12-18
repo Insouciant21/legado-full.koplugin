@@ -34,9 +34,9 @@ export const APP_THEMES: ReadonlyArray<{ id: ReaderSettings['theme']; name: stri
 const APP_NAVIGATION = [
   { id: 'library', icon: 'search', labelKey: 'header.findBooks', fallback: '找书' },
   { id: 'explore', icon: 'compass', labelKey: 'header.explore', fallback: '发现' },
+  { id: 'rss', icon: 'rss', labelKey: 'header.rss', fallback: '订阅' },
   { id: 'shelf', icon: 'library', labelKey: 'header.myReading', fallback: '书架' },
-  { id: 'sources', icon: 'source', labelKey: 'header.sourceCenter', fallback: '书源' },
-  { id: 'devices', icon: 'device', labelKey: 'header.devices', fallback: '设备' },
+  { id: 'settings', icon: 'settings', labelKey: 'header.settings', fallback: '设置' },
 ] as const
 
 export function AppHeader({
@@ -79,10 +79,10 @@ export function AppHeader({
     }
   }, [page])
 
-  const devicesAutoStatus = useKindleAutoStatus(page === 'devices')
+  const devicesAutoStatus = useKindleAutoStatus(page === 'settings')
 
   useEffect(() => {
-    if (page !== 'devices') return
+    if (page !== 'settings') return
     const publishActive = devicesAutoStatus &&
       ['caching', 'waiting', 'publishing', 'blocked', 'failed'].includes(devicesAutoStatus.state)
       ? 1
@@ -113,7 +113,7 @@ export function AppHeader({
     if (id === 'library' && searching) {
       return <mdui-badge slot="badge" variant="small" />
     }
-    if ((id === 'shelf' || id === 'devices') && taskCount > 0) {
+    if ((id === 'shelf' || id === 'settings') && taskCount > 0) {
       return <mdui-badge slot="badge">{taskCount > 99 ? '99+' : taskCount}</mdui-badge>
     }
     return null
