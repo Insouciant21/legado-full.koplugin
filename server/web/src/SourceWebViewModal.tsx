@@ -1,20 +1,4 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import {
-  ActionIcon,
-  Alert,
-  Badge,
-  Box,
-  Button,
-  Center,
-  Group,
-  Loader,
-  Modal,
-  Paper,
-  Stack,
-  Text,
-  TextInput,
-  Tooltip,
-} from '@mantine/core'
 import { useTranslation } from 'react-i18next'
 import { api } from './api'
 import { Icon } from './icons'
@@ -24,36 +8,22 @@ import {
   readSettingsResultMessage,
   type SettingsPayload,
 } from './sourceSettingsResult'
+import { M3Alert, M3Button, M3Dialog, M3IconButton, M3Spinner, M3Tag, M3TextField } from './ui/m3'
 
 interface SourceWebViewModalProps {
   sourceId: string
   sourceName: string
-  /** 书源 JS 通过 java.startBrowserAwait(url) 指定的入口地址，优先于书源配置的 loginUrl */
   startUrl?: string
   onClose: () => void
   onToast: (message: string, type?: 'info' | 'success' | 'error') => void
   onLoggedIn?: () => void
-  /** 书源设置结果已落库：调用方据此刷新源变量显示，并取消「重跑触发动作」 */
   onSettingsSaved?: () => void
-  /**
-   * 被代理页面里点了书源的「更新书源」线路链接
-   * （`yuedu://booksource/importonline?src=…`，由代理层在捕获阶段拦下并换算成真实 http(s) 地址）。
-   * 调用方据此打开「网络导入」弹窗。
-   */
   onImportOnline?: (url: string) => void
   childModalOpen?: boolean
 }
 
 type NavState = { list: string[]; index: number }
 
-/**
- * 内置登录浏览器（网页版 WebView）。
- *
- * 目标站点由服务端整站反向代理到本服务路径下，因此可以安全地放进 iframe：
- * - iframe 故意**不开启 allow-same-origin**，被代理页面的 JS 无法触碰本应用的 DOM；
- * - 代理端点用一次性令牌鉴权，不依赖管理会话 Cookie；
- * - 目标站点的 Set-Cookie 会被服务端吸收进书源 Cookie jar，登录成功即刻生效。
- */
 export const SourceWebViewModal: React.FC<SourceWebViewModalProps> = ({
   sourceId,
   sourceName,
@@ -79,22 +49,14 @@ export const SourceWebViewModal: React.FC<SourceWebViewModalProps> = ({
   const [addressDraft, setAddressDraft] = useState('')
   const tokenRef = useRef('')
   const iframeRef = useRef<HTMLIFrameElement | null>(null)
-  /** 页面回传的最新设置结果 / 气泡结果；两者在提交前合并（与书源 JS 的合并口径一致） */
   const settingsRef = useRef<SettingsPayload | null>(null)
   const bubbleRef = useRef<SettingsPayload | null>(null)
   const resultIdRef = useRef('')
   const savedRef = useRef(false)
   const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
-  /** 用 ref 持有回调，避免父组件每次渲染都重建消息监听（与 flushRef 同一手法）。 */
   const onImportOnlineRef = useRef<((url: string) => void) | undefined>(onImportOnline)
   onImportOnlineRef.current = onImportOnline
 
-  /**
-   * 把页面回传的设置结果提交给服务端落库。
-   *
-   * 安卓端由 `startBrowserAwait` 返回关闭时的页面 body 完成这一步；无头端改成
-   * 「代理层采集 → postMessage → 这里回传」，因此必须显式 flush（关闭弹窗 / 检测登录前）。
-   */
   const flushSettings = useCallback(async () => {
     if (saveTimerRef.current) {
       clearTimeout(saveTimerRef.current)
@@ -107,25 +69,22 @@ export const SourceWebViewModal: React.FC<SourceWebViewModalProps> = ({
       await api.saveSourceBrowserResult(sourceId, currentToken, settings, resultIdRef.current)
       if (!savedRef.current) {
         savedRef.current = true
-        onToast(t('source.settingsSaved', '书源设置已保存'), 'success')
+        onToast('书源设置已保存', 'success')
         onSettingsSaved?.()
       }
     } catch (err) {
-      onToast(err instanceof Error ? err.message : t('source.settingsSaveFailed', '书源设置保存失败'), 'error')
+      onToast(err instanceof Error ? err.message : '书源设置保存失败', 'error')
     }
-  }, [sourceId, onToast, onSettingsSaved, t])
+  }, [sourceId, onToast, onSettingsSaved])
 
-  // 会话建立 effect 的依赖必须保持稳定，否则父组件每次渲染都会重建浏览器会话
   const flushRef = useRef(flushSettings)
   flushRef.current = flushSettings
 
-  // 页面每次改动都会重写结果容器，这里做短防抖合并，避免逐次写库
   const scheduleFlush = useCallback(() => {
     if (saveTimerRef.current) clearTimeout(saveTimerRef.current)
     saveTimerRef.current = setTimeout(() => { void flushRef.current() }, 300)
   }, [])
 
-  // 建立代理会话
   useEffect(() => {
     let cancelled = false
     const open = async () => {
@@ -136,13 +95,11 @@ export const SourceWebViewModal: React.FC<SourceWebViewModalProps> = ({
         setToken(session.token)
         setStartUrl(session.startUrl)
         if (session.inlineOnly) {
-          // 书源脚本生成的自包含页面（教程 / 更新 / 设置中心）：由服务端解码托管，
-          // 直接把上萬字符的数据地址塞进 iframe 会触发请求行 8192 上限。
           const { key } = await api.registerSourceBrowserInline(sourceId, session.token, (startUrlOverride ?? '').trim())
           if (cancelled) return
           setInlineKey(key)
-          setAddressDraft(t('source.builtInPageScriptGenerated', '内置页面（由书源脚本生成）'))
-          setNav({ list: [t('source.builtInPage', '内置页面')], index: 0 })
+          setAddressDraft('内置页面')
+          setNav({ list: ['内置页面'], index: 0 })
         } else {
           setNavTarget(session.startUrl)
           setAddressDraft(session.startUrl)
@@ -150,7 +107,7 @@ export const SourceWebViewModal: React.FC<SourceWebViewModalProps> = ({
         }
       } catch (err) {
         if (cancelled) return
-        setError(err instanceof Error ? err.message : t('source.cannotOpenBrowser', '无法打开内置浏览器'))
+        setError(err instanceof Error ? err.message : '无法打开内置浏览器')
       } finally {
         if (!cancelled) setLoading(false)
       }
@@ -158,20 +115,17 @@ export const SourceWebViewModal: React.FC<SourceWebViewModalProps> = ({
     void open()
     return () => {
       cancelled = true
-      // 关闭弹窗前把最后一次设置结果落库，再回收票据
       void flushRef.current().finally(() => {
         if (tokenRef.current) void api.closeSourceBrowserSession(sourceId, tokenRef.current).catch(() => undefined)
       })
     }
-  }, [sourceId, startUrlOverride, t])
+  }, [sourceId, startUrlOverride])
 
-  // 监听被代理页面回报的地址变化与设置结果
   useEffect(() => {
     const onMessage = (event: MessageEvent) => {
       const data = event.data as { source?: string; type?: string; url?: string } | null
       if (!data || data.source !== 'legado-webview') return
       if (data.type === 'settings-result') {
-        // iframe 是不透明源（sandbox 无 allow-same-origin），必须靠 event.source 认定来源
         if (!iframeRef.current || event.source !== iframeRef.current.contentWindow) return
         const parsed = readSettingsResultMessage(data)
         if (!parsed) return
@@ -182,7 +136,6 @@ export const SourceWebViewModal: React.FC<SourceWebViewModalProps> = ({
         return
       }
       if (data.type === 'import-online') {
-        // 同样是跨源消息，必须靠 event.source 认定来源，不能只信 payload
         if (!iframeRef.current || event.source !== iframeRef.current.contentWindow) return
         const target = typeof data.url === 'string' ? data.url.trim() : ''
         if (!target) return
@@ -225,17 +178,14 @@ export const SourceWebViewModal: React.FC<SourceWebViewModalProps> = ({
     return navTarget ? api.sourceBrowserPageUrl(sourceId, token, navTarget) : ''
   }, [sourceId, token, navTarget, inlineKey])
 
-  const navigate = useCallback(
-    (url: string) => {
-      if (!url) return
-      setLoading(true)
-      setInlineKey('')
-      setNavTarget(url)
-      setAddressDraft(url)
-      setNavSeq(seq => seq + 1)
-    },
-    [],
-  )
+  const navigate = useCallback((url: string) => {
+    if (!url) return
+    setLoading(true)
+    setInlineKey('')
+    setNavTarget(url)
+    setAddressDraft(url)
+    setNavSeq(seq => seq + 1)
+  }, [])
 
   const canGoBack = nav.index > 0
   const canGoForward = nav.index >= 0 && nav.index < nav.list.length - 1
@@ -243,19 +193,18 @@ export const SourceWebViewModal: React.FC<SourceWebViewModalProps> = ({
   const handleCheckLogin = async () => {
     setBusy(true)
     try {
-      // 先落库设置结果，避免「检测登录」触发关闭时把用户在设置页做的改动丢掉
       await flushRef.current()
       const count = await refreshCookies()
       const status = await api.checkSourceLogin(sourceId)
       if (status.loggedIn) {
-        onToast(t('source.browserLoginSuccess', { count: count ?? 0, defaultValue: `登录成功，已捕获 ${count ?? 0} 个域名的 Cookie` }), 'success')
+        onToast(`登录成功，已捕获 ${count ?? 0} 个域名的 Cookie`, 'success')
         onLoggedIn?.()
         setTimeout(onClose, 600)
       } else {
-        onToast(status.message ?? t('source.noValidCredentialsDetected', '尚未检测到有效登录凭据，请完成站点登录后重试'), 'info')
+        onToast(status.message ?? '尚未检测到有效登录凭据，请完成登录后重试', 'info')
       }
     } catch (err) {
-      onToast(err instanceof Error ? err.message : t('source.checkLoginFailed', '检查登录状态失败'), 'error')
+      onToast(err instanceof Error ? err.message : '检查登录状态失败', 'error')
     } finally {
       setBusy(false)
     }
@@ -269,188 +218,93 @@ export const SourceWebViewModal: React.FC<SourceWebViewModalProps> = ({
   }
 
   return (
-    <Modal
-      opened
+    <M3Dialog
+      open
       onClose={onClose}
-      size="min(1040px, 95vw)"
-      padding={0}
-      withCloseButton={false}
-      closeOnEscape={!childModalOpen}
-      closeOnClickOutside={!childModalOpen}
-      trapFocus={!childModalOpen}
-      zIndex={320}
-      overlayProps={{ backgroundOpacity: 0.48, blur: 0 }}
-      styles={{
-        content: { overflow: 'hidden', display: 'flex', flexDirection: 'column', maxHeight: '90vh' },
-        body: { padding: 0, display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0 },
-      }}
-    >
-      <Paper
-        withBorder={false}
-        p="xs"
-        radius={0}
-        style={{ borderBottom: '1px solid var(--line)', background: 'var(--surface)' }}
-      >
-        <Group gap="xs" wrap="nowrap">
-          <Group gap={4} wrap="nowrap">
-            <Tooltip label={t('source.browserBack', '后退')}>
-              <ActionIcon
-                variant="subtle"
-                color="gray"
-                disabled={!canGoBack}
-                onClick={() => canGoBack && navigate(nav.list[nav.index - 1])}
-                aria-label={t('source.browserBack', '后退')}
-              >
-                <Icon name="arrowLeft" size={16} />
-              </ActionIcon>
-            </Tooltip>
-            <Tooltip label={t('source.browserForward', '前进')}>
-              <ActionIcon
-                variant="subtle"
-                color="gray"
-                disabled={!canGoForward}
-                onClick={() => canGoForward && navigate(nav.list[nav.index + 1])}
-                aria-label={t('source.browserForward', '前进')}
-              >
-                <Icon name="arrowRight" size={16} />
-              </ActionIcon>
-            </Tooltip>
-            <Tooltip label={t('source.browserRefresh', '刷新')}>
-              <ActionIcon
-                variant="subtle"
-                color="gray"
-                disabled={!token}
-                onClick={() => {
-                  setLoading(true)
-                  setNavSeq(seq => seq + 1)
-                }}
-                aria-label={t('source.browserRefresh', '刷新')}
-              >
-                <Icon name="refresh" size={15} />
-              </ActionIcon>
-            </Tooltip>
-            <Tooltip label={t('source.browserHome', '回到登录页')}>
-              <ActionIcon
-                variant="subtle"
-                color="gray"
-                disabled={!startUrl}
-                onClick={() => navigate(startUrl)}
-                aria-label={t('source.browserHome', '回到登录页')}
-              >
-                <Icon name="home" size={15} />
-              </ActionIcon>
-            </Tooltip>
-          </Group>
-
-          <form onSubmit={submitAddress} style={{ flex: 1, minWidth: 0 }}>
-            <TextInput
-              size="xs"
+      size="xl"
+      zIndex={2600}
+      closeOnEsc={!childModalOpen}
+      closeOnOverlayClick={!childModalOpen}
+      headline={
+        <div className="m3-row-wrap" style={{ gap: 6 }}>
+          <M3IconButton size="sm" disabled={!canGoBack} onClick={() => canGoBack && navigate(nav.list[nav.index - 1])} title="后退">
+            <Icon name="arrowLeft" size={16} />
+          </M3IconButton>
+          <M3IconButton size="sm" disabled={!canGoForward} onClick={() => canGoForward && navigate(nav.list[nav.index + 1])} title="前进">
+            <Icon name="arrowRight" size={16} />
+          </M3IconButton>
+          <M3IconButton size="sm" disabled={!token} onClick={() => { setLoading(true); setNavSeq(seq => seq + 1) }} title="刷新">
+            <Icon name="refresh" size={15} />
+          </M3IconButton>
+          <M3IconButton size="sm" disabled={!startUrl} onClick={() => navigate(startUrl)} title="回到登录页">
+            <Icon name="home" size={15} />
+          </M3IconButton>
+          <form onSubmit={submitAddress} style={{ flex: '1 1 200px', minWidth: 160 }}>
+            <M3TextField
               value={addressDraft}
               spellCheck={false}
-              onChange={e => setAddressDraft(e.target.value)}
-              placeholder={t('source.browserUrlPlaceholder', '输入该书源站点内的网址')}
-              leftSection={<Icon name="globe" size={13} />}
-              styles={{ input: { fontFamily: 'var(--mantine-font-family-monospace)' } }}
+              onChange={setAddressDraft}
+              placeholder={t('source.browserUrlPlaceholder', '输入网址')}
+              icon={<Icon name="globe" size={14} />}
+              className="m3-mono"
             />
           </form>
-
-          <Group gap="xs" wrap="nowrap">
-            {cookieCount !== null && (
-              <Tooltip label={t('source.capturedCookieCount', '已捕获的 Cookie 域名数')}>
-                <Badge
-                  variant="light"
-                  color="brand"
-                  leftSection={<Icon name="cookie" size={12} />}
-                >
-                  {cookieCount}
-                </Badge>
-              </Tooltip>
-            )}
-            <Tooltip label={t('source.openInNewTab', '在新标签页打开')}>
-              <ActionIcon
-                variant="subtle"
-                color="gray"
-                disabled={!pageSrc}
-                onClick={() => pageSrc && window.open(pageSrc, '_blank', 'noopener,noreferrer')}
-                aria-label={t('source.openInNewTab', '在新标签页打开')}
-              >
-                <Icon name="externalLink" size={15} />
-              </ActionIcon>
-            </Tooltip>
-            <Button
-              size="xs"
-              color="brand"
-              loading={busy}
-              disabled={!token}
-              leftSection={<Icon name="check" size={14} />}
-              onClick={handleCheckLogin}
-            >
-              {busy ? t('source.loginChecking', '检测中...') : t('source.loginCompleted', '登录完成')}
-            </Button>
-            <Tooltip label={t('common.close', '关闭')}>
-              <ActionIcon variant="subtle" color="gray" onClick={onClose} aria-label={t('common.close', '关闭')}>
-                <Icon name="close" size={16} />
-              </ActionIcon>
-            </Tooltip>
-          </Group>
-        </Group>
-      </Paper>
-
-      <Box pos="relative" style={{ flex: 1, minHeight: 'min(66vh, 620px)', background: 'var(--canvas)' }}>
+          {cookieCount !== null && (
+            <M3Tag tone="primary" icon={<Icon name="cookie" size={12} />}>{cookieCount}</M3Tag>
+          )}
+          <M3IconButton size="sm" disabled={!pageSrc} onClick={() => pageSrc && window.open(pageSrc, '_blank', 'noopener,noreferrer')} title="在新标签页打开">
+            <Icon name="externalLink" size={15} />
+          </M3IconButton>
+          <M3Button size="xs" variant="filled" loading={busy} disabled={!token} icon={<Icon name="check" size={14} />} onClick={handleCheckLogin}>
+            {busy ? '检测中…' : '登录完成'}
+          </M3Button>
+          <M3IconButton size="sm" onClick={onClose} title="关闭">
+            <Icon name="close" size={18} />
+          </M3IconButton>
+        </div>
+      }
+    >
+      <div style={{ position: 'relative', minHeight: 'min(62vh, 560px)', borderRadius: 12, overflow: 'hidden', border: '1px solid var(--line)' }}>
         {error ? (
-          <Center h="100%" p="xl">
-            <Alert
-              color="red"
-              variant="light"
-              icon={<Icon name="alert" size={18} />}
-              title={t('source.cannotOpenBrowser', '无法打开内置浏览器')}
-              maw={480}
-            >
-              <Stack gap="xs">
-                <Text size="sm">{error}</Text>
-                <Text size="xs" c="dimmed">
-                  {t('source.cannotOpenBrowserHint', '可在书源中补全 loginUrl 后重试，或改用「快捷填入 Cookie / 一键同步书签」方式。')}
-                </Text>
-              </Stack>
-            </Alert>
-          </Center>
+          <div style={{ padding: 24 }}>
+            <M3Alert tone="error" icon={<Icon name="alert" size={18} />} title="无法打开内置浏览器">
+              {error}
+            </M3Alert>
+          </div>
         ) : (
           <>
             {loading && (
-              <Center
-                pos="absolute"
-                inset={0}
-                style={{ zIndex: 2, background: 'color-mix(in srgb, var(--surface) 84%, transparent)' }}
+              <div
+                style={{
+                  position: 'absolute',
+                  inset: 0,
+                  zIndex: 2,
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  gap: 10,
+                  background: 'color-mix(in srgb, var(--surface) 86%, transparent)',
+                }}
               >
-                <Group gap="sm">
-                  <Loader size="sm" />
-                  <Text size="sm" c="dimmed">
-                    {t('source.openingSourceSite', { name: sourceName, defaultValue: `正在打开 ${sourceName} ...` })}
-                  </Text>
-                </Group>
-              </Center>
+                <M3Spinner size={22} />
+                <span className="m3-body-sm m3-muted">正在打开 {sourceName}…</span>
+              </div>
             )}
             {pageSrc && (
               <iframe
                 key={navSeq}
                 ref={iframeRef}
-                title={t('source.sourceSiteLoginTitle', { name: sourceName, defaultValue: `${sourceName} 登录` })}
+                title={`${sourceName} 登录`}
                 src={pageSrc}
                 sandbox="allow-forms allow-scripts allow-popups allow-modals allow-downloads"
                 referrerPolicy="no-referrer"
                 onLoad={() => setLoading(false)}
-                style={{ width: '100%', height: '100%', minHeight: 'min(66vh, 620px)', border: 0, display: 'block', background: '#fff' }}
+                style={{ width: '100%', height: 'min(62vh, 560px)', border: 0, display: 'block', background: '#fff' }}
               />
             )}
           </>
         )}
-      </Box>
-
-      <Box px="md" py="xs" style={{ borderTop: '1px solid var(--line)', background: 'var(--sidebar-bg)' }}>
-        <Text size="xs" c="dimmed">
-          {t('source.browserFootnote', '页面由服务端代理渲染（站点 JS 在隔离沙箱中运行，无法访问本应用数据）。登录成功后 Cookie 会自动保存到该书源，无需手动复制。')}
-        </Text>
-      </Box>
-    </Modal>
+      </div>
+    </M3Dialog>
   )
 }

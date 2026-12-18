@@ -1287,6 +1287,81 @@ mark.legado-highlight {
   border-color: color-mix(in srgb, rgb(var(--mdui-color-error)) 40%, transparent);
 }
 
+/* Source Login Flexbox (aligns with Android FlexboxLayout + RowUi) */
+.m3-login-flexbox {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: stretch;
+  width: 100%;
+  box-sizing: border-box;
+}
+
+.m3-login-flex-break {
+  flex: 0 0 100%;
+  height: 0;
+}
+
+.m3-login-flex-item {
+  padding: 4px;
+  box-sizing: border-box;
+  min-width: 0;
+}
+
+.m3-login-fillet-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  width: 100%;
+  min-height: 40px;
+  padding: 8px 12px;
+  border-radius: 10px;
+  border: 1px solid color-mix(in srgb, rgb(var(--mdui-color-outline-variant)) 80%, transparent);
+  background-color: rgb(var(--mdui-color-secondary-container));
+  color: rgb(var(--mdui-color-on-secondary-container));
+  font: inherit;
+  font-size: 0.875rem;
+  font-weight: 500;
+  line-height: 1.3;
+  cursor: pointer;
+  user-select: none;
+  -webkit-user-select: none;
+  touch-action: manipulation;
+  transition: background-color 120ms ease, transform 90ms ease, opacity 120ms ease;
+}
+
+.m3-login-fillet-btn:hover:not(:disabled) {
+  background-color: color-mix(
+    in srgb,
+    rgb(var(--mdui-color-on-secondary-container)) 8%,
+    rgb(var(--mdui-color-secondary-container))
+  );
+}
+
+.m3-login-fillet-btn:active:not(:disabled) {
+  transform: scale(0.98);
+}
+
+.m3-login-fillet-btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.m3-login-toggle-btn {
+  background-color: rgb(var(--mdui-color-surface-container-high));
+  color: rgb(var(--mdui-color-on-surface));
+}
+
+.m3-login-toggle-btn:hover:not(:disabled) {
+  background-color: rgb(var(--mdui-color-surface-container-highest));
+}
+
+.m3-login-fillet-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 @media (max-width: 839px) {
   .m3-sources-layout[data-editor-open='true'] .m3-sources-list-pane {
     display: none;
