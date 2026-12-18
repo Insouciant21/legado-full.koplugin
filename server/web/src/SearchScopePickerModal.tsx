@@ -1,21 +1,8 @@
 import { useEffect, useMemo, useState } from 'react'
-import {
-  Alert,
-  Badge,
-  Button,
-  Checkbox,
-  Group,
-  Loader,
-  Modal,
-  Paper,
-  ScrollArea,
-  Stack,
-  Text,
-  TextInput,
-} from '@mantine/core'
 import { useTranslation } from 'react-i18next'
 import { api, SourceSummary, UNGROUPED_SOURCE_GROUP } from './api'
 import { Icon } from './icons'
+import { M3Alert, M3Button, M3Checkbox, M3Dialog, M3Spinner, M3Tag, M3TextField } from './ui/m3'
 
 export interface SearchScopePickerModalProps {
   selectedGroups: string[]
@@ -116,106 +103,107 @@ export function SearchScopePickerModal({
   }
 
   return (
-    <Modal
-      opened
+    <M3Dialog
+      open
       onClose={onClose}
       size="lg"
-      title={
-        <Stack gap={2}>
-          <Text fw={700} size="lg">{t('search.scopePickerTitle', '选择搜索范围')}</Text>
-          <Text size="xs" c="dimmed">{t('search.scopePickerDesc', '可选择一个或多个书源，并与外部分组组合搜索')}</Text>
-        </Stack>
+      headline={t('search.scopePickerTitle', '选择搜索范围')}
+      actions={
+        <>
+          <span className="m3-body-xs m3-muted" style={{ marginRight: 'auto' }}>
+            {draftGroups.length} 分组 · {draftSourceIds.length} 书源
+          </span>
+          <M3Button size="sm" variant="text" tone="neutral" disabled={pendingSourceId !== null} onClick={clear}>
+            {t('common.clear', '清空')}
+          </M3Button>
+          <M3Button size="sm" variant="outlined" tone="neutral" onClick={onClose}>
+            {t('common.cancel', '取消')}
+          </M3Button>
+          <M3Button
+            size="sm"
+            variant="filled"
+            disabled={pendingSourceId !== null}
+            onClick={() => {
+              onApply(draftGroups, draftSourceIds)
+              onClose()
+            }}
+          >
+            {t('common.apply', '应用')}
+          </M3Button>
+        </>
       }
     >
-      <Stack gap="md">
-        <TextInput
-          data-autofocus
-          leftSection={<Icon name="search" size={15} />}
+      <div className="m3-stack">
+        <M3TextField
+          autoFocus
+          clearable
+          icon={<Icon name="search" size={16} />}
           value={query}
-          onChange={event => setQuery(event.target.value)}
-          placeholder={t('search.scopePickerSearchPlaceholder', '输入书源名称、地址或分组名称')}
-          aria-label={t('search.scopePickerSearchPlaceholder', '输入书源名称、地址或分组名称')}
+          onChange={setQuery}
+          placeholder={t('search.scopePickerSearchPlaceholder', '筛选书源')}
+          aria-label={t('search.scopePickerSearchPlaceholder', '筛选书源')}
         />
 
-        <ScrollArea h={340} offsetScrollbars>
-          <Stack gap="xs" aria-live="polite">
-            {loading && (
-              <Group justify="center" py="xl">
-                <Loader size="sm" />
-                <Text size="sm" c="dimmed">{t('common.loading', '加载中...')}</Text>
-              </Group>
-            )}
-            {!loading && error && (
-              <Alert color="red" variant="light" icon={<Icon name="alert" size={16} />}>
-                <Group justify="space-between">
-                  <Text size="sm">{error}</Text>
-                  <Button size="xs" variant="light" color="red" onClick={() => setRetry(value => value + 1)}>
-                    {t('common.retry', '重试')}
-                  </Button>
-                </Group>
-              </Alert>
-            )}
-            {!loading && !error && items.length === 0 && (
-              <Text size="sm" c="dimmed" ta="center" py="xl">
-                {t('search.scopePickerNoSources', '没有匹配的书源')}
-              </Text>
-            )}
-            {!loading && !error && items.map(item => {
-              const checked = selectedSet.has(item.id) || selectedGroupForSource(item, draftGroups) !== undefined
-              return (
-                <Paper
-                  key={item.id}
-                  p="xs"
-                  style={{
-                    cursor: pendingSourceId ? 'wait' : 'pointer',
-                    borderColor: checked ? 'var(--accent)' : undefined,
-                    background: checked ? 'var(--accent-soft)' : undefined,
-                  }}
-                  onClick={() => {
-                    if (pendingSourceId === null) void toggleSource(item)
-                  }}
-                >
-                  <Group gap="sm" wrap="nowrap">
-                    <Checkbox
-                      checked={checked}
-                      data-source-id={item.id}
-                      disabled={pendingSourceId !== null}
-                      onChange={() => void toggleSource(item)}
-                      onClick={event => event.stopPropagation()}
-                    />
-                    <Stack gap={2} style={{ minWidth: 0, flex: 1 }}>
-                      <Group gap="xs" wrap="nowrap">
-                        <Text size="sm" fw={600} truncate>{item.name}</Text>
-                        <Badge size="xs" variant="light" color="gray">
-                          {item.group || t('search.scopeUngrouped', '未分组')}
-                        </Badge>
-                      </Group>
-                      <Text size="xs" c="dimmed" truncate>{item.url}</Text>
-                    </Stack>
-                  </Group>
-                </Paper>
-              )
-            })}
-          </Stack>
-        </ScrollArea>
-
-        <Group justify="space-between" pt="xs" style={{ borderTop: '1px solid var(--line)' }}>
-          <Text size="xs" c="dimmed">
-            {t('search.scopePickerSelected', '已选 {{groups}} 个分组 + {{sources}} 个书源', { groups: draftGroups.length, sources: draftSourceIds.length })}
-          </Text>
-          <Group gap="xs">
-            <Button variant="subtle" color="gray" disabled={pendingSourceId !== null} onClick={clear}>
-              {t('common.clear', '清空')}
-            </Button>
-            <Button variant="default" onClick={onClose}>
-              {t('common.cancel', '取消')}
-            </Button>
-            <Button disabled={pendingSourceId !== null} onClick={() => { onApply(draftGroups, draftSourceIds); onClose() }}>
-              {t('common.apply', '应用范围')}
-            </Button>
-          </Group>
-        </Group>
-      </Stack>
-    </Modal>
+        <div style={{ maxHeight: 360, overflowY: 'auto' }} aria-live="polite">
+          {loading && (
+            <div className="m3-row" style={{ justifyContent: 'center', padding: '32px 0' }}>
+              <M3Spinner size={24} />
+            </div>
+          )}
+          {!loading && error && (
+            <M3Alert
+              tone="error"
+              icon={<Icon name="alert" size={16} />}
+              action={
+                <M3Button size="xs" variant="tonal" tone="danger" onClick={() => setRetry(value => value + 1)}>
+                  {t('common.retry', '重试')}
+                </M3Button>
+              }
+            >
+              {error}
+            </M3Alert>
+          )}
+          {!loading && !error && items.length === 0 && (
+            <div className="m3-body-sm m3-muted" style={{ textAlign: 'center', padding: '32px 0' }}>
+              {t('search.scopePickerNoSources', '没有匹配的书源')}
+            </div>
+          )}
+          {!loading && !error && items.length > 0 && (
+            <mdui-list>
+              {items.map(item => {
+                const checked = selectedSet.has(item.id) || selectedGroupForSource(item, draftGroups) !== undefined
+                return (
+                  <mdui-list-item
+                    key={item.id}
+                    rounded
+                    active={checked || undefined}
+                    headline={item.name}
+                    headline-line={1}
+                    description={item.url}
+                    description-line={1}
+                    onClick={() => {
+                      if (pendingSourceId === null) void toggleSource(item)
+                    }}
+                  >
+                    <span slot="icon" onClick={e => e.stopPropagation()}>
+                      <M3Checkbox
+                        checked={checked}
+                        disabled={pendingSourceId !== null}
+                        onChange={() => void toggleSource(item)}
+                      />
+                    </span>
+                    <span slot="end-icon">
+                      <M3Tag tone="neutral" size="xs">
+                        {item.group || t('search.scopeUngrouped', '未分组')}
+                      </M3Tag>
+                    </span>
+                  </mdui-list-item>
+                )
+              })}
+            </mdui-list>
+          )}
+        </div>
+      </div>
+    </M3Dialog>
   )
 }

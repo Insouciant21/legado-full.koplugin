@@ -9,6 +9,7 @@ export default function ReaderPage({
   theme,
   onClose,
   onBookChange,
+  onThemeChange,
   source,
 }: {
   book: OpenBook
@@ -16,7 +17,18 @@ export default function ReaderPage({
   theme: ReaderTheme
   onClose: () => void
   onBookChange: (book: OpenBook, index: number) => void
+  onThemeChange?: (theme: ReaderTheme) => void
   source?: SourceSummary
 }) {
-  return <TextReaderScreen openBook={book} startIndex={startIndex} onClose={onClose} onBookChange={onBookChange} source={source} theme={theme} />
+  return (
+    <TextReaderScreen
+      openBook={book}
+      startIndex={startIndex}
+      onClose={onClose}
+      onBookChange={onBookChange}
+      onThemeChange={onThemeChange}
+      source={source}
+      theme={theme}
+    />
+  )
 }
