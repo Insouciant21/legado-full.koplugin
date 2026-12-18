@@ -55,3 +55,24 @@ end
   共 16 字节）即可模拟点击和滑动，与截图配合形成"操作→看结果"闭环。
 - 设备空闲几分钟会挂起并断开 WiFi；长流程中途先 `ping` 确认在线再操作，
   掉线后需要人工唤醒。
+
+## PR 与 Astra 审查工作流
+
+开发非微小的需求或重构时，默认遵循以下闭环：
+
+1. **方案调研**：先读清相关代码（涉及书源语义时对照 `android-reference/`），复杂架构可先委派 `codex` / `auto/gpt-6.3-astra` 做只读设计评审。
+2. **分支实现与验证**：从 `main` 切功能分支实现，运行必要编译检查、热部署（`bash server/scripts/fast-deploy.sh --all`）及临时隔离验证（不在仓库保留自动化测试脚本），创建 PR。
+3. **Astra 审查与 Bot 留评**：
+   - 委派 `codex` / `auto/gpt-6.3-astra` 对 PR 执行只读 Code Review（不改文件、不提交）。
+   - 若本机已配置 `codex-pr-review` CLI（位于 `~/.local/bin/codex-pr-review`，凭证存放在仓库外 `~/.config/codex-pr-reviewer/`），要求 Astra 审查完成后直接以 GitHub App Bot 身份在 PR 上提交 Review：
+     ```bash
+     codex-pr-review review \
+       --repo Insouciant21/legado-full.koplugin \
+       --pr <PR_NUMBER> \
+       --event APPROVE|REQUEST_CHANGES|COMMENT \
+       --commit <HEAD_SHA> \
+       --body-file <REVIEW_MD_PATH> \
+       [--comments-file <INLINE_COMMENTS_JSON>]
+     ```
+   - 收到 `REQUEST_CHANGES` 后逐项修复、重新验证热部署并推送，再发起新一轮 `delegate_task` 复检，直至 Astra 给出 `APPROVE`。
+4. **自动合并与同步**：Astra 审批 `APPROVE` 且 CI 检查无失败后，自动合并 PR 至 `main`，本地切回 `main`、快进拉取最新提交并清理已合并的本地特性分支。
