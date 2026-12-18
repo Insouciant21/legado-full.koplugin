@@ -50,13 +50,12 @@ import javax.net.ssl.TrustManager
 import javax.net.ssl.X509TrustManager
 
 
-fun RuleRunner.parseLoginUi(sourceJson: String): List<SourceLoginUiItem> {
+fun RuleRunner.parseLoginUi(sourceJson: String, evaluateViewNames: Boolean = true): List<SourceLoginUiItem> {
     val source = sourceJson.objectValue()
     val sourceUrl = source.string("bookSourceUrl") ?: ""
     val loginUi = source.string("loginUi")
     val loginUiStr = loginUi?.trim()
     val loginUrl = source.string("loginUrl")?.trim()
-    val jsLib = source.string("jsLib")?.trim()
 
     if (loginUiStr.isNullOrBlank()) {
         if (!loginUrl.isNullOrBlank() && (loginUrl.startsWith("http://") || loginUrl.startsWith("https://"))) {
@@ -72,6 +71,29 @@ fun RuleRunner.parseLoginUi(sourceJson: String): List<SourceLoginUiItem> {
         return emptyList()
     }
 
+    val savedLoginInfo = database?.getSourceLoginState(sourceUrl)?.loginInfo.orEmpty()
+    val loginJs = getLoginJs(source)
+    val sourceName = source.string("bookSourceName") ?: sourceUrl
+
+    fun evalUiJs(jsExpr: String, currentResult: Map<String, String>): String? {
+        // Android evalUiJs 将 getLoginJs() 与动态脚本放进同一次 evalJS，并注入 result=loginInfo。
+        val mainScript = listOf("//", loginJs, jsExpr).joinToString("\n")
+        val execContext = sourceContext(source, sourceUrl).copy(
+            sourceName = sourceName,
+            initialLoginInfo = currentResult.toMutableMap(),
+        )
+        return jsSandbox.eval(
+            mainScript,
+            mapOf(
+                "result" to currentResult,
+                "sourceId" to sourceUrl,
+                "baseUrl" to sourceUrl,
+                "bookSourceUrl" to sourceUrl,
+            ),
+            execContext,
+        )
+    }
+
     val codeStr = when {
         loginUi.startsWith("@js:") -> loginUi.substring(4)
         loginUi.startsWith("<js>") -> loginUi.substring(4, loginUi.lastIndexOf('<'))
@@ -79,19 +101,48 @@ fun RuleRunner.parseLoginUi(sourceJson: String): List<SourceLoginUiItem> {
     }
 
     val rawJson = if (codeStr != null) {
-        // Android evalUiJs 将 getLoginJs() 与动态 loginUi 放进同一次 evalJS。
-        // 服务端沙箱会额外剥离整段脚本前缀；注释行保持 Android 的原始脚本边界。
-        val mainScript = listOf("//", getLoginJs(source), codeStr).joinToString("\n")
-        val execContext = sourceContext(source, sourceUrl)
-            .copy(sourceName = source.string("bookSourceName") ?: sourceUrl)
-        jsSandbox.eval(mainScript, mapOf("sourceId" to sourceUrl, "baseUrl" to sourceUrl), execContext) ?: "[]"
+        evalUiJs(codeStr, savedLoginInfo) ?: "[]"
     } else {
         loginUi.orEmpty()
     }
 
-    return runCatching {
+    val items = runCatching {
         json.decodeFromString<List<SourceLoginUiItem>>(rawJson)
     }.getOrDefault(emptyList())
+
+    if (!evaluateViewNames || items.isEmpty()) return items
+
+    // 构建对齐 Android getLoginData 的初始 result 供 viewName 表达式读取
+    val effectiveInfo = buildMap<String, String> {
+        items.forEach { item ->
+            val key = item.key ?: item.name
+            if (key.isNotEmpty() && item.type != "button") {
+                val existing = savedLoginInfo[key]
+                if (!existing.isNullOrEmpty()) {
+                    put(key, existing)
+                } else if (!item.default.isNullOrEmpty()) {
+                    put(key, item.default)
+                } else if (item.type == "toggle" || item.type == "select") {
+                    item.chars?.filterNotNull()?.firstOrNull()?.let { put(key, it) }
+                }
+            }
+        }
+        putAll(savedLoginInfo)
+    }
+
+    // 对齐 Android SourceLoginDialog：viewName 若为 3..19 字符的单引号包裹字面量则去引号，
+    // 否则按 JS 表达式求值，空串显示 "null"，异常显示 "err"。
+    return items.map { item ->
+        val rawViewName = item.viewName ?: return@map item
+        val resolved = if (rawViewName.length in 3..19 && rawViewName.first() == '\'' && rawViewName.last() == '\'') {
+            rawViewName.substring(1, rawViewName.length - 1)
+        } else {
+            runCatching {
+                evalUiJs(rawViewName, effectiveInfo)?.takeIf { it.isNotEmpty() } ?: "null"
+            }.getOrElse { "err" }
+        }
+        item.copy(viewName = resolved)
+    }
 }
 
 fun RuleRunner.executeLoginAction(
@@ -119,7 +170,15 @@ fun RuleRunner.executeLoginAction(
         chapterTitle = chapter?.title,
         loginRefreshTargets = refreshTargets,
     )
-    execContext.loginUiDefaults.putAll(parseLoginUi(sourceJson).filter { it.type != "button" }.associate { it.name to (it.default ?: "") })
+    execContext.loginUiDefaults.putAll(
+        parseLoginUi(sourceJson, evaluateViewNames = false)
+            .filter { it.type != "button" }
+            .associate { item ->
+                val defaultVal = item.default
+                    ?: if (item.type == "toggle" || item.type == "select") item.chars?.filterNotNull()?.firstOrNull() else null
+                item.name to (defaultVal ?: "")
+            },
+    )
 
     val trimmedAction = actionCode.trim()
     if (trimmedAction.startsWith("http://") || trimmedAction.startsWith("https://")) {

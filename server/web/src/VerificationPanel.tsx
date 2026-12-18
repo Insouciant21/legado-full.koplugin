@@ -1,23 +1,4 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import {
-  Accordion,
-  ActionIcon,
-  Alert,
-  Badge,
-  Box,
-  Button,
-  Grid,
-  Group,
-  Loader,
-  Modal,
-  Paper,
-  Stack,
-  Tabs,
-  Text,
-  TextInput,
-  Tooltip,
-} from '@mantine/core'
-import { useElementSize, useEventListener, useMergedRef } from '@mantine/hooks'
 import { useTranslation } from 'react-i18next'
 import {
   api,
@@ -26,28 +7,22 @@ import {
   type SourceVerificationSession,
 } from './api'
 import { Icon } from './icons'
-
-/**
- * 全局书源人工验证面板。
- *
- * 背景：书源 JS 里的 `java.startBrowserAwait(url)` / `getVerificationCode()` 会挂起原脚本，
- * 等服务端建立一个**人工**浏览器会话（mode = manual）。搜索/登录请求在等这个会话时必须
- * 仍能看到并操作它，所以面板挂在 App shell 上、所有页面可见。
- *
- * 硬性约束：
- * - 只展示 `mode === 'manual'` 的会话；自动 webView 抓取（mode = auto）不得弹验证码面板。
- * - 不用标题文案判断验证码：读 DTO 的 `kind === 'captcha'`。
- * - 优先使用 CDP JPEG 实时流；WebSocket 不可用时自动降级为 no-store 截图。
- * - 没有待处理会话时不渲染任何浮层按钮。
- */
+import {
+  M3Alert,
+  M3Button,
+  M3Dialog,
+  M3IconButton,
+  M3Spinner,
+  M3Tabs,
+  M3Tag,
+  M3TextField,
+} from './ui/m3'
 
 export const ACTIVE_VERIFICATION_STATES = ['queued', 'loading', 'interactive', 'evaluating'] as const
 
-/** 会话是否仍处于“等待用户/服务端处理”的活跃状态。 */
 export const isActiveVerification = (session: SourceVerificationSession) =>
   (ACTIVE_VERIFICATION_STATES as readonly string[]).includes(session.state)
 
-/** 只有 `mode === 'manual'` 的人工会话才允许进入全局验证面板；自动抓取不得弹验证码。 */
 export const isManualVerification = (session: SourceVerificationSession) => session.mode === 'manual'
 
 export const filterManualVerifications = (sessions: SourceVerificationSession[]) =>
@@ -61,7 +36,6 @@ const REMOTE_KEYS = new Set([
 
 const VIEWPORT_ZOOM_LEVELS = [1, 1.25, 1.5, 1.75, 2] as const
 const MAX_REMOTE_VIEWPORT_EDGE = 1600
-const WHEEL_LISTENER_OPTIONS = { passive: false }
 
 const formatVerificationLocation = (value: string | undefined, inlineLabel: string) => {
   if (!value) return inlineLabel
@@ -76,13 +50,6 @@ const formatVerificationLocation = (value: string | undefined, inlineLabel: stri
   }
 }
 
-/**
- * 把一次点击（相对截图元素的 CSS 像素）换算成截图**自然像素**坐标。
- *
- * 后端 `mouse.click(x, y)` 需要的是截图真实像素；面板里图片是等比缩放的，
- * 因此必须用 naturalWidth/rect.width 的比值换算，否则在窄屏/缩放下点空。
- * 任何非法尺寸返回 null（调用方应忽略这次点击，而不是发出错误坐标）。
- */
 export function screenshotClickToPixel(
   clickX: number,
   clickY: number,
@@ -109,7 +76,6 @@ function pointOnFrame(image: HTMLImageElement | null, clientX: number, clientY: 
   const { naturalWidth: width, naturalHeight: height } = image
   const rect = image.getBoundingClientRect()
   const scale = Math.min(rect.width / width, rect.height / height)
-  // During resize or reconnect object-fit can leave margins around the last frame.
   const painted = {
     left: rect.left + (rect.width - width * scale) / 2,
     top: rect.top + (rect.height - height * scale) / 2,
@@ -155,11 +121,11 @@ export function VerificationPanel() {
   const [streamStatus, setStreamStatus] = useState<StreamStatus>('fallback')
   const [streamAttempt, setStreamAttempt] = useState(0)
   const [results, setResults] = useState<Record<string, ResultSummary>>({})
+  const [previewSize, setPreviewSize] = useState({ width: 0, height: 0 })
   const shotUrlRef = useRef<string | null>(null)
   const sawPendingRef = useRef(false)
   const browserViewRef = useRef<HTMLDivElement | null>(null)
   const frameRef = useRef<HTMLImageElement | null>(null)
-  const { ref: measureViewport, width: previewWidth, height: previewHeight } = useElementSize<HTMLDivElement>()
   const interactionQueueRef = useRef<Promise<void>>(Promise.resolve())
   const interactionPendingRef = useRef(0)
   const directTypeBufferRef = useRef('')
@@ -194,12 +160,8 @@ export function VerificationPanel() {
   }, [])
 
   useEffect(() => revokeShotUrl, [revokeShotUrl])
+  useEffect(() => { setZoom(1) }, [selected?.id])
 
-  useEffect(() => {
-    setZoom(1)
-  }, [selected?.id])
-
-  // Abandon buffered input when the preview closes or the session changes.
   useEffect(() => () => {
     directTypeBufferRef.current = ''
     pendingScrollRef.current = null
@@ -215,7 +177,6 @@ export function VerificationPanel() {
     }
   }, [open, selected?.id, selected?.state])
 
-  // CDP 实时流是主通道；连接失败或关闭后保留截图 fallback，并低频尝试重连。
   useEffect(() => {
     setStreamStatus('fallback')
     if (!open || !selected || selected.state !== 'interactive') return
@@ -236,24 +197,19 @@ export function VerificationPanel() {
         return
       }
       if (message.type === 'closed') setStreamStatus('fallback')
-      setSessions(prev => prev.map(item => {
-        if (item.id !== selected.id) return item
-        return {
-          ...item,
-          state: message.state ?? item.state,
-          url: message.url ?? item.url,
-          title: message.title ?? item.title,
-          error: message.error ?? item.error,
-        }
+      setSessions(prev => prev.map(item => item.id !== selected.id ? item : {
+        ...item,
+        state: message.state ?? item.state,
+        url: message.url ?? item.url,
+        title: message.title ?? item.title,
+        error: message.error ?? item.error,
       }))
     }
 
     socket.onmessage = event => {
       if (stopped) return
       if (typeof event.data === 'string') {
-        const message = (() => {
-          try { return JSON.parse(event.data) as StreamMessage } catch { return null }
-        })()
+        const message = (() => { try { return JSON.parse(event.data) as StreamMessage } catch { return null } })()
         if (message) updateFromMessage(message)
         return
       }
@@ -262,20 +218,10 @@ export function VerificationPanel() {
       setStreamStatus('live')
       revokeShotUrl()
       shotUrlRef.current = url
-      setShot({
-        sessionId: selected.id,
-        url,
-        loading: false,
-        error: '',
-      })
+      setShot({ sessionId: selected.id, url, loading: false, error: '' })
     }
-    socket.onopen = () => {
-      if (!stopped) setActionError('')
-    }
-    socket.onerror = () => {
-      // 交给 close 事件统一切到 fallback，确保关闭后截图 effect 能看到 CLOSED 状态。
-      if (!stopped) socket.close()
-    }
+    socket.onopen = () => { if (!stopped) setActionError('') }
+    socket.onerror = () => { if (!stopped) socket.close() }
     socket.onclose = () => {
       if (stopped) return
       setStreamStatus('fallback')
@@ -288,29 +234,23 @@ export function VerificationPanel() {
       if (streamRef.current === socket) streamRef.current = null
       socket.close()
     }
-  }, [open, selected?.id, selected?.state, streamAttempt, revokeShotUrl, t])
+  }, [open, selected?.id, selected?.state, streamAttempt, revokeShotUrl])
 
-  // 全局轮询：人工会话可能在任意请求（搜索、登录动作）里产生，面板必须自行发现。
   useEffect(() => {
     let cancelled = false
     const tick = async () => {
       try {
         const list = await api.verifications()
-        if (cancelled) return
-        setSessions(filterManualVerifications(list))
+        if (!cancelled) setSessions(filterManualVerifications(list))
       } catch {
-        // 面板不是网络错误汇报器：轮询失败保留上一次结果，不打断用户。
+        // ignore polling error
       }
     }
     void tick()
     const timer = setInterval(() => void tick(), 2500)
-    return () => {
-      cancelled = true
-      clearInterval(timer)
-    }
+    return () => { cancelled = true; clearInterval(timer) }
   }, [])
 
-  // 出现新的待处理会话时自动展开一次（没有待处理会话时绝不弹）。
   useEffect(() => {
     if (activeSessions.length > 0 && !sawPendingRef.current) {
       sawPendingRef.current = true
@@ -319,27 +259,20 @@ export function VerificationPanel() {
     if (activeSessions.length === 0) sawPendingRef.current = false
   }, [activeSessions.length])
 
-  // 全部处理完后自动收起，避免留下一个没有内容的浮层。
   useEffect(() => {
     if (!open || activeSessions.length > 0) return
     const timer = setTimeout(() => setOpen(false), 5000)
     return () => clearTimeout(timer)
   }, [open, activeSessions.length])
 
-  // 会话被服务端清理后，清空选中项。
   useEffect(() => {
     if (selectedId && !manualSessions.some(session => session.id === selectedId)) setSelectedId(null)
   }, [manualSessions, selectedId])
 
-  // 拉取截图：每次都是 no-store 的新请求，成功后再生成 blob URL。
   useEffect(() => {
     if (!open || !selected || streamStatus === 'live') return
     const streamSocket = streamRef.current
-    if (
-      selected.state === 'interactive'
-      && streamSocket
-      && streamSocket.readyState !== WebSocket.CLOSED
-    ) return
+    if (selected.state === 'interactive' && streamSocket && streamSocket.readyState !== WebSocket.CLOSED) return
     let cancelled = false
     setShot(prev => (prev?.sessionId === selected.id
       ? { ...prev, loading: true, error: '' }
@@ -350,43 +283,27 @@ export function VerificationPanel() {
         const url = URL.createObjectURL(blob)
         const image = new Image()
         image.onload = () => {
-          if (cancelled) {
-            URL.revokeObjectURL(url)
-            return
-          }
+          if (cancelled) { URL.revokeObjectURL(url); return }
           revokeShotUrl()
           shotUrlRef.current = url
           setShot({ sessionId: selected.id, url, loading: false, error: '' })
         }
         image.onerror = () => {
           URL.revokeObjectURL(url)
-          if (!cancelled) setShot({ sessionId: selected.id, url: '', loading: false, error: t('verification.screenshotFailed', '截图加载失败') })
+          if (!cancelled) setShot({ sessionId: selected.id, url: '', loading: false, error: '截图加载失败' })
         }
         image.src = url
       })
       .catch((error: unknown) => {
-        if (cancelled) return
-        setShot({
-          sessionId: selected.id,
-          url: '',
-          loading: false,
-          error: error instanceof Error ? error.message : t('verification.screenshotFailed', '截图加载失败'),
-        })
+        if (!cancelled) setShot({ sessionId: selected.id, url: '', loading: false, error: error instanceof Error ? error.message : '截图加载失败' })
       })
-    return () => {
-      cancelled = true
-    }
-  }, [open, selected?.id, shotSeq, streamStatus, revokeShotUrl, t])
+    return () => { cancelled = true }
+  }, [open, selected?.id, shotSeq, streamStatus, revokeShotUrl])
 
-  // 会话加载中或首张截图暂时返回「页面尚未就绪」时自动重试；成功后不持续截图占用浏览器线程。
   useEffect(() => {
     if (!open || !selected || streamStatus === 'live' || !isActiveVerification(selected)) return
     const streamSocket = streamRef.current
-    if (
-      selected.state === 'interactive'
-      && streamSocket
-      && streamSocket.readyState !== WebSocket.CLOSED
-    ) return
+    if (selected.state === 'interactive' && streamSocket && streamSocket.readyState !== WebSocket.CLOSED) return
     const retryFailedInteractiveShot = selected.state === 'interactive' && Boolean(shot?.error)
     if (selected.state === 'interactive' && !retryFailedInteractiveShot) return
     const delay = selected.state === 'interactive' ? 1200 : 2600
@@ -394,28 +311,30 @@ export function VerificationPanel() {
     return () => clearInterval(timer)
   }, [open, selected?.id, selected?.state, shot?.error, streamStatus])
 
-  // 已完成会话拉一次结果元数据（只显示状态码与字节数，不渲染正文）。
   useEffect(() => {
     if (!selected || selected.state !== 'completed' || results[selected.id] !== undefined) return
     let cancelled = false
     void api.verificationResult(selected.sourceId, selected.id)
       .then(result => {
-        if (cancelled) return
-        setResults(prev => ({ ...prev, [selected.id]: result ? { status: result.status, bytes: result.body.length } : null }))
+        if (!cancelled) setResults(prev => ({ ...prev, [selected.id]: result ? { status: result.status, bytes: result.body.length } : null }))
       })
       .catch((error: unknown) => {
-        if (cancelled) return
-        setResults(prev => ({ ...prev, [selected.id]: { error: error instanceof Error ? error.message : t('verification.actionFailed', '操作失败') } }))
+        if (!cancelled) setResults(prev => ({ ...prev, [selected.id]: { error: error instanceof Error ? error.message : '操作失败' } }))
       })
-    return () => {
-      cancelled = true
-    }
-  }, [selected?.id, selected?.state, results, t])
+    return () => { cancelled = true }
+  }, [selected?.id, selected?.state, results])
 
-  /**
-   * 浏览器操作严格串行执行。直接键盘输入、滚轮和工具栏可能在同一瞬间触发，
-   * 如果并发提交，`type("ab") + Backspace` 会因网络乱序变成不可预测的结果。
-   */
+  // Native ResizeObserver for viewport dimensions
+  useEffect(() => {
+    const el = browserViewRef.current
+    if (!open || !el || typeof ResizeObserver === 'undefined') return
+    const update = () => setPreviewSize({ width: el.clientWidth, height: el.clientHeight })
+    update()
+    const observer = new ResizeObserver(update)
+    observer.observe(el)
+    return () => observer.disconnect()
+  }, [open, selected?.id])
+
   const runInteraction = useCallback((interaction: SourceVerificationInteraction): Promise<void> => {
     if (!sourceId || !sessionId) return Promise.resolve()
     const stream = streamRef.current
@@ -425,7 +344,6 @@ export function VerificationPanel() {
         setActionError('')
         return Promise.resolve()
       } catch {
-        // 立即降级到 REST；WebSocket 的 close 事件随后会触发截图重连。
         setStreamStatus('fallback')
       }
     }
@@ -442,7 +360,7 @@ export function VerificationPanel() {
           setSessions(prev => prev.map(item => item.id === next.id ? next : item))
         }
       } catch (error) {
-        setActionError(error instanceof Error ? error.message : t('verification.actionFailed', '操作失败'))
+        setActionError(error instanceof Error ? error.message : '操作失败')
       } finally {
         interactionPendingRef.current = Math.max(0, interactionPendingRef.current - 1)
         if (interactionPendingRef.current === 0) setBusy(false)
@@ -450,22 +368,20 @@ export function VerificationPanel() {
     })
     interactionQueueRef.current = task.catch(() => undefined)
     return task
-  }, [sessionId, sourceId, streamStatus, t])
+  }, [sessionId, sourceId, streamStatus])
 
-  // Keep the remote page at the same aspect ratio as the viewport. Zoom shrinks
-  // the remote CSS viewport and lets Chromium lay out the page at that size.
   useEffect(() => {
-    if (!open || !interactive || streamStatus === 'connecting' || !previewWidth || !previewHeight) return
-    const scale = Math.max(zoom, previewWidth / MAX_REMOTE_VIEWPORT_EDGE, previewHeight / MAX_REMOTE_VIEWPORT_EDGE)
+    if (!open || !interactive || streamStatus === 'connecting' || !previewSize.width || !previewSize.height) return
+    const scale = Math.max(zoom, previewSize.width / MAX_REMOTE_VIEWPORT_EDGE, previewSize.height / MAX_REMOTE_VIEWPORT_EDGE)
     const timer = window.setTimeout(() => {
       void runInteraction({
         action: 'resize',
-        width: Math.max(1, Math.round(previewWidth / scale)),
-        height: Math.max(1, Math.round(previewHeight / scale)),
+        width: Math.max(1, Math.round(previewSize.width / scale)),
+        height: Math.max(1, Math.round(previewSize.height / scale)),
       })
     }, 120)
     return () => window.clearTimeout(timer)
-  }, [open, interactive, streamStatus, previewWidth, previewHeight, zoom, runInteraction])
+  }, [open, interactive, streamStatus, previewSize.width, previewSize.height, zoom, runInteraction])
 
   const flushDirectType = () => {
     if (directTypeTimerRef.current !== null) {
@@ -500,10 +416,7 @@ export function VerificationPanel() {
   const flushScroll = useCallback(function flushScroll() {
     const pending = pendingScrollRef.current
     pendingScrollRef.current = null
-    if (!pending) {
-      scrollTimerRef.current = null
-      return
-    }
+    if (!pending) { scrollTimerRef.current = null; return }
     const timer = scrollTimerRef.current
     const { command, send } = pending
     const finished = () => {
@@ -513,8 +426,6 @@ export function VerificationPanel() {
     void send(command).then(finished, finished)
   }, [])
 
-  // Coalesce wheel and touch deltas. Wait for the previous REST input before
-  // sending more, so fast swipes cannot leave a backlog of screenshot requests.
   const queueScroll = useCallback((point: FramePoint, deltaX: number, deltaY: number) => {
     const { x, y, width, height, scale } = point
     const pending = pendingScrollRef.current
@@ -531,21 +442,24 @@ export function VerificationPanel() {
     if (scrollTimerRef.current === null) scrollTimerRef.current = window.setTimeout(flushScroll, 32)
   }, [flushScroll, runInteraction])
 
-  const handleScreenshotWheel = useCallback((event: WheelEvent) => {
-    if (!interactivePage || (busy && interactionPendingRef.current === 0) || event.ctrlKey || event.metaKey) return
-    const point = pointOnFrame(frameRef.current, event.clientX, event.clientY)
-    if (!point) return
-    const { deltaMode, deltaX, deltaY } = event
-    const shifted = event.shiftKey && deltaX === 0
-    const view = browserViewRef.current
-    const unit = deltaMode === WheelEvent.DOM_DELTA_LINE ? 16 : 1
-    const unitX = deltaMode === WheelEvent.DOM_DELTA_PAGE ? (view?.clientWidth ?? 1) : unit
-    const unitY = deltaMode === WheelEvent.DOM_DELTA_PAGE ? (view?.clientHeight ?? 1) : unit
-    event.preventDefault()
-    queueScroll(point, (shifted ? deltaY : deltaX) * unitX, (shifted ? 0 : deltaY) * unitY)
-  }, [busy, interactivePage, queueScroll])
-  const listenToWheel = useEventListener<'wheel', HTMLDivElement>('wheel', handleScreenshotWheel, WHEEL_LISTENER_OPTIONS)
-  const viewportRef = useMergedRef(browserViewRef, measureViewport, listenToWheel)
+  useEffect(() => {
+    const el = browserViewRef.current
+    if (!open || !el) return
+    const onWheel = (event: WheelEvent) => {
+      if (!interactivePage || (busy && interactionPendingRef.current === 0) || event.ctrlKey || event.metaKey) return
+      const point = pointOnFrame(frameRef.current, event.clientX, event.clientY)
+      if (!point) return
+      const { deltaMode, deltaX, deltaY } = event
+      const shifted = event.shiftKey && deltaX === 0
+      const unit = deltaMode === WheelEvent.DOM_DELTA_LINE ? 16 : 1
+      const unitX = deltaMode === WheelEvent.DOM_DELTA_PAGE ? (el.clientWidth || 1) : unit
+      const unitY = deltaMode === WheelEvent.DOM_DELTA_PAGE ? (el.clientHeight || 1) : unit
+      event.preventDefault()
+      queueScroll(point, (shifted ? deltaY : deltaX) * unitX, (shifted ? 0 : deltaY) * unitY)
+    }
+    el.addEventListener('wheel', onWheel, { passive: false })
+    return () => el.removeEventListener('wheel', onWheel)
+  }, [open, selected?.id, busy, interactivePage, queueScroll])
 
   const handleTouchStart = (event: React.PointerEvent<HTMLImageElement>) => {
     if (!event.isPrimary) return
@@ -583,10 +497,6 @@ export function VerificationPanel() {
     void runInteraction({ action: 'click', x, y, width, height })
   }
 
-  /**
-   * complete/cancel 只提交结束请求，Chromium 还要生成最终 body、落库 Cookie 并恢复原书源脚本。
-   * 在会话真正离开活跃态前保持按钮忙碌，避免重复完成或取消。
-   */
   const waitForSessionToSettle = useCallback(async (session: SourceVerificationSession) => {
     const deadline = Date.now() + 12_000
     while (Date.now() < deadline) {
@@ -612,7 +522,7 @@ export function VerificationPanel() {
       await api.verificationComplete(selected.sourceId, selected.id, captcha ? captchaInput.trim() : undefined)
       await waitForSessionToSettle(selected)
     } catch (error) {
-      setActionError(error instanceof Error ? error.message : t('verification.actionFailed', '操作失败'))
+      setActionError(error instanceof Error ? error.message : '操作失败')
     } finally {
       setBusy(false)
     }
@@ -626,7 +536,7 @@ export function VerificationPanel() {
       await api.verificationCancel(selected.sourceId, selected.id)
       await waitForSessionToSettle(selected)
     } catch (error) {
-      setActionError(error instanceof Error ? error.message : t('verification.actionFailed', '操作失败'))
+      setActionError(error instanceof Error ? error.message : '操作失败')
     } finally {
       setBusy(false)
     }
@@ -635,22 +545,19 @@ export function VerificationPanel() {
   if (activeSessions.length === 0 && !open) return null
 
   const stateLabel = (session: SourceVerificationSession) => {
-    if (session.state === 'queued') return t('verification.stateQueued', '排队中')
-    if (session.state === 'loading' || session.state === 'evaluating') return t('verification.stateLoading', '加载中')
-    if (session.state === 'interactive') return t('verification.stateInteractive', '等待操作')
-    if (session.state === 'completed') return t('verification.stateCompleted', '已完成')
-    if (session.state === 'canceled') return t('verification.stateCanceled', '已取消')
-    return t('verification.stateError', '失败')
+    if (session.state === 'queued') return '排队中'
+    if (session.state === 'loading' || session.state === 'evaluating') return '加载中'
+    if (session.state === 'interactive') return '等待操作'
+    if (session.state === 'completed') return '已完成'
+    if (session.state === 'canceled') return '已取消'
+    return '失败'
   }
 
   const resultSummary = selected ? results[selected.id] : undefined
   const currentShot = shot?.sessionId === selected?.id ? shot : null
   const canInteract = Boolean(selected && selected.state === 'interactive' && !busy)
   const selectedTitle = selected?.title?.trim() || t('verification.title', '书源验证')
-  const locationLabel = formatVerificationLocation(
-    selected?.url,
-    t('verification.inlinePage', '书源内置页面'),
-  )
+  const locationLabel = formatVerificationLocation(selected?.url, '书源内置页面')
   const zoomIndex = VIEWPORT_ZOOM_LEVELS.indexOf(zoom as typeof VIEWPORT_ZOOM_LEVELS[number])
   const changeZoom = (direction: -1 | 1) => {
     const current = zoomIndex < 0 ? 0 : zoomIndex
@@ -661,343 +568,243 @@ export function VerificationPanel() {
   return (
     <>
       {activeSessions.length > 0 && (
-        <Button
+        <mdui-fab
+          extended
           className="legado-verification-fab"
-          color="gold"
-          radius="xl"
-          size="md"
-          leftSection={<Icon name="activity" size={16} />}
           onClick={() => setOpen(value => !value)}
-          aria-expanded={open}
         >
-          {t('verification.badge', { count: activeSessions.length, defaultValue: `待处理 ${activeSessions.length} 个` })}
-        </Button>
+          <span slot="icon" className="m3-slot-icon">
+            <Icon name="activity" size={18} />
+          </span>
+          待处理 {activeSessions.length} 个
+        </mdui-fab>
       )}
       {open && selected && (
-        <Modal
-          opened
+        <M3Dialog
+          open
           onClose={() => setOpen(false)}
-          size="min(1120px, 96vw)"
-          zIndex={400}
-          withCloseButton={false}
-          padding="md"
-          aria-label={selectedTitle}
-        >
-          <Stack gap="sm">
-            <Group justify="space-between" align="center" wrap="nowrap" pb="xs" style={{ borderBottom: '1px solid var(--line)' }}>
-              <Group gap="sm" wrap="wrap" style={{ minWidth: 0 }}>
-                <Text fw={700} size="md" truncate>{selectedTitle}</Text>
-                <Badge
-                  size="sm"
-                  variant="light"
-                  color={isActiveVerification(selected) ? 'brand' : selected.state === 'completed' ? 'teal' : 'gray'}
-                >
+          size="xl"
+          zIndex={2700}
+          headline={
+            <div className="m3-between">
+              <div className="m3-row-wrap" style={{ gap: 8 }}>
+                <span className="m3-truncate">{selectedTitle}</span>
+                <M3Tag tone={isActiveVerification(selected) ? 'primary' : selected.state === 'completed' ? 'success' : 'neutral'} size="xs">
                   {stateLabel(selected)}
-                </Badge>
-                <Text size="xs" c="dimmed">
-                  {t('verification.badge', { count: activeSessions.length, defaultValue: `待处理 ${activeSessions.length} 个` })}
-                </Text>
-              </Group>
-              <ActionIcon variant="subtle" color="gray" onClick={() => setOpen(false)} aria-label={t('verification.close', '关闭')}>
-                <Icon name="close" size={16} />
-              </ActionIcon>
-            </Group>
-
-            {manualSessions.length > 1 && (
-              <Tabs value={selected.id} onChange={value => value && setSelectedId(value)} variant="outline">
-                <Tabs.List style={{ overflowX: 'auto', flexWrap: 'nowrap' }}>
-                  {manualSessions.map(session => (
-                    <Tabs.Tab
-                      key={session.id}
-                      value={session.id}
-                      rightSection={
-                        <Badge size="xs" variant="light" color={isActiveVerification(session) ? 'brand' : 'gray'}>
-                          {stateLabel(session)}
-                        </Badge>
-                      }
-                    >
-                      <Text size="xs" fw={600}>{session.title || session.sourceId}</Text>
-                    </Tabs.Tab>
-                  ))}
-                </Tabs.List>
-              </Tabs>
-            )}
-
-            <Grid gutter="md">
-              <Grid.Col span={{ base: 12, md: 8 }}>
-                <Paper withBorder radius="md" style={{ overflow: 'hidden' }}>
-                  <Group
-                    gap="xs"
-                    px="xs"
-                    py={6}
-                    wrap="wrap"
-                    style={{ borderBottom: '1px solid var(--line)', background: 'var(--sidebar-bg)' }}
-                  >
-                    <Group gap={4} wrap="nowrap">
-                      <Tooltip label={t('verification.back', '返回上一页')}>
-                        <ActionIcon size="sm" variant="subtle" color="gray" disabled={!canInteract} onClick={() => void runInteraction({ action: 'back' })} aria-label={t('verification.back', '返回上一页')}>
-                          <Icon name="arrowLeft" size={14} />
-                        </ActionIcon>
-                      </Tooltip>
-                      <Tooltip label={t('verification.forward', '前进')}>
-                        <ActionIcon size="sm" variant="subtle" color="gray" disabled={!canInteract} onClick={() => void runInteraction({ action: 'forward' })} aria-label={t('verification.forward', '前进')}>
-                          <Icon name="arrowRight" size={14} />
-                        </ActionIcon>
-                      </Tooltip>
-                      <Tooltip label={t('verification.reload', '重新加载网页')}>
-                        <ActionIcon size="sm" variant="subtle" color="gray" disabled={!canInteract} onClick={() => void runInteraction({ action: 'reload' })} aria-label={t('verification.reload', '重新加载网页')}>
-                          <Icon name="refresh" size={14} />
-                        </ActionIcon>
-                      </Tooltip>
-                    </Group>
-
-                    <Paper px="xs" py={3} withBorder radius="sm" style={{ flex: '1 1 64px', minWidth: 0 }} title={selected.url}>
-                      <Text size="xs" truncate style={{ fontFamily: 'var(--mantine-font-family-monospace)' }}>
-                        {locationLabel}
-                      </Text>
-                    </Paper>
-
-                    <Group gap={4} wrap="nowrap" aria-label={t('verification.zoom', '画面缩放')}>
-                      <ActionIcon size="sm" variant="subtle" color="gray" disabled={!interactive || zoomIndex <= 0} onClick={() => changeZoom(-1)} aria-label={t('verification.zoomOut', '缩小画面')}>
-                        -
-                      </ActionIcon>
-                      <Text size="xs" fw={600} miw={48} ta="center">{zoom === 1 ? t('verification.fitWidth', '适应宽度') : `${Math.round(zoom * 100)}%`}</Text>
-                      <ActionIcon size="sm" variant="subtle" color="gray" disabled={!interactive || zoomIndex >= VIEWPORT_ZOOM_LEVELS.length - 1} onClick={() => changeZoom(1)} aria-label={t('verification.zoomIn', '放大画面')}>
-                        +
-                      </ActionIcon>
-                    </Group>
-
-                    {streamStatus === 'live' ? (
-                      <Badge size="xs" variant="dot" color="teal">{t('verification.live', '实时')}</Badge>
-                    ) : streamStatus === 'connecting' ? (
-                      <Badge size="xs" variant="light" color="brand" leftSection={<Loader size={10} />}>
-                        {t('verification.connecting', '连接中')}
-                      </Badge>
-                    ) : (
-                      <Button
-                        size="compact-xs"
-                        variant="subtle"
-                        leftSection={<Icon name="activity" size={13} />}
-                        onClick={() => setShotSeq(value => value + 1)}
-                      >
-                        {t('verification.refreshFrame', '刷新画面')}
-                      </Button>
-                    )}
-                  </Group>
-
-                  <Box
-                    h="min(58dvh, 520px)"
-                    bg="var(--canvas)"
-                    ref={viewportRef}
-                    className="legado-verification-viewport"
-                    role="region"
-                    aria-label={t('verification.browserViewport', '网页画面')}
-                    tabIndex={interactive ? 0 : -1}
-                    onKeyDown={handleScreenshotKeyDown}
-                    style={{ overflow: 'hidden' }}
-                  >
-                    {currentShot?.loading && !currentShot.url && (
-                      <Group gap="xs" p="sm">
-                        <Loader size="xs" />
-                        <Text size="xs" c="dimmed">{t('verification.screenshotLoading', '正在加载截图…')}</Text>
-                      </Group>
-                    )}
-                    {currentShot?.error && (
-                      <Alert color="red" variant="light" m="sm" p="xs" maw={420}>
-                        <Text size="xs">{currentShot.error}</Text>
-                      </Alert>
-                    )}
-                    {currentShot?.url && (
-                      <img
-                        ref={frameRef}
-                        src={currentShot.url}
-                        alt={selectedTitle}
-                        style={{
-                          display: 'block',
-                          width: '100%',
-                          height: '100%',
-                          objectFit: 'contain',
-                          cursor: interactivePage ? 'pointer' : 'default',
-                          touchAction: interactivePage ? 'none' : undefined,
-                        }}
-                        onClick={handleScreenshotClick}
-                        onPointerDown={handleTouchStart}
-                        onPointerMove={handleTouchMove}
-                        onPointerUp={handleTouchEnd}
-                        onPointerCancel={handleTouchEnd}
-                        draggable={false}
-                      />
-                    )}
-                  </Box>
-                </Paper>
-              </Grid.Col>
-
-              <Grid.Col span={{ base: 12, md: 4 }}>
-                <Stack gap="sm">
-                  <Group gap="xs">
-                    <Badge variant="light" color="brand">{selected.sourceId}</Badge>
-                    {selected.kind === 'captcha' && (
-                      <Badge variant="light" color="gold">{t('verification.captchaLabel', '验证码')}</Badge>
-                    )}
-                  </Group>
-
-                  {selected.error && (
-                    <Alert color="red" variant="light" p="xs">
-                      <Text size="xs">{selected.error}</Text>
-                    </Alert>
-                  )}
-                  {actionError && (
-                    <Alert color="red" variant="light" p="xs">
-                      <Text size="xs">{actionError}</Text>
-                    </Alert>
-                  )}
-
-                  {selected.state === 'completed' && resultSummary && (
-                    <Alert color="teal" variant="light" p="xs">
-                      <Text size="xs">
-                        {'status' in resultSummary
-                          ? t('verification.resultMeta', { status: resultSummary.status, bytes: resultSummary.bytes, defaultValue: `HTTP ${resultSummary.status} · ${resultSummary.bytes} 字节` })
-                          : t('verification.resultPending', '结果尚未就绪')}
-                      </Text>
-                    </Alert>
-                  )}
-
-                  {selected.kind === 'captcha' ? (
-                    <Paper p="sm" withBorder radius="md">
-                      <TextInput
-                        label={t('verification.captchaLabel', '验证码')}
-                        value={captchaInput}
-                        onChange={event => setCaptchaInput(event.target.value)}
-                        placeholder={t('verification.captchaLabel', '验证码')}
-                        disabled={!canInteract}
-                        autoComplete="off"
-                      />
-                    </Paper>
-                  ) : (
-                    <>
-                      <Paper p="sm" withBorder radius="md">
-                        <Stack gap="xs">
-                          <Text size="sm" fw={600}>{t('verification.sendTextTitle', '输入到网页')}</Text>
-                          <Text size="xs" c="dimmed">{t('verification.sendTextHint', '先点按网页里的输入框，再输入或粘贴文字。')}</Text>
-                          <TextInput
-                            size="xs"
-                            value={textInput}
-                            onChange={event => setTextInput(event.target.value)}
-                            onKeyDown={event => {
-                              if (event.key === 'Enter' && textInput.length > 0 && canInteract) {
-                                event.preventDefault()
-                                void runInteraction({ action: 'type', text: textInput })
-                              }
-                            }}
-                            placeholder={t('verification.textPlaceholder', '用户名、密码或要粘贴的内容')}
-                            disabled={!canInteract}
-                            autoComplete="off"
-                          />
-                          <Button
-                            size="xs"
-                            fullWidth
-                            disabled={!canInteract || textInput.length === 0}
-                            onClick={() => void runInteraction({ action: 'type', text: textInput })}
-                          >
-                            {t('verification.typeText', '输入文本')}
-                          </Button>
-                        </Stack>
-                      </Paper>
-
-                      <Paper p="sm" withBorder radius="md">
-                        <Stack gap="xs">
-                          <Text size="sm" fw={600}>{t('verification.quickKeys', '快捷按键')}</Text>
-                          <Group gap="xs" grow>
-                            {['Enter', 'Tab', 'Backspace', 'Escape'].map(key => (
-                              <Button
-                                key={key}
-                                size="xs"
-                                variant="default"
-                                disabled={!canInteract}
-                                onClick={() => void runInteraction({ action: 'key', key })}
-                              >
-                                {key}
-                              </Button>
-                            ))}
-                          </Group>
-                        </Stack>
-                      </Paper>
-
-                      <Paper p="sm" withBorder radius="md">
-                        <Stack gap="xs">
-                          <Text size="sm" fw={600}>{t('verification.pageTools', '页面工具')}</Text>
-                          <Group gap="xs" grow>
-                            <Button
-                              size="xs"
-                              variant="default"
-                              leftSection={<Icon name="arrowUp" size={13} />}
-                              disabled={!canInteract}
-                              onClick={() => void runInteraction({ action: 'scroll', deltaY: -480 })}
-                            >
-                              {t('verification.scrollUp', '向上滚动')}
-                            </Button>
-                            <Button
-                              size="xs"
-                              variant="default"
-                              leftSection={<Icon name="arrowDown" size={13} />}
-                              disabled={!canInteract}
-                              onClick={() => void runInteraction({ action: 'scroll', deltaY: 480 })}
-                            >
-                              {t('verification.scrollDown', '向下滚动')}
-                            </Button>
-                          </Group>
-                          <Accordion variant="contained" radius="sm">
-                            <Accordion.Item value="other-keys">
-                              <Accordion.Control py={4}>
-                                <Text size="xs" fw={500}>{t('verification.otherKeys', '其他按键')}</Text>
-                              </Accordion.Control>
-                              <Accordion.Panel>
-                                <Group gap="xs" wrap="nowrap">
-                                  <TextInput
-                                    size="xs"
-                                    value={keyInput}
-                                    onChange={event => setKeyInput(event.target.value)}
-                                    placeholder="Enter"
-                                    disabled={!canInteract}
-                                    autoComplete="off"
-                                    style={{ flex: 1 }}
-                                  />
-                                  <Button
-                                    size="xs"
-                                    variant="light"
-                                    disabled={!canInteract || keyInput.trim().length === 0}
-                                    onClick={() => void runInteraction({ action: 'key', key: keyInput.trim() })}
-                                  >
-                                    {t('verification.pressKey', '发送按键')}
-                                  </Button>
-                                </Group>
-                              </Accordion.Panel>
-                            </Accordion.Item>
-                          </Accordion>
-                        </Stack>
-                      </Paper>
-                    </>
-                  )}
-                </Stack>
-              </Grid.Col>
-            </Grid>
-
-            <Group justify="flex-end" gap="xs" pt="xs" style={{ borderTop: '1px solid var(--line)' }}>
-              <Button variant="default" disabled={busy || !isActiveVerification(selected)} onClick={() => void handleCancel()}>
-                {t('verification.cancel', '关闭并取消')}
-              </Button>
-              <Button
+                </M3Tag>
+                <span className="m3-body-xs m3-muted">待处理 {activeSessions.length} 个</span>
+              </div>
+              <M3IconButton size="sm" onClick={() => setOpen(false)} title="关闭">
+                <Icon name="close" size={18} />
+              </M3IconButton>
+            </div>
+          }
+          actions={
+            <>
+              <M3Button variant="outlined" tone="neutral" disabled={busy || !isActiveVerification(selected)} onClick={() => void handleCancel()}>
+                关闭并取消
+              </M3Button>
+              <M3Button
+                variant="filled"
                 loading={busy}
                 disabled={!canInteract || (selected.kind === 'captcha' && captchaInput.trim().length === 0)}
                 onClick={() => void handleComplete()}
               >
-                {selected.kind === 'captcha'
-                  ? t('verification.completeCaptcha', '提交验证码')
-                  : t('verification.completeBrowser', '完成并继续')}
-              </Button>
-            </Group>
-          </Stack>
-        </Modal>
+                {selected.kind === 'captcha' ? '提交验证码' : '完成并继续'}
+              </M3Button>
+            </>
+          }
+        >
+          <div className="m3-stack" style={{ gap: 12 }}>
+            {manualSessions.length > 1 && (
+              <M3Tabs
+                value={selected.id}
+                onChange={setSelectedId}
+                variant="secondary"
+                tabs={manualSessions.map(session => ({
+                  value: session.id,
+                  label: `${session.title || session.sourceId} (${stateLabel(session)})`,
+                }))}
+              />
+            )}
+
+            <div
+              style={{
+                display: 'grid',
+                gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 300px), 1fr))',
+                gap: 12,
+                alignItems: 'start',
+              }}
+            >
+              {/* Remote Viewport */}
+              <div className="m3-surface-box" style={{ padding: 0, overflow: 'hidden', gridColumn: 'span 1' }}>
+                <div className="m3-row-wrap" style={{ padding: '6px 10px', borderBottom: '1px solid var(--line)', gap: 6 }}>
+                  <M3IconButton size="sm" disabled={!canInteract} onClick={() => void runInteraction({ action: 'back' })} title="后退">
+                    <Icon name="arrowLeft" size={15} />
+                  </M3IconButton>
+                  <M3IconButton size="sm" disabled={!canInteract} onClick={() => void runInteraction({ action: 'forward' })} title="前进">
+                    <Icon name="arrowRight" size={15} />
+                  </M3IconButton>
+                  <M3IconButton size="sm" disabled={!canInteract} onClick={() => void runInteraction({ action: 'reload' })} title="刷新">
+                    <Icon name="refresh" size={15} />
+                  </M3IconButton>
+                  <span className="m3-body-xs m3-mono m3-truncate" style={{ flex: 1 }} title={selected.url}>
+                    {locationLabel}
+                  </span>
+                  <div className="m3-row" style={{ gap: 4 }}>
+                    <M3IconButton size="sm" disabled={!interactive || zoomIndex <= 0} onClick={() => changeZoom(-1)} title="缩小">-</M3IconButton>
+                    <span className="m3-body-xs">{zoom === 1 ? '100%' : `${Math.round(zoom * 100)}%`}</span>
+                    <M3IconButton size="sm" disabled={!interactive || zoomIndex >= VIEWPORT_ZOOM_LEVELS.length - 1} onClick={() => changeZoom(1)} title="放大">+</M3IconButton>
+                  </div>
+                  {streamStatus === 'live' ? (
+                    <M3Tag tone="success" size="xs">实时</M3Tag>
+                  ) : streamStatus === 'connecting' ? (
+                    <M3Tag tone="primary" size="xs">连接中</M3Tag>
+                  ) : (
+                    <M3Button size="xs" variant="text" onClick={() => setShotSeq(v => v + 1)}>刷新画面</M3Button>
+                  )}
+                </div>
+
+                <div
+                  ref={browserViewRef}
+                  className="legado-verification-viewport"
+                  role="region"
+                  aria-label="网页画面"
+                  tabIndex={interactive ? 0 : -1}
+                  onKeyDown={handleScreenshotKeyDown}
+                  style={{ height: 'min(54dvh, 480px)', backgroundColor: 'var(--canvas)', overflow: 'hidden', position: 'relative' }}
+                >
+                  {currentShot?.loading && !currentShot.url && (
+                    <div className="m3-row" style={{ padding: 14 }}>
+                      <M3Spinner size={16} />
+                      <span className="m3-body-xs m3-muted">正在加载截图…</span>
+                    </div>
+                  )}
+                  {currentShot?.error && (
+                    <div style={{ padding: 14 }}>
+                      <M3Alert tone="error">{currentShot.error}</M3Alert>
+                    </div>
+                  )}
+                  {currentShot?.url && (
+                    <img
+                      ref={frameRef}
+                      src={currentShot.url}
+                      alt={selectedTitle}
+                      style={{
+                        display: 'block',
+                        width: '100%',
+                        height: '100%',
+                        objectFit: 'contain',
+                        cursor: interactivePage ? 'pointer' : 'default',
+                        touchAction: interactivePage ? 'none' : undefined,
+                      }}
+                      onClick={handleScreenshotClick}
+                      onPointerDown={handleTouchStart}
+                      onPointerMove={handleTouchMove}
+                      onPointerUp={handleTouchEnd}
+                      onPointerCancel={handleTouchEnd}
+                      draggable={false}
+                    />
+                  )}
+                </div>
+              </div>
+
+              {/* Control Sidebar */}
+              <div className="m3-stack" style={{ gap: 10 }}>
+                <div className="m3-row-wrap" style={{ gap: 6 }}>
+                  <M3Tag tone="primary">{selected.sourceId}</M3Tag>
+                  {selected.kind === 'captcha' && <M3Tag tone="warning">验证码</M3Tag>}
+                </div>
+
+                {selected.error && <M3Alert tone="error">{selected.error}</M3Alert>}
+                {actionError && <M3Alert tone="error">{actionError}</M3Alert>}
+
+                {selected.state === 'completed' && resultSummary && (
+                  <M3Alert tone="success">
+                    {'status' in resultSummary ? `HTTP ${resultSummary.status} · ${resultSummary.bytes} 字节` : '结果尚未就绪'}
+                  </M3Alert>
+                )}
+
+                {selected.kind === 'captcha' ? (
+                  <div className="m3-surface-box">
+                    <M3TextField
+                      label="验证码"
+                      value={captchaInput}
+                      onChange={setCaptchaInput}
+                      placeholder="输入验证码"
+                      disabled={!canInteract}
+                      autoComplete="off"
+                    />
+                  </div>
+                ) : (
+                  <>
+                    <div className="m3-surface-box m3-stack" style={{ gap: 8 }}>
+                      <span className="m3-title-sm">输入文本</span>
+                      <M3TextField
+                        value={textInput}
+                        onChange={setTextInput}
+                        onKeyDown={event => {
+                          if (event.key === 'Enter' && textInput.length > 0 && canInteract) {
+                            event.preventDefault()
+                            void runInteraction({ action: 'type', text: textInput })
+                          }
+                        }}
+                        placeholder="点按网页输入框后发送文字"
+                        disabled={!canInteract}
+                        autoComplete="off"
+                      />
+                      <M3Button
+                        size="sm"
+                        variant="filled"
+                        fullWidth
+                        disabled={!canInteract || textInput.length === 0}
+                        onClick={() => void runInteraction({ action: 'type', text: textInput })}
+                      >
+                        发送文本
+                      </M3Button>
+                    </div>
+
+                    <div className="m3-surface-box m3-stack" style={{ gap: 8 }}>
+                      <span className="m3-title-sm">快捷按键</span>
+                      <div className="m3-grid-2" style={{ gap: 6 }}>
+                        {['Enter', 'Tab', 'Backspace', 'Escape'].map(key => (
+                          <M3Button
+                            key={key}
+                            size="xs"
+                            variant="outlined"
+                            tone="neutral"
+                            disabled={!canInteract}
+                            onClick={() => void runInteraction({ action: 'key', key })}
+                          >
+                            {key}
+                          </M3Button>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div className="m3-surface-box m3-stack" style={{ gap: 8 }}>
+                      <span className="m3-title-sm">页面工具</span>
+                      <div className="m3-grid-2" style={{ gap: 6 }}>
+                        <M3Button size="xs" variant="outlined" tone="neutral" icon={<Icon name="arrowUp" size={14} />} disabled={!canInteract} onClick={() => void runInteraction({ action: 'scroll', deltaY: -480 })}>
+                          向上滚动
+                        </M3Button>
+                        <M3Button size="xs" variant="outlined" tone="neutral" icon={<Icon name="arrowDown" size={14} />} disabled={!canInteract} onClick={() => void runInteraction({ action: 'scroll', deltaY: 480 })}>
+                          向下滚动
+                        </M3Button>
+                      </div>
+                      <div className="m3-row">
+                        <M3TextField value={keyInput} onChange={setKeyInput} placeholder="Enter" disabled={!canInteract} style={{ flex: 1 }} />
+                        <M3Button size="xs" variant="tonal" disabled={!canInteract || !keyInput.trim()} onClick={() => void runInteraction({ action: 'key', key: keyInput.trim() })}>
+                          发送
+                        </M3Button>
+                      </div>
+                    </div>
+                  </>
+                )}
+              </div>
+            </div>
+          </div>
+        </M3Dialog>
       )}
     </>
   )
