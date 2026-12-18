@@ -5,10 +5,11 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
-import kotlinx.coroutines.delay
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
@@ -25,6 +26,7 @@ class KindleUpdateScheduler(
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val started = AtomicBoolean(false)
     private val refreshing = AtomicBoolean(false)
+    private val wakeups = Channel<Unit>(Channel.CONFLATED)
 
     fun start() {
         if (started.getAndSet(true)) return
@@ -33,8 +35,16 @@ class KindleUpdateScheduler(
                 runCatching { refreshDueNow() }.onFailure { error ->
                     log("Kindle publication update scan failed: ${error.message}")
                 }
-                delay(scanIntervalMs)
+                withTimeoutOrNull(scanIntervalMs) {
+                    wakeups.receive()
+                }
             }
+        }
+    }
+
+    fun wakeNow() {
+        if (started.get()) {
+            wakeups.trySend(Unit)
         }
     }
 
