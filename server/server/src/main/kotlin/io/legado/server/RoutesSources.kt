@@ -153,6 +153,7 @@ internal fun Route.registerSourceRoutes(ctx: ApiRouteContext) {
                     return@post
                 }
                 val created = database.saveSource(parsed, null)
+                runner.invalidateExploreCache(created.id)
                 call.application.log.info("source created: {}", created.id)
                 call.respond(HttpStatusCode.Created, created)
             } catch (error: IllegalArgumentException) {
@@ -173,6 +174,9 @@ internal fun Route.registerSourceRoutes(ctx: ApiRouteContext) {
             }
             try {
                 val count = database.batchUpdateSources(req.ids, req.action, req.group)
+                if (req.action == "delete") {
+                    runner.invalidateExploreMemoryCache(req.ids)
+                }
                 val msg = when (req.action) {
                     "enable" -> "已成功启用 $count 个书源"
                     "disable" -> "已成功停用 $count 个书源"
@@ -348,6 +352,7 @@ internal fun Route.registerSourceRoutes(ctx: ApiRouteContext) {
             // 新源沿用文件分组；已有源保留当前分组，仅用文件分组补齐空值。
             // （手机备份导入走 BackupImporter，那条路径仍以备份中的分组为准确覆盖。）
             val response = database.importSources(call.receive<ImportRequest>().sources, applyGroups = false)
+            runner.invalidateExploreMemoryCache()
             call.application.log.info("source import completed: imported={}, updated={}, skipped={}", response.imported, response.updated, response.skipped)
             call.respond(response)
         }
@@ -394,7 +399,9 @@ internal fun Route.registerSourceRoutes(ctx: ApiRouteContext) {
             val request = runCatching { call.receive<NetworkImportCommitRequest>() }.getOrNull()
                 ?: return@post call.respondApiError(HttpStatusCode.BadRequest, "invalid_request", "请求格式无效")
             try {
-                call.respond(networkImport.commit(request.token, request.selected, request.group))
+                val resp = networkImport.commit(request.token, request.selected, request.group)
+                runner.invalidateExploreMemoryCache()
+                call.respond(resp)
             } catch (error: NetworkImportException) {
                 call.respondApiError(HttpStatusCode.BadRequest, error.code, error.message)
             } catch (error: IllegalArgumentException) {

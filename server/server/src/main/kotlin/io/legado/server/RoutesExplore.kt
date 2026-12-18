@@ -43,7 +43,7 @@ internal fun Route.registerExploreRoutes(ctx: ApiRouteContext) {
                 ?: return@get call.respond(HttpStatusCode.NotFound, ApiError("not_found", "书源不存在"))
             val result = exploreRequestSemaphore.withPermit {
                 runInterruptible(Dispatchers.IO) {
-                    runner.exploreKindsForUi(source.id, source.json, source.version, forceRefresh = false)
+                    runner.exploreKindsForUi(source.id, source.json, source.version, source.updatedAt, forceRefresh = false)
                 }
             }
             call.respond(result)
@@ -58,7 +58,7 @@ internal fun Route.registerExploreRoutes(ctx: ApiRouteContext) {
             runner.invalidateExploreCache(source.id)
             val result = exploreRequestSemaphore.withPermit {
                 runInterruptible(Dispatchers.IO) {
-                    runner.exploreKindsForUi(source.id, source.json, source.version, forceRefresh = true)
+                    runner.exploreKindsForUi(source.id, source.json, source.version, source.updatedAt, forceRefresh = true)
                 }
             }
             call.respond(result)
@@ -78,7 +78,7 @@ internal fun Route.registerExploreRoutes(ctx: ApiRouteContext) {
             try {
                 val result = exploreRequestSemaphore.withPermit {
                     runInterruptible(Dispatchers.IO) {
-                        runner.exploreBooksByCategoryId(source.id, source.json, source.version, catId, page)
+                        runner.exploreBooksByCategoryId(source.id, source.json, source.version, source.updatedAt, catId, page)
                     }
                 }
                 call.respond(result)
@@ -105,6 +105,7 @@ internal fun Route.registerExploreRoutes(ctx: ApiRouteContext) {
                             sourceId = source.id,
                             sourceJson = source.json,
                             sourceVersion = source.version,
+                            sourceUpdatedAt = source.updatedAt,
                             request = req,
                             browserHook = browserRuntime?.let(::SourceBrowserHook),
                         )

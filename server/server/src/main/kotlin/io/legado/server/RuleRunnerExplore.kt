@@ -58,8 +58,8 @@ private fun sha256Hex(text: String): String {
     return digest.joinToString("") { "%02x".format(it) }
 }
 
-private fun exploreCacheKey(sourceId: String, sourceVersion: Long, rawExploreUrl: String): String =
-    "$sourceVersion:${sha256Hex("$sourceId\u0000$rawExploreUrl").take(24)}"
+private fun exploreCacheKey(sourceId: String, sourceVersion: Long, sourceUpdatedAt: Long, rawExploreUrl: String): String =
+    "$sourceVersion:$sourceUpdatedAt:${sha256Hex("$sourceId\u0000$rawExploreUrl").take(24)}"
 
 private fun deterministicKindId(index: Int, type: String, title: String, url: String?, action: String?): String =
     sha256Hex("$index\u0000$type\u0000$title\u0000${url.orEmpty()}\u0000${action.orEmpty()}").take(16)
@@ -69,9 +69,17 @@ fun RuleRunner.invalidateExploreCache(sourceId: String) {
     database?.clearExploreCache(sourceId)
 }
 
+fun RuleRunner.invalidateExploreMemoryCache(sourceIds: Collection<String>? = null) {
+    if (sourceIds == null) {
+        exploreMemoryCache.clear()
+    } else {
+        sourceIds.forEach { exploreMemoryCache.remove(it) }
+    }
+}
+
 /**
  * 按 Android `BookSourceExtensions.exploreKinds()` 解析书源的发现分类列表：
- * - 优先使用内存 + SQLite 缓存（key 含 `sourceVersion` 与 `exploreUrl` 指纹），单源互斥防并发重算；
+ * - 优先使用内存 + SQLite 缓存（key 含 `sourceVersion`、`sourceUpdatedAt` 与 `exploreUrl` 指纹），单源互斥防并发重算；
  * - 支持 `@js:` / `<js>…</js>`（带 `infoMap` 上下文）、JSON 数组（含 `ExploreKind` 全部字段与 `FlexChildStyle`）
  *   以及 Android 经典文本格式（按 `(&&|\n)+` 切分，每项再按 `::` 分离标题与 URL）。
  */
@@ -79,16 +87,18 @@ internal fun RuleRunner.resolveInternalExploreKinds(
     sourceId: String,
     sourceJson: String,
     sourceVersion: Long = 0L,
+    sourceUpdatedAt: Long = 0L,
     forceRefresh: Boolean = false,
+    persistCache: Boolean = true,
 ): Pair<List<InternalExploreKind>, Boolean> {
     val source = sourceJson.objectValue()
     val rawExploreUrl = source.string("exploreUrl")?.trim().orEmpty()
     if (rawExploreUrl.isBlank()) return emptyList<InternalExploreKind>() to false
 
-    val cacheKey = exploreCacheKey(sourceId, sourceVersion, rawExploreUrl)
+    val cacheKey = exploreCacheKey(sourceId, sourceVersion, sourceUpdatedAt, rawExploreUrl)
     val now = System.currentTimeMillis()
 
-    if (!forceRefresh) {
+    if (!forceRefresh && persistCache) {
         val mem = exploreMemoryCache[sourceId]
         if (mem != null && mem.cacheKey == cacheKey && (now - mem.cachedAt) < EXPLORE_CACHE_TTL_MS) {
             return mem.kinds to true
@@ -97,7 +107,7 @@ internal fun RuleRunner.resolveInternalExploreKinds(
 
     val lock = exploreLockFor(sourceId)
     return lock.withLock {
-        if (!forceRefresh) {
+        if (!forceRefresh && persistCache) {
             val mem = exploreMemoryCache[sourceId]
             if (mem != null && mem.cacheKey == cacheKey && (now - mem.cachedAt) < EXPLORE_CACHE_TTL_MS) {
                 return@withLock mem.kinds to true
@@ -147,12 +157,12 @@ internal fun RuleRunner.resolveInternalExploreKinds(
             }
         }.trim()
 
-        if (infoMap != beforeSnapshot) {
+        if (persistCache && infoMap != beforeSnapshot) {
             database?.saveExploreInfoMap(sourceId, infoMap)
         }
 
         val kinds = if (evaluated.isBlank()) emptyList() else parseAndroidExploreKinds(evaluated)
-        if (kinds.isNotEmpty()) {
+        if (persistCache && kinds.isNotEmpty()) {
             val savedAt = System.currentTimeMillis()
             exploreMemoryCache[sourceId] = MemoryExploreCacheEntry(cacheKey, kinds, savedAt)
             runCatching {
@@ -297,12 +307,13 @@ fun RuleRunner.exploreKindsForUi(
     sourceId: String,
     sourceJson: String,
     sourceVersion: Long = 0L,
+    sourceUpdatedAt: Long = 0L,
     forceRefresh: Boolean = false,
 ): ExploreCategoriesResponse {
     val source = sourceJson.objectValue()
     val sourceName = source.string("bookSourceName") ?: sourceId
     val (kinds, cached) = try {
-        resolveInternalExploreKinds(sourceId, sourceJson, sourceVersion, forceRefresh)
+        resolveInternalExploreKinds(sourceId, sourceJson, sourceVersion, sourceUpdatedAt, forceRefresh)
     } catch (error: Throwable) {
         return ExploreCategoriesResponse(
             sourceId = sourceId,
@@ -367,29 +378,39 @@ private fun RuleRunner.resolveExploreViewName(
         return rawViewName.substring(1, rawViewName.length - 1)
     }
     return runCatching {
-        jsSandbox.withSourceContext(execContext) {
+        execContext.lastError = null
+        val evaluated = jsSandbox.withSourceContext(execContext) {
             jsSandbox.eval(rawViewName, mapOf("baseUrl" to sourceId, "sourceId" to sourceId), execContext)
-        }?.takeIf { it.isNotEmpty() } ?: "null"
+        }
+        if (execContext.lastError != null) "err"
+        else evaluated?.takeIf { it.isNotEmpty() } ?: "null"
     }.getOrElse { "err" }
 }
 
 /**
  * 通过确定性 [categoryId] 在服务端查出对应发现 URL 并执行分页抓书，避免前端直接传任意 URL。
+ * 同步注入该书源的 `infoMap`，使 URL 模板与书籍规则都能读取发现控件状态（对齐 Android `WebBook.exploreBook`）。
  */
 fun RuleRunner.exploreBooksByCategoryId(
     sourceId: String,
     sourceJson: String,
     sourceVersion: Long,
+    sourceUpdatedAt: Long = 0L,
     categoryId: String,
     page: Int = 1,
 ): ExploreBooksResponse {
     val safePage = page.coerceAtLeast(1)
-    val (kinds, _) = resolveInternalExploreKinds(sourceId, sourceJson, sourceVersion, forceRefresh = false)
+    val (kinds, _) = resolveInternalExploreKinds(sourceId, sourceJson, sourceVersion, sourceUpdatedAt, forceRefresh = false)
     val target = kinds.firstOrNull { it.id == categoryId }
         ?: throw IllegalArgumentException("未找到对应的发现分类，请刷新分类后重试")
     val url = target.url?.takeIf { it.isNotBlank() }
         ?: throw IllegalArgumentException("该分类项没有可用的发现链接")
-    val books = exploreBooks(sourceJson, url, safePage)
+    val infoMap = database?.getExploreInfoMap(sourceId) ?: linkedMapOf()
+    val beforeSnapshot = infoMap.toMap()
+    val books = exploreBooks(sourceJson, url, safePage, infoMap)
+    if (infoMap != beforeSnapshot) {
+        database?.saveExploreInfoMap(sourceId, infoMap)
+    }
     return ExploreBooksResponse(
         sourceId = sourceId,
         categoryId = target.id,
@@ -402,72 +423,78 @@ fun RuleRunner.exploreBooksByCategoryId(
 
 /**
  * 执行发现页交互控件（`button` / `toggle` / `select` / `text`）的 `action` 脚本（对齐 Android `ExploreAdapter.evalButtonClick`）。
+ * 使用同源互斥锁串行化“读 `infoMap` → 应用变更 → 跑脚本 → 落库”，防止并发动作相互覆盖状态。
  */
 fun RuleRunner.executeExploreAction(
     sourceId: String,
     sourceJson: String,
     sourceVersion: Long,
+    sourceUpdatedAt: Long = 0L,
     request: ExploreActionRequest,
     browserHook: BrowserHook? = null,
 ): ExploreActionResponse {
     val source = sourceJson.objectValue()
     val sourceName = source.string("bookSourceName") ?: sourceId
-    val (kinds, _) = resolveInternalExploreKinds(sourceId, sourceJson, sourceVersion, forceRefresh = false)
+    val (kinds, _) = resolveInternalExploreKinds(sourceId, sourceJson, sourceVersion, sourceUpdatedAt, forceRefresh = false)
     val target = kinds.firstOrNull { it.id == request.controlId }
         ?: throw IllegalArgumentException("未找到对应的发现控件，请刷新分类后重试")
 
-    val infoMap = database?.getExploreInfoMap(sourceId) ?: linkedMapOf()
-    if (request.infoMap.isNotEmpty()) {
-        infoMap.putAll(request.infoMap)
-    }
-    if (request.value != null && target.type != "button") {
-        infoMap[target.title] = request.value
-    }
+    val lock = exploreLockFor(sourceId)
+    return lock.withLock {
+        val infoMap = database?.getExploreInfoMap(sourceId) ?: linkedMapOf()
+        // 仅在调用方未通过单字段 value 提交时，才按缺失键补充或合并传入的增量 map
+        if (request.infoMap.isNotEmpty()) {
+            infoMap.putAll(request.infoMap)
+        }
+        if (request.value != null && target.type != "button") {
+            infoMap[target.title] = request.value
+        }
 
-    val actionCode = target.action?.trim()
-    if (actionCode.isNullOrBlank()) {
+        val actionCode = target.action?.trim()
+        if (actionCode.isNullOrBlank()) {
+            database?.saveExploreInfoMap(sourceId, infoMap)
+            return@withLock ExploreActionResponse(success = true, infoMap = infoMap.toMap())
+        }
+
+        if (actionCode.startsWith("http://", ignoreCase = true) || actionCode.startsWith("https://", ignoreCase = true)) {
+            database?.saveExploreInfoMap(sourceId, infoMap)
+            return@withLock ExploreActionResponse(success = true, openUrl = actionCode, infoMap = infoMap.toMap())
+        }
+
+        val execContext = sourceContext(source, sourceId).copy(
+            sourceName = sourceName,
+            isLongClick = request.isLongClick,
+            browserHook = browserHook,
+            exploreInfoMap = infoMap,
+        )
+
+        jsSandbox.withSourceContext(execContext) {
+            jsSandbox.eval(
+                actionCode,
+                mapOf(
+                    "baseUrl" to sourceId,
+                    "sourceId" to sourceId,
+                    "bookSourceUrl" to sourceId,
+                    "isLongClick" to request.isLongClick,
+                ),
+                execContext,
+            )
+        }
+
         database?.saveExploreInfoMap(sourceId, infoMap)
-        return ExploreActionResponse(success = true, infoMap = infoMap)
-    }
+        if (execContext.reRenderUi) {
+            invalidateExploreCache(sourceId)
+        }
 
-    if (actionCode.startsWith("http://", ignoreCase = true) || actionCode.startsWith("https://", ignoreCase = true)) {
-        database?.saveExploreInfoMap(sourceId, infoMap)
-        return ExploreActionResponse(success = true, openUrl = actionCode, infoMap = infoMap)
-    }
-
-    val execContext = sourceContext(source, sourceId).copy(
-        sourceName = sourceName,
-        isLongClick = request.isLongClick,
-        browserHook = browserHook,
-        exploreInfoMap = infoMap,
-    )
-
-    jsSandbox.withSourceContext(execContext) {
-        jsSandbox.eval(
-            actionCode,
-            mapOf(
-                "baseUrl" to sourceId,
-                "sourceId" to sourceId,
-                "bookSourceUrl" to sourceId,
-                "isLongClick" to request.isLongClick,
-            ),
-            execContext,
+        val failure = execContext.lastError
+        ExploreActionResponse(
+            success = failure == null,
+            error = failure,
+            toastMessages = execContext.toastMessages,
+            openUrl = execContext.openUrl,
+            copyText = execContext.copyText,
+            infoMap = infoMap.toMap(),
+            refreshExplore = execContext.reRenderUi,
         )
     }
-
-    database?.saveExploreInfoMap(sourceId, infoMap)
-    if (execContext.reRenderUi) {
-        invalidateExploreCache(sourceId)
-    }
-
-    val failure = execContext.lastError
-    return ExploreActionResponse(
-        success = failure == null,
-        error = failure,
-        toastMessages = execContext.toastMessages,
-        openUrl = execContext.openUrl,
-        copyText = execContext.copyText,
-        infoMap = infoMap,
-        refreshExplore = execContext.reRenderUi,
-    )
 }

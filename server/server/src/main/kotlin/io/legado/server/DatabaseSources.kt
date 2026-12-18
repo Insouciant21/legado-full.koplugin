@@ -378,6 +378,16 @@ fun Database.batchUpdateSources(ids: List<String>, action: String, group: String
                             chunk.forEachIndexed { i, id -> stmt.setString(i + 1, id) }
                             stmt.executeUpdate()
                         }
+                        val delExploreCacheSql = "delete from source_explore_cache where source_id in ($placeholders)"
+                        db.prepareStatement(delExploreCacheSql).use { stmt ->
+                            chunk.forEachIndexed { i, id -> stmt.setString(i + 1, id) }
+                            stmt.executeUpdate()
+                        }
+                        val delExploreStateSql = "delete from source_explore_state where source_id in ($placeholders)"
+                        db.prepareStatement(delExploreStateSql).use { stmt ->
+                            chunk.forEachIndexed { i, id -> stmt.setString(i + 1, id) }
+                            stmt.executeUpdate()
+                        }
                     }
                     else -> throw IllegalArgumentException("不支持的批量操作: $action")
                 }
@@ -850,13 +860,9 @@ fun Database.listExploreSources(query: String? = null, group: String? = null): L
         params += pattern
     }
     val g = group?.trim()?.takeIf { it.isNotEmpty() }
-    if (g != null) {
-        if (g == SourceGroupFilter.UNGROUPED) {
-            conditions += "(source_group is null or trim(source_group) = '')"
-        } else {
-            conditions += "source_group = ? collate nocase"
-            params += g
-        }
+    val groupFilterToken = g?.takeUnless { it == SourceGroupFilter.UNGROUPED }
+    if (g == SourceGroupFilter.UNGROUPED) {
+        conditions += "(source_group is null or trim(source_group) = '')"
     }
     val sql = """
         select id, name, source_url, source_group, enabled, is_js, updated_at, version, has_login,
@@ -870,12 +876,20 @@ fun Database.listExploreSources(query: String? = null, group: String? = null): L
         stmt.executeQuery().use { rs ->
             buildList {
                 while (rs.next()) {
+                    val rawGroup = rs.getString(4)
+                    if (groupFilterToken != null) {
+                        val tokens = rawGroup?.split(',', '，', ';', '；')
+                            ?.map { it.trim() }
+                            ?.filter { it.isNotEmpty() }
+                            .orEmpty()
+                        if (tokens.none { it.equals(groupFilterToken, ignoreCase = true) }) continue
+                    }
                     add(
                         SourceSummary(
                             id = rs.getString(1),
                             name = rs.getString(2),
                             url = rs.getString(3),
-                            group = rs.getString(4),
+                            group = rawGroup,
                             enabled = rs.getInt(5) == 1,
                             isJsSource = rs.getInt(6) == 1,
                             hasLogin = rs.getInt(9) == 1,
