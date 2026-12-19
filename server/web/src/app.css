@@ -460,6 +460,28 @@ mdui-card[variant='outlined'] {
   min-width: 0;
 }
 
+.m3-dialog > [slot="headline"] {
+  width: 100%;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.m3-book-detail .m3-dialog-body {
+  overflow-wrap: anywhere;
+}
+
+.m3-book-detail .m3-tag {
+  max-width: 100%;
+  height: auto;
+  min-height: 24px;
+  white-space: normal;
+  line-height: 1.4;
+}
+
+mdui-dropdown mdui-menu-item::part(label) {
+  line-height: var(--mdui-typescale-label-large-line-height);
+}
+
 mdui-snackbar {
   --z-index: 3200;
 }
