@@ -72,10 +72,15 @@ export function AutomationCenter({
             <M3Button
               size="xs"
               variant="tonal"
+              className="m3-cache-task-button"
               icon={<Icon name="cloudDownload" size={14} />}
+              title={`缓存中 ${cacheTasks.length} 本 · ${cacheTasks[0].name} (${cacheTasks[0].cachedChapters}/${cacheTasks[0].totalChapters || '?'})`}
               onClick={() => onOpenTasks('cache')}
             >
-              缓存中 {cacheTasks.length} 本 · {cacheTasks[0].name} ({cacheTasks[0].cachedChapters}/{cacheTasks[0].totalChapters || '?'})
+              <span className="m3-cache-task-label">
+                <span className="m3-cache-task-name">缓存中 {cacheTasks.length} 本 · {cacheTasks[0].name}</span>
+                <span className="m3-cache-task-progress">({cacheTasks[0].cachedChapters}/{cacheTasks[0].totalChapters || '?'})</span>
+              </span>
             </M3Button>
           )}
           {refreshActive && (
