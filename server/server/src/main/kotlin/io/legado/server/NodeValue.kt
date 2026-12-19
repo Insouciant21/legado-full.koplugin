@@ -240,10 +240,54 @@ internal class NodeValue private constructor(
         trimmedRule = applyGetVariables(trimmedRule, variables)
 
         if (trimmedRule.contains("{{") && trimmedRule.contains("}}")) {
+            val rawJsStart = findJsSegmentStartOutsideTemplates(trimmedRule)
+            if (rawJsStart > 0) {
+                val rawBeforeJs = trimmedRule.substring(0, rawJsStart)
+                if (isLiteralTemplateRule(rawBeforeJs)) {
+                    val renderedPre = renderTemplate(rawBeforeJs, jsSandbox, rawBody, baseUrl, variables)
+                    val jsRest = trimmedRule.substring(rawJsStart)
+                    val renderedJsRest = if (jsRest.contains("{{") && jsRest.contains("}}")) {
+                        renderTemplate(jsRest, jsSandbox, rawBody, baseUrl, variables)
+                    } else {
+                        jsRest
+                    }
+                    val jsChain = splitJavaScriptChain(renderedJsRest)
+                    if (jsChain != null) {
+                        val preValue = applyRenderedTemplate(renderedPre, rawBody)
+                        val evaluated = evaluateJavaScriptChainWithInput(
+                            jsChain,
+                            preValue,
+                            jsSandbox,
+                            rawBody,
+                            baseUrl,
+                        )
+                            ?: if (jsSandbox?.lastError != null) {
+                                throw JsExecutionException("JS 规则执行失败：${jsSandbox.lastError}")
+                            } else {
+                                return null
+                            }
+                        if (jsChain.postRule.isNullOrBlank()) return evaluated.takeIf { it.isNotBlank() }
+                        return document(evaluated, sourceValue).evaluate(
+                            jsChain.postRule,
+                            jsSandbox,
+                            evaluated,
+                            baseUrl,
+                            variables,
+                            urlExtractionMode,
+                        )
+                    }
+                }
+            }
+            val isLiteralTemplate = isLiteralTemplateRule(trimmedRule)
             val rendered = renderTemplate(trimmedRule, jsSandbox, rawBody, baseUrl, variables)
-            if (json != null && !isRuleExpression(rendered.trim())) {
+            if (rawJsStart < 0 && isLiteralTemplate) {
+                return applyRenderedTemplate(rendered, rawBody).takeIf { it.isNotBlank() }
+            }
+            if (json != null && rawJsStart < 0 && !isRuleExpression(rendered.trim())) {
                 val base = rendered.substringBefore("##")
-                if (!isRuleExpression(base.trim())) return applyRegexReplace(base, rendered).takeIf { it.isNotBlank() }
+                if (!isRuleExpression(base.trim())) {
+                    return applyRenderedTemplate(rendered, rawBody).takeIf { it.isNotBlank() }
+                }
             }
             trimmedRule = rendered
         }
@@ -432,34 +476,39 @@ internal class NodeValue private constructor(
         matches(Regex("[A-Za-z_$][A-Za-z0-9_$.\\-]*(?:\\[(?:\\*|-?\\d+)\\](?:\\.[A-Za-z_$][A-Za-z0-9_$.\\-]*)*)"))
 
     private fun splitJavaScriptChain(rule: String): JavaScriptChain? {
-        var trimmed = rule.trim()
-        if (trimmed.startsWith("@js:") || trimmed.startsWith("js:")) {
-            val (jsCode, regexRule) = splitRegexSuffix(
-                trimmed.removePrefix("@js:").removePrefix("js:"),
-            )
+        val trimmed = rule.trim()
+        if (trimmed.startsWith("@js:", ignoreCase = true) || trimmed.startsWith("js:", ignoreCase = true)) {
+            val prefixLength = if (trimmed.startsWith("@js:", ignoreCase = true)) 4 else 3
+            val (jsCode, regexRule) = splitRegexSuffix(trimmed.substring(prefixLength))
             if (jsCode.isBlank()) return null
             return JavaScriptChain("", jsCode, "", regexRule)
         }
-        if (trimmed.contains("<js>") && trimmed.contains("</js>")) {
-            val preRule = trimmed.substringBefore("<js>").trim()
-            val (jsCode, inlineRegexRule) = splitRegexSuffix(
-                trimmed.substringAfter("<js>").substringBefore("</js>"),
-            )
-            var postRule = trimmed.substringAfter("</js>").trim()
-            var regexRule = inlineRegexRule
-            if (postRule.startsWith("##")) {
-                regexRule = postRule
-                postRule = ""
+        val jsOpen = trimmed.indexOf("<js>", ignoreCase = true)
+        if (jsOpen >= 0) {
+            val jsClose = trimmed.indexOf("</js>", jsOpen + 4, ignoreCase = true)
+            if (jsClose >= 0) {
+                val preRule = trimmed.substring(0, jsOpen).trim()
+                val (jsCode, inlineRegexRule) = splitRegexSuffix(trimmed.substring(jsOpen + 4, jsClose))
+                var postRule = trimmed.substring(jsClose + 5).trim()
+                var regexRule = inlineRegexRule
+                if (postRule.startsWith("##")) {
+                    regexRule = postRule
+                    postRule = ""
+                }
+                return JavaScriptChain(preRule, jsCode, postRule, regexRule)
             }
-            return JavaScriptChain(preRule, jsCode, postRule, regexRule)
         }
 
         val index = findJsPostProcessor(trimmed)
         if (index <= 0) return null
         val preRule = trimmed.substring(0, index).trim()
-        val (jsCode, regexRule) = splitRegexSuffix(
-            trimmed.substring(index).removePrefix("@js:").removePrefix("js:"),
-        )
+        val tail = trimmed.substring(index)
+        val prefixLength = when {
+            tail.startsWith("@js:", ignoreCase = true) -> 4
+            tail.startsWith("js:", ignoreCase = true) -> 3
+            else -> 0
+        }
+        val (jsCode, regexRule) = splitRegexSuffix(tail.substring(prefixLength))
         if (jsCode.isBlank()) return null
         return JavaScriptChain(preRule, jsCode, "", regexRule)
     }
@@ -476,6 +525,25 @@ internal class NodeValue private constructor(
         } else {
             rule.trim() to null
         }
+    }
+
+    private fun evaluateJavaScriptChainWithInput(
+        chain: JavaScriptChain,
+        inputValue: Any?,
+        jsSandbox: JsSandbox?,
+        rawBody: String?,
+        baseUrl: String?,
+    ): String? {
+        if (jsSandbox == null) return rawBody
+        val evaluated = evalJsObject(jsSandbox, chain.jsCode, inputValue, sourceValue, baseUrl)
+            ?: if (jsSandbox.lastError != null) {
+                throw JsExecutionException("JS 规则执行失败：${jsSandbox.lastError}")
+            } else {
+                return null
+            }
+        val evaluatedText = jsSandbox.stringifyJsValue(evaluated).orEmpty()
+        val replaced = chain.regexRule?.let { applyRegexReplace(evaluatedText, it) } ?: evaluatedText
+        return replaced.takeIf { it.isNotBlank() }
     }
 
     private fun evaluateJavaScriptChain(
@@ -778,7 +846,40 @@ internal class NodeValue private constructor(
 
     private fun isRuleExpression(rule: String): Boolean = rule.startsWith("@") ||
         rule.startsWith("$.") || rule.startsWith("$[") || rule.startsWith("//") ||
-        rule.contains("<js>") || rule.startsWith("js:", ignoreCase = true)
+        rule.contains("<js>", ignoreCase = true) || rule.startsWith("js:", ignoreCase = true)
+
+    /**
+     * Android `SourceRule.init` lines 643-647: when a non-JS rule contains `{{...}}`
+     * starting at index 0 or before any `##`, Android switches mode to `Mode.Regex`
+     * and treats the rendered template string as the literal result instead of
+     * re-parsing it as a CSS/JSONPath selector.
+     */
+    private fun isLiteralTemplateRule(rule: String): Boolean {
+        val start = rule.indexOf("{{")
+        if (start < 0 || rule.indexOf("}}", start + 2) < 0) return false
+        return start == 0 || !rule.substring(0, start).contains("##")
+    }
+
+    private fun applyRenderedTemplate(rendered: String, rawBody: String?): String {
+        val base = rendered.substringBefore("##")
+        val input = if (base.isBlank() && hasNonEmptyRegexPattern(rendered)) {
+            rawContentForRegex(rawBody)
+        } else {
+            base
+        }
+        return applyRegexReplace(input, rendered)
+    }
+
+    private fun isEmptyRegexRule(base: String, selector: String, cleanRule: String): Boolean =
+        selector.isBlank() &&
+            !base.trimStart().startsWith("@css:", ignoreCase = true) &&
+            hasNonEmptyRegexPattern(cleanRule)
+
+    private fun hasNonEmptyRegexPattern(rule: String): Boolean {
+        val marker = rule.indexOf("##")
+        if (marker < 0) return false
+        return rule.substring(marker).split("##").getOrNull(1).orEmpty().isNotEmpty()
+    }
 
     private fun evaluatePlainCombination(
         rule: String,
@@ -815,11 +916,18 @@ internal class NodeValue private constructor(
         val clean = applyGetVariables(rule, variables).trim()
         val base = clean.substringBefore("##")
         val (mode, selector) = selectorMode(base, json != null)
+        // Android AnalyzeRule.getString: when the selector is empty (including `@@##...`,
+        // `@XPath:##...`, `@Json:##...` after prefix stripping) and `##regex` is non-empty,
+        // skip selector extraction and apply the regex directly to the current content.
+        if (isEmptyRegexRule(base, selector, clean)) {
+            return applyRegexReplace(rawContentForRegex(rawBody), clean).takeIf { it.isNotBlank() }
+        }
         val value = when (mode) {
             SelectorMode.JSON -> extractJson(selector)
             SelectorMode.XPATH -> extractXPath(selector)
             SelectorMode.REGEX -> extractRegexFirst(selector, rawValue(rawBody))
             SelectorMode.DEFAULT -> when {
+                selector.isBlank() && base.trimStart().startsWith("@css:", ignoreCase = true) && html != null -> html.data()
                 json != null && !isExplicitSelectorMode(base) &&
                     (selector.startsWith("http://", ignoreCase = true) ||
                         selector.startsWith("https://", ignoreCase = true) ||
@@ -841,6 +949,12 @@ internal class NodeValue private constructor(
         val clean = applyGetVariables(rule, variables).trim()
         val base = clean.substringBefore("##")
         val (mode, selector) = selectorMode(base, json != null)
+        if (isEmptyRegexRule(base, selector, clean)) {
+            return applyRegexReplace(rawContentForRegex(rawBody), clean).split("\n")
+        }
+        if (selector.isBlank() && base.trimStart().startsWith("@css:", ignoreCase = true) && html != null) {
+            return listOf(applyRegexReplace(html.data(), clean))
+        }
         val combined = combinationList(selector) { part ->
             when (mode) {
                 SelectorMode.JSON -> jsonStringList(part)
@@ -1343,6 +1457,47 @@ internal class NodeValue private constructor(
         return null
     }
 
+    /**
+     * Locate the first `<js>...</js>` or `@js:` boundary outside quotes and `{{...}}` templates.
+     * Used before template expansion so literal template prefixes (e.g. `{{a}},{{b}}@js:...`)
+     * do not get re-parsed as CSS selectors and `{{@js:...}}` is not split prematurely.
+     */
+    private fun findJsSegmentStartOutsideTemplates(rule: String): Int {
+        var index = 0
+        var quote: Char? = null
+        var escaped = false
+        var templateDepth = 0
+        while (index < rule.length) {
+            if (templateDepth > 0) {
+                when {
+                    rule.startsWith("{{", index) -> { templateDepth++; index += 2 }
+                    rule.startsWith("}}", index) -> { templateDepth--; index += 2 }
+                    else -> index++
+                }
+                continue
+            }
+            val char = rule[index]
+            if (quote != null) {
+                when {
+                    escaped -> escaped = false
+                    char == '\\' -> escaped = true
+                    char == quote -> quote = null
+                }
+                index++
+                continue
+            }
+            when {
+                rule.startsWith("{{", index) -> { templateDepth++; index += 2 }
+                char == '\'' || char == '"' -> { quote = char; index++ }
+                rule.startsWith("<js>", index, ignoreCase = true) &&
+                    rule.indexOf("</js>", index + 4, ignoreCase = true) >= 0 -> return index
+                char == '@' && rule.startsWith("@js:", index, ignoreCase = true) -> return index
+                else -> index++
+            }
+        }
+        return -1
+    }
+
     private fun findJsPostProcessor(rule: String): Int {
         var index = 0
         var quote: Char? = null
@@ -1360,8 +1515,9 @@ internal class NodeValue private constructor(
             }
             when {
                 char == '\'' || char == '"' -> quote = char
-                char == '@' && rule.startsWith("@js:", index) -> return index
-                char == 'j' && rule.startsWith("js:", index) && index > 0 && rule[index - 1] == '@' -> return index - 1
+                char == '@' && rule.startsWith("@js:", index, ignoreCase = true) -> return index
+                (char == 'j' || char == 'J') && rule.startsWith("js:", index, ignoreCase = true) &&
+                    index > 0 && rule[index - 1] == '@' -> return index - 1
             }
             index++
         }
@@ -1421,6 +1577,14 @@ internal class NodeValue private constructor(
     private fun rawValue(rawBody: String?): String = when {
         json != null -> unwrapJsonValue(json) ?: json.toString()
         html != null -> rawBody ?: html.outerHtml()
+        else -> rawBody ?: ""
+    }
+
+    private fun rawContentForRegex(rawBody: String?): String = when {
+        jsValue is String -> jsValue
+        json != null -> unwrapJsonValue(json) ?: json.toString()
+        html is org.jsoup.nodes.Document && rawBody != null -> rawBody
+        html != null -> html.outerHtml()
         else -> rawBody ?: ""
     }
 
