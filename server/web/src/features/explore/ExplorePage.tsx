@@ -993,11 +993,13 @@ export default function ExplorePage({
                       <M3Spinner size={22} />
                       <span className="m3-body-sm m3-muted">获取发现书籍…</span>
                     </div>
-                  ) : books.length === 0 && !booksError ? (
-                    <M3EmptyState
-                      icon={<Icon name="book" size={24} />}
-                      title="当前分类暂无书籍"
-                    />
+                  ) : books.length === 0 ? (
+                    booksError ? null : (
+                      <M3EmptyState
+                        icon={<Icon name="book" size={24} />}
+                        title="当前分类暂无书籍"
+                      />
+                    )
                   ) : (
                     <>
                       <div className="m3-explore-books-grid">
