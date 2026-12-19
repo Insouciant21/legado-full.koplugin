@@ -538,6 +538,10 @@ mdui-snackbar::part(message) {
   display: none;
 }
 
+.m3-desktop-rail > mdui-navigation-rail {
+  position: relative;
+}
+
 .m3-mobile-top-bar {
   position: fixed;
   top: 0;
