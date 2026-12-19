@@ -120,6 +120,7 @@ export default function ExplorePage({
   const [booksHasMore, setBooksHasMore] = useState(false)
   const [booksLoading, setBooksLoading] = useState(false)
   const [booksError, setBooksError] = useState('')
+  const [booksRetryPage, setBooksRetryPage] = useState(1)
   const [activeCategoryTitle, setActiveCategoryTitle] = useState('')
 
   const [shelfExactKeys, setShelfExactKeys] = useState<Set<string>>(new Set())
@@ -141,6 +142,8 @@ export default function ExplorePage({
   const actionReqSeqRef = useRef(0)
   const debounceTimersRef = useRef<Map<string, number>>(new Map())
   const pressTimersRef = useRef<Map<string, { firedLong: boolean; timer: number }>>(new Map())
+  const loadMoreSentinelRef = useRef<HTMLDivElement | null>(null)
+  const autoLoadLockRef = useRef(false)
 
   const clearTimers = useCallback(() => {
     debounceTimersRef.current.forEach(id => window.clearTimeout(id))
@@ -277,6 +280,7 @@ export default function ExplorePage({
 
   const loadBooks = useCallback(async (sourceId: string, catId: string, page: number, append: boolean) => {
     const seq = ++bookReqSeqRef.current
+    autoLoadLockRef.current = true
     setBooksLoading(true)
     setBooksError('')
     try {
@@ -303,10 +307,12 @@ export default function ExplorePage({
       }
     } catch (err) {
       if (seq !== bookReqSeqRef.current || activeSourceIdRef.current !== sourceId || activeCatIdRef.current !== catId) return
+      setBooksRetryPage(page)
       setBooksError(err instanceof Error ? err.message : '获取发现书籍失败')
       if (!append) setBooks([])
     } finally {
       if (seq === bookReqSeqRef.current && activeSourceIdRef.current === sourceId && activeCatIdRef.current === catId) {
+        autoLoadLockRef.current = false
         setBooksLoading(false)
       }
     }
@@ -314,6 +320,7 @@ export default function ExplorePage({
 
   useEffect(() => {
     if (!activeSourceId || !activeCatId) {
+      autoLoadLockRef.current = false
       setBooks([])
       setBooksError('')
       setBooksHasMore(false)
@@ -324,6 +331,34 @@ export default function ExplorePage({
     if (matched) setActiveCategoryTitle(matched.displayTitle || matched.title)
     void loadBooks(activeSourceId, activeCatId, 1, false)
   }, [activeSourceId, activeCatId, loadBooks]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  // 滑到底部时自动加载下一页
+  useEffect(() => {
+    const sentinel = loadMoreSentinelRef.current
+    if (
+      typeof IntersectionObserver === 'undefined'
+      || !sentinel
+      || !activeSourceId
+      || !activeCatId
+      || !booksHasMore
+      || booksLoading
+      || Boolean(booksError)
+      || books.length === 0
+    ) {
+      return
+    }
+    const observer = new IntersectionObserver(
+      entries => {
+        if (!entries.some(entry => entry.isIntersecting) || autoLoadLockRef.current) return
+        if (activeSourceIdRef.current !== activeSourceId || activeCatIdRef.current !== activeCatId) return
+        autoLoadLockRef.current = true
+        void loadBooks(activeSourceId, activeCatId, booksPage + 1, true)
+      },
+      { root: null, rootMargin: '200px 0px', threshold: 0 },
+    )
+    observer.observe(sentinel)
+    return () => observer.disconnect()
+  }, [activeSourceId, activeCatId, booksHasMore, booksLoading, booksError, books.length, booksPage, loadBooks])
 
   const handleSelectSource = (source: SourceSummary) => {
     setActiveSourceId(source.id)
@@ -935,7 +970,7 @@ export default function ExplorePage({
                     </div>
                   </div>
 
-                  {booksError && (
+                  {booksError && books.length === 0 && (
                     <M3Alert
                       tone="error"
                       action={
@@ -943,7 +978,7 @@ export default function ExplorePage({
                           size="xs"
                           variant="outlined"
                           tone="neutral"
-                          onClick={() => void loadBooks(activeSource.id, activeCatId, booksPage, books.length > 0)}
+                          onClick={() => void loadBooks(activeSource.id, activeCatId, 1, false)}
                         >
                           重试
                         </M3Button>
@@ -958,11 +993,13 @@ export default function ExplorePage({
                       <M3Spinner size={22} />
                       <span className="m3-body-sm m3-muted">获取发现书籍…</span>
                     </div>
-                  ) : books.length === 0 && !booksError ? (
-                    <M3EmptyState
-                      icon={<Icon name="book" size={24} />}
-                      title="当前分类暂无书籍"
-                    />
+                  ) : books.length === 0 ? (
+                    booksError ? null : (
+                      <M3EmptyState
+                        icon={<Icon name="book" size={24} />}
+                        title="当前分类暂无书籍"
+                      />
+                    )
                   ) : (
                     <>
                       <div className="m3-explore-books-grid">
@@ -1014,16 +1051,43 @@ export default function ExplorePage({
                         })}
                       </div>
 
-                      <div className="m3-row" style={{ justifyContent: 'center', padding: '8px 0 16px' }}>
-                        {booksHasMore ? (
-                          <M3Button
-                            size="sm"
-                            variant="tonal"
-                            loading={booksLoading}
-                            onClick={() => void loadBooks(activeSource.id, activeCatId, booksPage + 1, true)}
+                      <div
+                        ref={loadMoreSentinelRef}
+                        className="m3-row"
+                        style={{ justifyContent: 'center', padding: '8px 0 16px', minHeight: 40 }}
+                      >
+                        {booksError ? (
+                          <M3Alert
+                            tone="error"
+                            action={
+                              <M3Button
+                                size="xs"
+                                variant="outlined"
+                                tone="neutral"
+                                onClick={() => void loadBooks(activeSource.id, activeCatId, booksRetryPage, true)}
+                              >
+                                重试
+                              </M3Button>
+                            }
                           >
-                            加载第 {booksPage + 1} 页
-                          </M3Button>
+                            {booksError}
+                          </M3Alert>
+                        ) : booksHasMore ? (
+                          booksLoading ? (
+                            <div className="m3-row m3-body-sm m3-muted" style={{ gap: 8 }}>
+                              <M3Spinner size={16} />
+                              <span>正在加载第 {booksPage + 1} 页…</span>
+                            </div>
+                          ) : (
+                            <M3Button
+                              size="sm"
+                              variant="tonal"
+                              loading={booksLoading}
+                              onClick={() => void loadBooks(activeSource.id, activeCatId, booksPage + 1, true)}
+                            >
+                              加载第 {booksPage + 1} 页
+                            </M3Button>
+                          )
                         ) : (
                           <span className="m3-body-xs m3-muted">已加载全部内容</span>
                         )}
