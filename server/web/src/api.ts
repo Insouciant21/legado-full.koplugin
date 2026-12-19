@@ -1149,6 +1149,12 @@ export const api = {
       throw err
     }
   },
+  /** Live bookshelf fetch without offline snapshot fallback (for task status synchronization). */
+  bookshelfLive: async () => {
+    const list = await request<BookshelfItem[]>('/api/bookshelf')
+    saveShelfSnapshot(list)
+    return list
+  },
   addToBookshelf: (book: BookshelfWrite) => request<BookshelfItem>('/api/bookshelf', { method: 'POST', body: JSON.stringify(book) }),
   removeFromBookshelf: (sourceId: string, bookUrl: string) => request<void>(`/api/bookshelf?sourceId=${encodeURIComponent(sourceId)}&bookUrl=${encodeURIComponent(bookUrl)}`, { method: 'DELETE' }),
   startBookshelfExport: (data: BookshelfExportRequest) =>
@@ -1211,6 +1217,16 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ sourceId, bookUrl, chapterConcurrency }),
     }),
+  pauseBookCache: (sourceId: string, bookUrl: string) =>
+    request<{ status: string }>(
+      `/api/bookshelf/cache/pause?sourceId=${encodeURIComponent(sourceId)}&bookUrl=${encodeURIComponent(bookUrl)}`,
+      { method: 'POST' },
+    ),
+  retryBookCache: (sourceId: string, bookUrl: string) =>
+    request<{ status: string }>(
+      `/api/bookshelf/cache/retry?sourceId=${encodeURIComponent(sourceId)}&bookUrl=${encodeURIComponent(bookUrl)}`,
+      { method: 'POST' },
+    ),
   ignoreFailedEmptyChapter: (sourceId: string, bookUrl: string) =>
     request<{ status: string; title: string }>(
       `/api/bookshelf/cache/ignore-failed-empty?sourceId=${encodeURIComponent(sourceId)}&bookUrl=${encodeURIComponent(bookUrl)}`,

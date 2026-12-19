@@ -1,5 +1,6 @@
 export type AppPage = 'library' | 'explore' | 'rss' | 'shelf' | 'settings' | 'reader'
 export type SettingsTab = 'sources' | 'rss' | 'devices'
+export type DeviceTaskTab = 'devices' | 'cache' | 'sync' | 'publish'
 
 const PAGE_PATHS: Record<AppPage, string> = {
   library: '/',
@@ -46,10 +47,22 @@ export function settingsTabFromLocation(pathname: string, search = '', hash = ''
   return 'sources'
 }
 
+export function deviceTaskTabFromLocation(search = ''): DeviceTaskTab {
+  const section = new URLSearchParams(search).get('section')
+  if (section === 'cache' || section === 'sync' || section === 'publish' || section === 'devices') {
+    return section
+  }
+  return 'devices'
+}
+
 export function pathForPage(page: AppPage): string {
   return PAGE_PATHS[page]
 }
 
-export function pathForSettingsTab(tab: SettingsTab): string {
-  return `${PAGE_PATHS.settings}?tab=${encodeURIComponent(tab)}`
+export function pathForSettingsTab(tab: SettingsTab, section?: DeviceTaskTab): string {
+  const params = new URLSearchParams({ tab })
+  if (tab === 'devices' && section && section !== 'devices') {
+    params.set('section', section)
+  }
+  return `${PAGE_PATHS.settings}?${params.toString()}`
 }

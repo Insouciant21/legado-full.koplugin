@@ -4,6 +4,7 @@ import {
   type BookshelfRefreshStatus,
   type KindleAutoPublishStatus,
 } from './api'
+import type { DeviceTaskTab } from './appRoutes'
 import { Icon } from './icons'
 import { useKindleAutoStatus } from './kindleRealtimeStore'
 import { M3Button, M3Tag, type M3TagTone } from './ui/m3'
@@ -13,7 +14,7 @@ type AutomationCenterProps = {
   refreshStatus: BookshelfRefreshStatus | null
   caching: boolean
   onOpenBook: (item: BookshelfItem) => void
-  onOpenTasks: () => void
+  onOpenTasks: (section?: DeviceTaskTab) => void
 }
 
 function autoStatusLabel(status: KindleAutoPublishStatus | null): { text: string; tone: M3TagTone } | null {
@@ -43,6 +44,11 @@ export function AutomationCenter({
   const autoStatus = useKindleAutoStatus()
 
   const cacheTasks = useMemo(() => items.filter(item => item.cacheState === 'pending' || item.cacheState === 'caching'), [items])
+  const cacheIssueItems = useMemo(
+    () => items.filter(item => item.cacheState === 'failed' || item.cacheState === 'paused'),
+    [items],
+  )
+  const hasCacheListItems = cacheTasks.length > 0 || cacheIssueItems.length > 0
   const problemItems = useMemo(
     () => items.filter(item => item.cacheState === 'failed' || item.cacheState === 'paused' || item.updateError),
     [items],
@@ -67,7 +73,7 @@ export function AutomationCenter({
               size="xs"
               variant="tonal"
               icon={<Icon name="cloudDownload" size={14} />}
-              onClick={() => onOpenBook(cacheTasks[0])}
+              onClick={() => onOpenTasks('cache')}
             >
               缓存中 {cacheTasks.length} 本 · {cacheTasks[0].name} ({cacheTasks[0].cachedChapters}/{cacheTasks[0].totalChapters || '?'})
             </M3Button>
@@ -80,14 +86,14 @@ export function AutomationCenter({
           {kindleBadge && <M3Tag tone={kindleBadge.tone}>{kindleBadge.text}</M3Tag>}
         </div>
 
-        {kindleBadge && (
+        {(hasCacheListItems || kindleBadge) && (
           <M3Button
             size="xs"
             variant="text"
             endIcon={<Icon name="arrowRight" size={14} />}
-            onClick={onOpenTasks}
+            onClick={() => onOpenTasks(hasCacheListItems ? 'cache' : 'publish')}
           >
-            设备与任务
+            {hasCacheListItems ? '任务列表' : '设备与任务'}
           </M3Button>
         )}
       </div>

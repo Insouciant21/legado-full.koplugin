@@ -16,8 +16,9 @@ export interface AppHeaderProps {
   page: AppPage
   settings: ReaderSettings
   searching?: boolean
-  taskCount?: number
-  onTaskCountChange?: (count: number) => void
+  shelfTaskCount?: number
+  settingsTaskCount?: number
+  onSettingsTaskCountChange?: (count: number) => void
   onSettingsChange: (next: ReaderSettings) => void
   onNavigate: (page: AppPage) => void
   onOpenConfigImport: () => void
@@ -43,8 +44,9 @@ export function AppHeader({
   page,
   settings,
   searching,
-  taskCount = 0,
-  onTaskCountChange,
+  shelfTaskCount = 0,
+  settingsTaskCount = 0,
+  onSettingsTaskCountChange,
   onSettingsChange,
   onNavigate,
   onOpenConfigImport,
@@ -79,16 +81,15 @@ export function AppHeader({
     }
   }, [page])
 
-  const devicesAutoStatus = useKindleAutoStatus(page === 'settings')
+  const devicesAutoStatus = useKindleAutoStatus(true)
 
   useEffect(() => {
-    if (page !== 'settings') return
     const publishActive = devicesAutoStatus &&
       ['caching', 'waiting', 'publishing', 'blocked', 'failed'].includes(devicesAutoStatus.state)
       ? 1
       : 0
-    onTaskCountChange?.(publishActive)
-  }, [devicesAutoStatus, onTaskCountChange, page])
+    onSettingsTaskCountChange?.(publishActive)
+  }, [devicesAutoStatus, onSettingsTaskCountChange])
 
   const handleLogout = () => {
     if (window.confirm(t('header.logoutConfirm'))) {
@@ -113,8 +114,11 @@ export function AppHeader({
     if (id === 'library' && searching) {
       return <mdui-badge slot="badge" variant="small" />
     }
-    if ((id === 'shelf' || id === 'settings') && taskCount > 0) {
-      return <mdui-badge slot="badge">{taskCount > 99 ? '99+' : taskCount}</mdui-badge>
+    if (id === 'shelf' && shelfTaskCount > 0) {
+      return <mdui-badge slot="badge">{shelfTaskCount > 99 ? '99+' : shelfTaskCount}</mdui-badge>
+    }
+    if (id === 'settings' && settingsTaskCount > 0) {
+      return <mdui-badge slot="badge">{settingsTaskCount > 99 ? '99+' : settingsTaskCount}</mdui-badge>
     }
     return null
   }

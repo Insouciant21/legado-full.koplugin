@@ -1,14 +1,16 @@
-import { lazy, Suspense, useEffect, useRef, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import '../ui/mduiBoot'
 import { api, BookDetails, BookshelfItem, Chapter, setCsrfToken, SourceSummary } from '../api'
 import { AppHeader } from '../AppHeader'
 import {
+  deviceTaskTabFromLocation,
   pageFromPath,
   pathForPage,
   pathForSettingsTab,
   settingsTabFromLocation,
   type AppPage,
+  type DeviceTaskTab,
   type SettingsTab,
 } from '../appRoutes'
 import { ConfigImportModal } from '../ConfigImportModal'
@@ -46,6 +48,22 @@ const PAGE_TITLES: Record<Page, string> = {
   reader: '阅读正文 · 阅读',
 }
 
+function countShelfTasks(items: BookshelfItem[], refreshRunning: boolean): number {
+  let count = refreshRunning ? 1 : 0
+  for (const item of items) {
+    if (
+      item.cacheState === 'pending' ||
+      item.cacheState === 'caching' ||
+      item.cacheState === 'failed' ||
+      item.cacheState === 'paused' ||
+      item.updateError
+    ) {
+      count += 1
+    }
+  }
+  return count
+}
+
 export default function App() {
   const { t } = useTranslation()
   const [ready, setReady] = useState(false)
@@ -55,11 +73,17 @@ export default function App() {
   const [settingsTab, setSettingsTab] = useState<SettingsTab>(() =>
     settingsTabFromLocation(location.pathname, location.search, location.hash),
   )
+  const [deviceTaskTab, setDeviceTaskTab] = useState<DeviceTaskTab>(() =>
+    deviceTaskTabFromLocation(location.search),
+  )
   const [selectedRssSourceId, setSelectedRssSourceId] = useState<string | null>(null)
   const [readerReturnPage, setReaderReturnPage] = useState<Page>('shelf')
   const [configImportOpen, setConfigImportOpen] = useState(false)
   const [dataRefreshVersion, setDataRefreshVersion] = useState(0)
-  const [backgroundTaskCount, setBackgroundTaskCount] = useState(0)
+  const [shelfTaskCount, setShelfTaskCount] = useState(0)
+  const [settingsTaskCount, setSettingsTaskCount] = useState(0)
+  const shelfItemsRef = useRef<BookshelfItem[]>([])
+  const shelfRefreshRunningRef = useRef(false)
   const [sources, setSources] = useState<SourceSummary[]>([])
   const [selected, setSelected] = useState<SourceSummary | null>(null)
   const [reader, setReader] = useState<{ book: OpenBook; index: number } | null>(() => {
@@ -71,6 +95,30 @@ export default function App() {
   })
   const search = useSearchStore()
   const authCheckSeqRef = useRef(0)
+
+  const syncShelfTaskCount = useCallback(() => {
+    setShelfTaskCount(countShelfTasks(shelfItemsRef.current, shelfRefreshRunningRef.current))
+  }, [])
+
+  const handleShelfItemsChange = useCallback((nextItems: BookshelfItem[]) => {
+    shelfItemsRef.current = nextItems
+    syncShelfTaskCount()
+  }, [syncShelfTaskCount])
+
+  const handleShelfRefreshRunningChange = useCallback((running: boolean) => {
+    shelfRefreshRunningRef.current = running
+    syncShelfTaskCount()
+  }, [syncShelfTaskCount])
+
+  const clearSessionState = useCallback(() => {
+    authCheckSeqRef.current += 1
+    shelfItemsRef.current = []
+    shelfRefreshRunningRef.current = false
+    setShelfTaskCount(0)
+    setSettingsTaskCount(0)
+    setCsrfToken(null)
+    setAuthenticated(false)
+  }, [])
 
   useEffect(() => {
     saveReaderSettings(settings)
@@ -126,24 +174,24 @@ export default function App() {
               event.kind === 'forbidden' ? 'fallback_only' : 'realtime',
             )
           } else {
-            setAuthenticated(false)
-            setCsrfToken(null)
+            clearSessionState()
           }
         })
         .catch(() => {
           if (seq !== authCheckSeqRef.current) return
-          setAuthenticated(false)
-          setCsrfToken(null)
+          clearSessionState()
         })
     })
-  }, [])
+  }, [clearSessionState])
 
   useEffect(() => {
     const initial = pageFromPath(location.pathname, location.hash)
     if (initial === 'settings') {
       const nextTab = settingsTabFromLocation(location.pathname, location.search, location.hash)
+      const nextDeviceTab = deviceTaskTabFromLocation(location.search)
       setSettingsTab(nextTab)
-      const targetUrl = pathForSettingsTab(nextTab)
+      setDeviceTaskTab(nextDeviceTab)
+      const targetUrl = pathForSettingsTab(nextTab, nextTab === 'devices' ? nextDeviceTab : undefined)
       if (`${location.pathname}${location.search}` !== targetUrl || location.hash) {
         history.replaceState(null, '', targetUrl)
       }
@@ -159,9 +207,12 @@ export default function App() {
       setPage(routed)
       if (routed === 'settings') {
         const nextTab = settingsTabFromLocation(location.pathname, location.search, location.hash)
+        const nextDeviceTab = deviceTaskTabFromLocation(location.search)
         setSettingsTab(nextTab)
+        setDeviceTaskTab(nextDeviceTab)
+        const targetUrl = pathForSettingsTab(nextTab, nextTab === 'devices' ? nextDeviceTab : undefined)
         if (location.hash || location.pathname !== pathForPage('settings')) {
-          history.replaceState(null, '', pathForSettingsTab(nextTab))
+          history.replaceState(null, '', targetUrl)
         }
       } else if (location.hash) {
         history.replaceState(null, '', `${pathForPage(routed)}${location.search}`)
@@ -180,10 +231,6 @@ export default function App() {
   }, [page])
 
   useEffect(() => {
-    if (page !== 'shelf' && page !== 'settings') setBackgroundTaskCount(0)
-  }, [page])
-
-  useEffect(() => {
     if (page !== 'reader' || reader) return
     const path = pathForPage('shelf')
     history.replaceState(null, '', path)
@@ -192,16 +239,20 @@ export default function App() {
 
   const navigate = (next: Page) => {
     if (next === 'reader' && !reader) return
-    const target = next === 'settings' ? pathForSettingsTab(settingsTab) : pathForPage(next)
+    const target = next === 'settings'
+      ? pathForSettingsTab(settingsTab, settingsTab === 'devices' ? deviceTaskTab : undefined)
+      : pathForPage(next)
     if (`${location.pathname}${location.search}` !== target) history.pushState(null, '', target)
     setPage(next)
     window.scrollTo({ top: 0, behavior: 'instant' })
   }
 
-  const navigateSettings = (tab: SettingsTab, rssSourceId?: string) => {
+  const navigateSettings = (tab: SettingsTab, rssSourceId?: string, section?: DeviceTaskTab) => {
     setSettingsTab(tab)
     if (rssSourceId !== undefined) setSelectedRssSourceId(rssSourceId)
-    const target = pathForSettingsTab(tab)
+    const nextSection = tab === 'devices' ? (section ?? 'devices') : undefined
+    if (tab === 'devices') setDeviceTaskTab(nextSection ?? 'devices')
+    const target = pathForSettingsTab(tab, nextSection)
     if (`${location.pathname}${location.search}` !== target) history.pushState(null, '', target)
     setPage('settings')
     window.scrollTo({ top: 0, behavior: 'instant' })
@@ -209,7 +260,13 @@ export default function App() {
 
   const changeSettingsTab = (tab: SettingsTab) => {
     setSettingsTab(tab)
-    const target = pathForSettingsTab(tab)
+    const target = pathForSettingsTab(tab, tab === 'devices' ? deviceTaskTab : undefined)
+    if (`${location.pathname}${location.search}` !== target) history.replaceState(null, '', target)
+  }
+
+  const changeDeviceTaskTab = (section: DeviceTaskTab) => {
+    setDeviceTaskTab(section)
+    const target = pathForSettingsTab('devices', section)
     if (`${location.pathname}${location.search}` !== target) history.replaceState(null, '', target)
   }
 
@@ -315,9 +372,7 @@ export default function App() {
     try {
       await api.logout()
     } finally {
-      authCheckSeqRef.current += 1
-      setCsrfToken(null)
-      setAuthenticated(false)
+      clearSessionState()
     }
   }
 
@@ -365,8 +420,9 @@ export default function App() {
             page={page}
             settings={settings}
             searching={search.loading}
-            taskCount={backgroundTaskCount}
-            onTaskCountChange={setBackgroundTaskCount}
+            shelfTaskCount={shelfTaskCount}
+            settingsTaskCount={settingsTaskCount}
+            onSettingsTaskCountChange={setSettingsTaskCount}
             onSettingsChange={setSettings}
             onNavigate={navigate}
             onOpenConfigImport={() => setConfigImportOpen(true)}
@@ -380,12 +436,16 @@ export default function App() {
                     theme={settings.theme}
                     tab={settingsTab}
                     onTabChange={changeSettingsTab}
+                    deviceTab={deviceTaskTab}
+                    onDeviceTabChange={changeDeviceTaskTab}
+                    onOpenShelf={() => navigate('shelf')}
+                    onShelfItemsChange={handleShelfItemsChange}
                     selectedSource={selected}
                     onSelectSource={setSelected}
                     onSourcesChange={setSources}
                     selectedRssSourceId={selectedRssSourceId}
                     onSelectRssSourceId={setSelectedRssSourceId}
-                    taskCount={backgroundTaskCount}
+                    taskCount={settingsTaskCount}
                   />
                 ) : page === 'rss' ? (
                   <RssPage
@@ -416,8 +476,9 @@ export default function App() {
                     theme={settings.theme}
                     sources={sources}
                     onOpenBook={item => void openShelfItem(item)}
-                    onOpenTasks={() => navigateSettings('devices')}
-                    onTaskCountChange={setBackgroundTaskCount}
+                    onOpenTasks={section => navigateSettings('devices', undefined, section)}
+                    onShelfItemsChange={handleShelfItemsChange}
+                    onRefreshRunningChange={handleShelfRefreshRunningChange}
                   />
                 ) : (
                   <LibraryPage
