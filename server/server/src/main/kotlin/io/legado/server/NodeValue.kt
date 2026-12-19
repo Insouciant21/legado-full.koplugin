@@ -247,50 +247,49 @@ internal class NodeValue private constructor(
                     firstCombinationSeparator(rawBeforeJs, setOf("&&", "||", "%%")) == null
                 ) {
                     val renderedPre = renderTemplate(rawBeforeJs, jsSandbox, rawBody, baseUrl, variables)
-                    if (!isRuleExpression(renderedPre.trim())) {
-                        val jsRest = trimmedRule.substring(rawJsStart)
-                        val renderedJsRest = if (jsRest.contains("{{") && jsRest.contains("}}")) {
-                            renderTemplate(jsRest, jsSandbox, rawBody, baseUrl, variables)
-                        } else {
-                            jsRest
-                        }
-                        val jsChain = splitJavaScriptChain(renderedJsRest)
-                        if (jsChain != null) {
-                            val preValue = applyRenderedTemplate(renderedPre, rawBody)
-                            val evaluated = evaluateJavaScriptChainWithInput(
-                                jsChain,
-                                preValue,
-                                jsSandbox,
-                                rawBody,
-                                baseUrl,
-                            )
-                                ?: if (jsSandbox?.lastError != null) {
-                                    throw JsExecutionException("JS 规则执行失败：${jsSandbox.lastError}")
-                                } else {
-                                    return null
-                                }
-                            if (jsChain.postRule.isNullOrBlank()) return evaluated.takeIf { it.isNotBlank() }
-                            return document(evaluated, sourceValue).evaluate(
-                                jsChain.postRule,
-                                jsSandbox,
-                                evaluated,
-                                baseUrl,
-                                variables,
-                                urlExtractionMode,
-                            )
-                        }
+                    val jsRest = trimmedRule.substring(rawJsStart)
+                    val renderedJsRest = if (jsRest.contains("{{") && jsRest.contains("}}")) {
+                        renderTemplate(jsRest, jsSandbox, rawBody, baseUrl, variables)
+                    } else {
+                        jsRest
+                    }
+                    val jsChain = splitJavaScriptChain(renderedJsRest)
+                    if (jsChain != null) {
+                        val preValue = applyRenderedTemplate(renderedPre, rawBody)
+                        val evaluated = evaluateJavaScriptChainWithInput(
+                            jsChain,
+                            preValue,
+                            jsSandbox,
+                            rawBody,
+                            baseUrl,
+                        )
+                            ?: if (jsSandbox?.lastError != null) {
+                                throw JsExecutionException("JS 规则执行失败：${jsSandbox.lastError}")
+                            } else {
+                                return null
+                            }
+                        if (jsChain.postRule.isNullOrBlank()) return evaluated.takeIf { it.isNotBlank() }
+                        return document(evaluated, sourceValue).evaluate(
+                            jsChain.postRule,
+                            jsSandbox,
+                            evaluated,
+                            baseUrl,
+                            variables,
+                            urlExtractionMode,
+                        )
                     }
                 }
             }
             val isLiteralTemplate = isLiteralTemplateRule(trimmedRule)
             val rendered = renderTemplate(trimmedRule, jsSandbox, rawBody, baseUrl, variables)
-            val hasTopLevelJsOrCombo = findJsSegmentStartOutsideTemplates(trimmedRule) >= 0 ||
+            val hasTopLevelJsOrCombo = rawJsStart >= 0 ||
                 firstCombinationSeparator(trimmedRule, setOf("&&", "||", "%%")) != null
-            val shouldReturnLiteral = (!hasTopLevelJsOrCombo && isLiteralTemplate) ||
-                (json != null && findJsSegmentStartOutsideTemplates(trimmedRule) < 0)
-            if (shouldReturnLiteral && !isRuleExpression(rendered.trim())) {
+            if (!hasTopLevelJsOrCombo && isLiteralTemplate) {
+                return applyRenderedTemplate(rendered, rawBody).takeIf { it.isNotBlank() }
+            }
+            if (json != null && rawJsStart < 0) {
                 val base = rendered.substringBefore("##")
-                if (!isRuleExpression(base.trim())) {
+                if (isLiteralTemplate || (!isRuleExpression(rendered.trim()) && !isRuleExpression(base.trim()))) {
                     return applyRenderedTemplate(rendered, rawBody).takeIf { it.isNotBlank() }
                 }
             }
