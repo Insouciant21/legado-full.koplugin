@@ -85,7 +85,7 @@ export function AppHeader({
 
   useEffect(() => {
     const publishActive = devicesAutoStatus &&
-      ['caching', 'waiting', 'publishing', 'blocked', 'failed'].includes(devicesAutoStatus.state)
+      ['waiting', 'publishing', 'failed'].includes(devicesAutoStatus.state)
       ? 1
       : 0
     onSettingsTaskCountChange?.(publishActive)
