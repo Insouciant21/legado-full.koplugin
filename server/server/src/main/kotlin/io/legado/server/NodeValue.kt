@@ -243,9 +243,7 @@ internal class NodeValue private constructor(
             val rawJsStart = findJsSegmentStartOutsideTemplates(trimmedRule)
             if (rawJsStart > 0) {
                 val rawBeforeJs = trimmedRule.substring(0, rawJsStart)
-                if (isLiteralTemplateRule(rawBeforeJs) &&
-                    firstCombinationSeparator(rawBeforeJs, setOf("&&", "||", "%%")) == null
-                ) {
+                if (isLiteralTemplateRule(rawBeforeJs)) {
                     val renderedPre = renderTemplate(rawBeforeJs, jsSandbox, rawBody, baseUrl, variables)
                     val jsRest = trimmedRule.substring(rawJsStart)
                     val renderedJsRest = if (jsRest.contains("{{") && jsRest.contains("}}")) {
@@ -282,14 +280,12 @@ internal class NodeValue private constructor(
             }
             val isLiteralTemplate = isLiteralTemplateRule(trimmedRule)
             val rendered = renderTemplate(trimmedRule, jsSandbox, rawBody, baseUrl, variables)
-            val hasTopLevelJsOrCombo = rawJsStart >= 0 ||
-                firstCombinationSeparator(trimmedRule, setOf("&&", "||", "%%")) != null
-            if (!hasTopLevelJsOrCombo && isLiteralTemplate) {
+            if (rawJsStart < 0 && isLiteralTemplate) {
                 return applyRenderedTemplate(rendered, rawBody).takeIf { it.isNotBlank() }
             }
-            if (json != null && rawJsStart < 0) {
+            if (json != null && rawJsStart < 0 && !isRuleExpression(rendered.trim())) {
                 val base = rendered.substringBefore("##")
-                if (isLiteralTemplate || (!isRuleExpression(rendered.trim()) && !isRuleExpression(base.trim()))) {
+                if (!isRuleExpression(base.trim())) {
                     return applyRenderedTemplate(rendered, rawBody).takeIf { it.isNotBlank() }
                 }
             }
@@ -480,34 +476,39 @@ internal class NodeValue private constructor(
         matches(Regex("[A-Za-z_$][A-Za-z0-9_$.\\-]*(?:\\[(?:\\*|-?\\d+)\\](?:\\.[A-Za-z_$][A-Za-z0-9_$.\\-]*)*)"))
 
     private fun splitJavaScriptChain(rule: String): JavaScriptChain? {
-        var trimmed = rule.trim()
-        if (trimmed.startsWith("@js:") || trimmed.startsWith("js:")) {
-            val (jsCode, regexRule) = splitRegexSuffix(
-                trimmed.removePrefix("@js:").removePrefix("js:"),
-            )
+        val trimmed = rule.trim()
+        if (trimmed.startsWith("@js:", ignoreCase = true) || trimmed.startsWith("js:", ignoreCase = true)) {
+            val prefixLength = if (trimmed.startsWith("@js:", ignoreCase = true)) 4 else 3
+            val (jsCode, regexRule) = splitRegexSuffix(trimmed.substring(prefixLength))
             if (jsCode.isBlank()) return null
             return JavaScriptChain("", jsCode, "", regexRule)
         }
-        if (trimmed.contains("<js>") && trimmed.contains("</js>")) {
-            val preRule = trimmed.substringBefore("<js>").trim()
-            val (jsCode, inlineRegexRule) = splitRegexSuffix(
-                trimmed.substringAfter("<js>").substringBefore("</js>"),
-            )
-            var postRule = trimmed.substringAfter("</js>").trim()
-            var regexRule = inlineRegexRule
-            if (postRule.startsWith("##")) {
-                regexRule = postRule
-                postRule = ""
+        val jsOpen = trimmed.indexOf("<js>", ignoreCase = true)
+        if (jsOpen >= 0) {
+            val jsClose = trimmed.indexOf("</js>", jsOpen + 4, ignoreCase = true)
+            if (jsClose >= 0) {
+                val preRule = trimmed.substring(0, jsOpen).trim()
+                val (jsCode, inlineRegexRule) = splitRegexSuffix(trimmed.substring(jsOpen + 4, jsClose))
+                var postRule = trimmed.substring(jsClose + 5).trim()
+                var regexRule = inlineRegexRule
+                if (postRule.startsWith("##")) {
+                    regexRule = postRule
+                    postRule = ""
+                }
+                return JavaScriptChain(preRule, jsCode, postRule, regexRule)
             }
-            return JavaScriptChain(preRule, jsCode, postRule, regexRule)
         }
 
         val index = findJsPostProcessor(trimmed)
         if (index <= 0) return null
         val preRule = trimmed.substring(0, index).trim()
-        val (jsCode, regexRule) = splitRegexSuffix(
-            trimmed.substring(index).removePrefix("@js:").removePrefix("js:"),
-        )
+        val tail = trimmed.substring(index)
+        val prefixLength = when {
+            tail.startsWith("@js:", ignoreCase = true) -> 4
+            tail.startsWith("js:", ignoreCase = true) -> 3
+            else -> 0
+        }
+        val (jsCode, regexRule) = splitRegexSuffix(tail.substring(prefixLength))
         if (jsCode.isBlank()) return null
         return JavaScriptChain(preRule, jsCode, "", regexRule)
     }
@@ -845,7 +846,7 @@ internal class NodeValue private constructor(
 
     private fun isRuleExpression(rule: String): Boolean = rule.startsWith("@") ||
         rule.startsWith("$.") || rule.startsWith("$[") || rule.startsWith("//") ||
-        rule.contains("<js>") || rule.startsWith("js:", ignoreCase = true)
+        rule.contains("<js>", ignoreCase = true) || rule.startsWith("js:", ignoreCase = true)
 
     /**
      * Android `SourceRule.init` lines 643-647: when a non-JS rule contains `{{...}}`
@@ -926,6 +927,7 @@ internal class NodeValue private constructor(
             SelectorMode.XPATH -> extractXPath(selector)
             SelectorMode.REGEX -> extractRegexFirst(selector, rawValue(rawBody))
             SelectorMode.DEFAULT -> when {
+                selector.isBlank() && base.trimStart().startsWith("@css:", ignoreCase = true) && html != null -> html.data()
                 json != null && !isExplicitSelectorMode(base) &&
                     (selector.startsWith("http://", ignoreCase = true) ||
                         selector.startsWith("https://", ignoreCase = true) ||
@@ -949,6 +951,9 @@ internal class NodeValue private constructor(
         val (mode, selector) = selectorMode(base, json != null)
         if (isEmptyRegexRule(base, selector, clean)) {
             return applyRegexReplace(rawContentForRegex(rawBody), clean).split("\n")
+        }
+        if (selector.isBlank() && base.trimStart().startsWith("@css:", ignoreCase = true) && html != null) {
+            return listOf(applyRegexReplace(html.data(), clean))
         }
         val combined = combinationList(selector) { part ->
             when (mode) {
@@ -1486,7 +1491,7 @@ internal class NodeValue private constructor(
                 char == '\'' || char == '"' -> { quote = char; index++ }
                 rule.startsWith("<js>", index, ignoreCase = true) &&
                     rule.indexOf("</js>", index + 4, ignoreCase = true) >= 0 -> return index
-                char == '@' && rule.startsWith("@js:", index) -> return index
+                char == '@' && rule.startsWith("@js:", index, ignoreCase = true) -> return index
                 else -> index++
             }
         }
@@ -1510,8 +1515,9 @@ internal class NodeValue private constructor(
             }
             when {
                 char == '\'' || char == '"' -> quote = char
-                char == '@' && rule.startsWith("@js:", index) -> return index
-                char == 'j' && rule.startsWith("js:", index) && index > 0 && rule[index - 1] == '@' -> return index - 1
+                char == '@' && rule.startsWith("@js:", index, ignoreCase = true) -> return index
+                (char == 'j' || char == 'J') && rule.startsWith("js:", index, ignoreCase = true) &&
+                    index > 0 && rule[index - 1] == '@' -> return index - 1
             }
             index++
         }
@@ -1575,8 +1581,8 @@ internal class NodeValue private constructor(
     }
 
     private fun rawContentForRegex(rawBody: String?): String = when {
-        json != null -> unwrapJsonValue(json) ?: json.toString()
         jsValue is String -> jsValue
+        json != null -> unwrapJsonValue(json) ?: json.toString()
         html is org.jsoup.nodes.Document && rawBody != null -> rawBody
         html != null -> html.outerHtml()
         else -> rawBody ?: ""
