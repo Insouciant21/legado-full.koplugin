@@ -355,11 +355,12 @@ function BookDetailModal({
         open
         onClose={handleClose}
         size="xl"
+        className="m3-book-detail"
         closeOnEsc={!childDialogOpen}
         closeOnOverlayClick={!childDialogOpen}
         headline={
           <div className="m3-between">
-            <span className="m3-truncate">{book.details.name}</span>
+            <span className="m3-clamp-2" title={book.details.name}>{book.details.name}</span>
             <div className="m3-row" style={{ flexShrink: 0 }}>
               {canLogin && (
                 <M3Button size="xs" variant="text" disabled={loading} icon={<Icon name="key" size={14} />} onClick={() => setLoginOpen(true)}>
@@ -374,11 +375,11 @@ function BookDetailModal({
         }
       >
         <div className="m3-stack" style={{ gap: 16 }}>
-          <div className="m3-row" style={{ alignItems: 'flex-start', gap: 16 }}>
+          <div className="m3-row-wrap" style={{ alignItems: 'flex-start', gap: 16 }}>
             <div style={{ width: 88 }} className="legado-cover-frame">
               <BookCover coverUrl={book.details.coverUrl} name={book.details.name} />
             </div>
-            <div className="m3-stack" style={{ flex: 1, gap: 8 }}>
+            <div className="m3-stack" style={{ flex: '1 1 144px', gap: 8 }}>
               <span className="m3-body-sm m3-muted">
                 {book.details.author || t('common.unknownAuthor', '未知作者')}
               </span>

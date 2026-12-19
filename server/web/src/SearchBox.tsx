@@ -86,7 +86,8 @@ export function SearchBox({ keyword, loading, onChange, onSubmit, onStop }: Sear
         </M3Button>
       ) : (
         <M3Button
-          type="submit"
+          type="button"
+          onClick={() => inputRef.current?.form?.requestSubmit()}
           size="sm"
           variant="filled"
           disabled={!canSubmit}
