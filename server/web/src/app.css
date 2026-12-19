@@ -984,7 +984,7 @@ mark.legado-highlight {
 /* Sources Master-Detail Responsive Layout */
 .m3-sources-layout {
   display: grid;
-  grid-template-columns: 1fr;
+  grid-template-columns: minmax(0, 1fr);
   gap: 16px;
   align-items: start;
 }
@@ -1358,6 +1358,32 @@ mark.legado-highlight {
 /* Settings Hub & RSS Workspace */
 .m3-settings-header-card {
   padding: 14px 16px;
+}
+
+@media (max-width: 839px) {
+  .m3-settings-header-card mdui-segmented-button-group {
+    width: 100%;
+    min-width: 0;
+  }
+
+  .m3-settings-header-card mdui-segmented-button {
+    flex: 1 1 0;
+  }
+
+  .m3-settings-header-card mdui-segmented-button::part(button) {
+    padding-inline: 4px;
+  }
+}
+
+@media (max-width: 419px) {
+  .m3-settings-header-card mdui-segmented-button::part(icon),
+  .m3-settings-header-card mdui-segmented-button::part(selected-icon) {
+    display: none;
+  }
+
+  .m3-settings-header-card mdui-segmented-button::part(label) {
+    padding-inline: 0;
+  }
 }
 
 .m3-rss-row-active {
