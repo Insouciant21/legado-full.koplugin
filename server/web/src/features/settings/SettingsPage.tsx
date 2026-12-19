@@ -1,5 +1,5 @@
 import { lazy, Suspense } from 'react'
-import type { SettingsTab } from '../../appRoutes'
+import type { DeviceTaskTab, SettingsTab } from '../../appRoutes'
 import type { SourceSummary } from '../../api'
 import type { ReaderTheme } from '../../readerSettings'
 import { Icon } from '../../icons'
@@ -13,6 +13,9 @@ type Props = {
   theme: ReaderTheme
   tab: SettingsTab
   onTabChange: (tab: SettingsTab) => void
+  deviceTab?: DeviceTaskTab
+  onDeviceTabChange?: (tab: DeviceTaskTab) => void
+  onOpenShelf?: () => void
   selectedSource: SourceSummary | null
   onSelectSource: (source: SourceSummary | null) => void
   onSourcesChange: (sources: SourceSummary[]) => void
@@ -25,6 +28,9 @@ export default function SettingsPage({
   theme,
   tab,
   onTabChange,
+  deviceTab,
+  onDeviceTabChange,
+  onOpenShelf,
   selectedSource,
   onSelectSource,
   onSourcesChange,
@@ -52,7 +58,7 @@ export default function SettingsPage({
               <span className="m3-body-xs m3-muted">集中管理书源、订阅源与 Kindle 设备任务</span>
             </div>
             {taskCount > 0 && (
-              <M3Tag tone="primary">后台任务 {taskCount}</M3Tag>
+              <M3Tag tone="primary">设备任务 {taskCount}</M3Tag>
             )}
           </div>
           <M3Segmented<SettingsTab>
@@ -81,7 +87,12 @@ export default function SettingsPage({
             onSelectId={onSelectRssSourceId}
           />
         ) : (
-          <DevicesPage theme={theme} />
+          <DevicesPage
+            theme={theme}
+            tab={deviceTab}
+            onTabChange={onDeviceTabChange}
+            onOpenShelf={onOpenShelf}
+          />
         )}
       </Suspense>
     </div>

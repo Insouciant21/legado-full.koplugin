@@ -13,6 +13,7 @@ import {
 import { AutomationCenter } from '../../AutomationCenter'
 import { BookCover } from '../../BookCover'
 import { BookExportModal } from '../../BookExportModal'
+import type { DeviceTaskTab } from '../../appRoutes'
 import { Icon } from '../../icons'
 import { parseBookVariables } from '../../lib/bookVariables'
 import { isLocalBook } from '../../localBook'
@@ -118,7 +119,7 @@ function formatRelativeTime(timestampMs?: number): string {
 
 export default function ShelfPage({ onOpenBook, onOpenTasks, onTaskCountChange, sources, theme }: {
   onOpenBook: (item: BookshelfItem) => void
-  onOpenTasks: () => void
+  onOpenTasks: (section?: DeviceTaskTab) => void
   onTaskCountChange: (count: number) => void
   sources: SourceSummary[]
   theme: ReaderTheme

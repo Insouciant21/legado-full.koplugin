@@ -1211,6 +1211,16 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ sourceId, bookUrl, chapterConcurrency }),
     }),
+  pauseBookCache: (sourceId: string, bookUrl: string) =>
+    request<{ status: string }>(
+      `/api/bookshelf/cache/pause?sourceId=${encodeURIComponent(sourceId)}&bookUrl=${encodeURIComponent(bookUrl)}`,
+      { method: 'POST' },
+    ),
+  retryBookCache: (sourceId: string, bookUrl: string) =>
+    request<{ status: string }>(
+      `/api/bookshelf/cache/retry?sourceId=${encodeURIComponent(sourceId)}&bookUrl=${encodeURIComponent(bookUrl)}`,
+      { method: 'POST' },
+    ),
   ignoreFailedEmptyChapter: (sourceId: string, bookUrl: string) =>
     request<{ status: string; title: string }>(
       `/api/bookshelf/cache/ignore-failed-empty?sourceId=${encodeURIComponent(sourceId)}&bookUrl=${encodeURIComponent(bookUrl)}`,
