@@ -34,9 +34,9 @@ export const APP_THEMES: ReadonlyArray<{ id: ReaderSettings['theme']; name: stri
 
 const APP_NAVIGATION = [
   { id: 'library', icon: 'search', labelKey: 'header.findBooks', fallback: '找书' },
-  { id: 'explore', icon: 'compass', labelKey: 'header.explore', fallback: '发现' },
-  { id: 'rss', icon: 'rss', labelKey: 'header.rss', fallback: '订阅' },
   { id: 'shelf', icon: 'library', labelKey: 'header.myReading', fallback: '书架' },
+  { id: 'rss', icon: 'rss', labelKey: 'header.rss', fallback: '订阅' },
+  { id: 'explore', icon: 'compass', labelKey: 'header.explore', fallback: '发现' },
   { id: 'settings', icon: 'settings', labelKey: 'header.settings', fallback: '设置' },
 ] as const
 
