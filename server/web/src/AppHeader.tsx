@@ -81,16 +81,15 @@ export function AppHeader({
     }
   }, [page])
 
-  const devicesAutoStatus = useKindleAutoStatus(page === 'settings')
+  const devicesAutoStatus = useKindleAutoStatus(true)
 
   useEffect(() => {
-    if (page !== 'settings') return
     const publishActive = devicesAutoStatus &&
       ['caching', 'waiting', 'publishing', 'blocked', 'failed'].includes(devicesAutoStatus.state)
       ? 1
       : 0
     onSettingsTaskCountChange?.(publishActive)
-  }, [devicesAutoStatus, onSettingsTaskCountChange, page])
+  }, [devicesAutoStatus, onSettingsTaskCountChange])
 
   const handleLogout = () => {
     if (window.confirm(t('header.logoutConfirm'))) {

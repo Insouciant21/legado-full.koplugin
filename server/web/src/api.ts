@@ -1149,6 +1149,12 @@ export const api = {
       throw err
     }
   },
+  /** Live bookshelf fetch without offline snapshot fallback (for task status synchronization). */
+  bookshelfLive: async () => {
+    const list = await request<BookshelfItem[]>('/api/bookshelf')
+    saveShelfSnapshot(list)
+    return list
+  },
   addToBookshelf: (book: BookshelfWrite) => request<BookshelfItem>('/api/bookshelf', { method: 'POST', body: JSON.stringify(book) }),
   removeFromBookshelf: (sourceId: string, bookUrl: string) => request<void>(`/api/bookshelf?sourceId=${encodeURIComponent(sourceId)}&bookUrl=${encodeURIComponent(bookUrl)}`, { method: 'DELETE' }),
   startBookshelfExport: (data: BookshelfExportRequest) =>

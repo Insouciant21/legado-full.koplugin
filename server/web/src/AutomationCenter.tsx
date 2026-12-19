@@ -44,6 +44,11 @@ export function AutomationCenter({
   const autoStatus = useKindleAutoStatus()
 
   const cacheTasks = useMemo(() => items.filter(item => item.cacheState === 'pending' || item.cacheState === 'caching'), [items])
+  const cacheIssueItems = useMemo(
+    () => items.filter(item => item.cacheState === 'failed' || item.cacheState === 'paused'),
+    [items],
+  )
+  const hasCacheListItems = cacheTasks.length > 0 || cacheIssueItems.length > 0
   const problemItems = useMemo(
     () => items.filter(item => item.cacheState === 'failed' || item.cacheState === 'paused' || item.updateError),
     [items],
@@ -81,14 +86,14 @@ export function AutomationCenter({
           {kindleBadge && <M3Tag tone={kindleBadge.tone}>{kindleBadge.text}</M3Tag>}
         </div>
 
-        {(cacheTasks.length > 0 || problemItems.length > 0 || kindleBadge) && (
+        {(hasCacheListItems || kindleBadge) && (
           <M3Button
             size="xs"
             variant="text"
             endIcon={<Icon name="arrowRight" size={14} />}
-            onClick={() => onOpenTasks(cacheTasks.length > 0 || problemItems.length > 0 ? 'cache' : 'publish')}
+            onClick={() => onOpenTasks(hasCacheListItems ? 'cache' : 'publish')}
           >
-            {cacheTasks.length > 0 || problemItems.length > 0 ? '任务列表' : '设备与任务'}
+            {hasCacheListItems ? '任务列表' : '设备与任务'}
           </M3Button>
         )}
       </div>

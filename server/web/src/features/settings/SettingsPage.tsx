@@ -1,6 +1,6 @@
 import { lazy, Suspense } from 'react'
 import type { DeviceTaskTab, SettingsTab } from '../../appRoutes'
-import type { SourceSummary } from '../../api'
+import type { BookshelfItem, SourceSummary } from '../../api'
 import type { ReaderTheme } from '../../readerSettings'
 import { Icon } from '../../icons'
 import { M3Card, M3Segmented, M3Spinner, M3Tag } from '../../ui/m3'
@@ -16,6 +16,7 @@ type Props = {
   deviceTab?: DeviceTaskTab
   onDeviceTabChange?: (tab: DeviceTaskTab) => void
   onOpenShelf?: () => void
+  onShelfItemsChange?: (items: BookshelfItem[]) => void
   selectedSource: SourceSummary | null
   onSelectSource: (source: SourceSummary | null) => void
   onSourcesChange: (sources: SourceSummary[]) => void
@@ -31,6 +32,7 @@ export default function SettingsPage({
   deviceTab,
   onDeviceTabChange,
   onOpenShelf,
+  onShelfItemsChange,
   selectedSource,
   onSelectSource,
   onSourcesChange,
@@ -92,6 +94,7 @@ export default function SettingsPage({
             tab={deviceTab}
             onTabChange={onDeviceTabChange}
             onOpenShelf={onOpenShelf}
+            onShelfItemsChange={onShelfItemsChange}
           />
         )}
       </Suspense>

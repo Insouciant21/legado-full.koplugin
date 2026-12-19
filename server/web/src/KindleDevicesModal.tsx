@@ -3,6 +3,7 @@ import {
   api,
   getCsrfToken,
   onCsrfTokenChange,
+  type BookshelfItem,
   type KindleAutoPublishBlocker,
   type KindleAutoPublishStatus,
   type KindleDevice,
@@ -36,6 +37,7 @@ type Props = {
   tab?: DeviceTaskTab
   onTabChange?: (tab: DeviceTaskTab) => void
   onOpenShelf?: () => void
+  onShelfItemsChange?: (items: BookshelfItem[]) => void
 }
 
 type KindleTab = DeviceTaskTab
@@ -123,6 +125,7 @@ export function KindleDevicesModal({
   tab,
   onTabChange,
   onOpenShelf,
+  onShelfItemsChange,
 }: Props) {
   const {
     devices,
@@ -388,6 +391,7 @@ export function KindleDevicesModal({
           refreshTick={cacheRefreshTick}
           onOpenShelf={onOpenShelf}
           onSummaryChange={handleCacheSummary}
+          onShelfItemsChange={onShelfItemsChange}
         />
       </div>
 

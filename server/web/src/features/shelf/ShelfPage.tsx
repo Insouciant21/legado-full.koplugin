@@ -117,15 +117,17 @@ function formatRelativeTime(timestampMs?: number): string {
   return new Date(timestampMs).toLocaleDateString()
 }
 
-export default function ShelfPage({ onOpenBook, onOpenTasks, onTaskCountChange, sources, theme }: {
+export default function ShelfPage({ onOpenBook, onOpenTasks, onShelfItemsChange, onRefreshRunningChange, sources, theme }: {
   onOpenBook: (item: BookshelfItem) => void
   onOpenTasks: (section?: DeviceTaskTab) => void
-  onTaskCountChange: (count: number) => void
+  onShelfItemsChange: (items: BookshelfItem[]) => void
+  onRefreshRunningChange: (running: boolean) => void
   sources: SourceSummary[]
   theme: ReaderTheme
 }) {
   const { t } = useTranslation()
   const [items, setItems] = useState<BookshelfItem[]>([])
+  const [shelfLoaded, setShelfLoaded] = useState(false)
   const [groups, setGroups] = useState<BookGroup[]>([])
   const [selectedGroup, setSelectedGroup] = useState<string>('all')
   const [statusFilter, setStatusFilter] = useState<'all' | 'unread' | 'reading' | 'finished' | 'attention'>('all')
@@ -187,6 +189,7 @@ export default function ShelfPage({ onOpenBook, onOpenTasks, onTaskCountChange, 
         previousStateRef.current.set(key, curr.cacheState)
       })
       setItems(list)
+      setShelfLoaded(true)
       saveShelfSnapshot(list)
       setGroups(groupList)
       setDetailItem(current => current
@@ -196,6 +199,7 @@ export default function ShelfPage({ onOpenBook, onOpenTasks, onTaskCountChange, 
       const snapshot = getShelfSnapshot()
       if (snapshot) {
         setItems(snapshot as BookshelfItem[])
+        setShelfLoaded(true)
         setMessage(t('shelf.offlineSnapshot', '服务器暂时不可用，正在显示本地书架快照'))
       } else {
         setMessage(error instanceof Error ? error.message : t('shelf.cannotLoad', '无法载入书架'))
@@ -576,10 +580,13 @@ export default function ShelfPage({ onOpenBook, onOpenTasks, onTaskCountChange, 
   )
 
   useEffect(() => {
-    const activeCache = items.filter(hasCacheTask).length
-    const refreshTasks = refreshStatus?.state === 'running' ? 1 : 0
-    onTaskCountChange(activeCache + refreshTasks + shelfMetrics.interrupted)
-  }, [items, onTaskCountChange, refreshStatus?.state, shelfMetrics.interrupted])
+    if (!shelfLoaded) return
+    onShelfItemsChange(items)
+  }, [items, onShelfItemsChange, shelfLoaded])
+
+  useEffect(() => {
+    onRefreshRunningChange(refreshStatus?.state === 'running')
+  }, [onRefreshRunningChange, refreshStatus?.state])
 
   const toggleSelectKey = (key: string) => {
     setSelectedKeys(prev => {

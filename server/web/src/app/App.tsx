@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useRef, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import '../ui/mduiBoot'
 import { api, BookDetails, BookshelfItem, Chapter, setCsrfToken, SourceSummary } from '../api'
@@ -48,6 +48,22 @@ const PAGE_TITLES: Record<Page, string> = {
   reader: '阅读正文 · 阅读',
 }
 
+function countShelfTasks(items: BookshelfItem[], refreshRunning: boolean): number {
+  let count = refreshRunning ? 1 : 0
+  for (const item of items) {
+    if (
+      item.cacheState === 'pending' ||
+      item.cacheState === 'caching' ||
+      item.cacheState === 'failed' ||
+      item.cacheState === 'paused' ||
+      item.updateError
+    ) {
+      count += 1
+    }
+  }
+  return count
+}
+
 export default function App() {
   const { t } = useTranslation()
   const [ready, setReady] = useState(false)
@@ -66,6 +82,8 @@ export default function App() {
   const [dataRefreshVersion, setDataRefreshVersion] = useState(0)
   const [shelfTaskCount, setShelfTaskCount] = useState(0)
   const [settingsTaskCount, setSettingsTaskCount] = useState(0)
+  const shelfItemsRef = useRef<BookshelfItem[]>([])
+  const shelfRefreshRunningRef = useRef(false)
   const [sources, setSources] = useState<SourceSummary[]>([])
   const [selected, setSelected] = useState<SourceSummary | null>(null)
   const [reader, setReader] = useState<{ book: OpenBook; index: number } | null>(() => {
@@ -77,6 +95,30 @@ export default function App() {
   })
   const search = useSearchStore()
   const authCheckSeqRef = useRef(0)
+
+  const syncShelfTaskCount = useCallback(() => {
+    setShelfTaskCount(countShelfTasks(shelfItemsRef.current, shelfRefreshRunningRef.current))
+  }, [])
+
+  const handleShelfItemsChange = useCallback((nextItems: BookshelfItem[]) => {
+    shelfItemsRef.current = nextItems
+    syncShelfTaskCount()
+  }, [syncShelfTaskCount])
+
+  const handleShelfRefreshRunningChange = useCallback((running: boolean) => {
+    shelfRefreshRunningRef.current = running
+    syncShelfTaskCount()
+  }, [syncShelfTaskCount])
+
+  const clearSessionState = useCallback(() => {
+    authCheckSeqRef.current += 1
+    shelfItemsRef.current = []
+    shelfRefreshRunningRef.current = false
+    setShelfTaskCount(0)
+    setSettingsTaskCount(0)
+    setCsrfToken(null)
+    setAuthenticated(false)
+  }, [])
 
   useEffect(() => {
     saveReaderSettings(settings)
@@ -132,17 +174,15 @@ export default function App() {
               event.kind === 'forbidden' ? 'fallback_only' : 'realtime',
             )
           } else {
-            setAuthenticated(false)
-            setCsrfToken(null)
+            clearSessionState()
           }
         })
         .catch(() => {
           if (seq !== authCheckSeqRef.current) return
-          setAuthenticated(false)
-          setCsrfToken(null)
+          clearSessionState()
         })
     })
-  }, [])
+  }, [clearSessionState])
 
   useEffect(() => {
     const initial = pageFromPath(location.pathname, location.hash)
@@ -332,11 +372,7 @@ export default function App() {
     try {
       await api.logout()
     } finally {
-      authCheckSeqRef.current += 1
-      setCsrfToken(null)
-      setShelfTaskCount(0)
-      setSettingsTaskCount(0)
-      setAuthenticated(false)
+      clearSessionState()
     }
   }
 
@@ -403,6 +439,7 @@ export default function App() {
                     deviceTab={deviceTaskTab}
                     onDeviceTabChange={changeDeviceTaskTab}
                     onOpenShelf={() => navigate('shelf')}
+                    onShelfItemsChange={handleShelfItemsChange}
                     selectedSource={selected}
                     onSelectSource={setSelected}
                     onSourcesChange={setSources}
@@ -440,7 +477,8 @@ export default function App() {
                     sources={sources}
                     onOpenBook={item => void openShelfItem(item)}
                     onOpenTasks={section => navigateSettings('devices', undefined, section)}
-                    onTaskCountChange={setShelfTaskCount}
+                    onShelfItemsChange={handleShelfItemsChange}
+                    onRefreshRunningChange={handleShelfRefreshRunningChange}
                   />
                 ) : (
                   <LibraryPage
