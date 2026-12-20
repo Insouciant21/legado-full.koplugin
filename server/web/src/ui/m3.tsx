@@ -1069,8 +1069,7 @@ const openDialogTokens = new Set<symbol>()
 const pendingTeardownHosts = new Set<HTMLElement>()
 let pendingPreOpenOverflow: BodyOverflowSnapshot | null = null
 let savedBodyOverflow: BodyOverflowSnapshot | null = null
-let initialLockOwnerToken: symbol | null = null
-let didOverlapOrChainDialog = false
+let unpoisonedHost: HTMLElement | null = null
 let scrollLockRafId: number | null = null
 
 function readBodyOverflow(): BodyOverflowSnapshot {
@@ -1096,6 +1095,9 @@ function pruneDisconnectedDialogHosts(): void {
   for (const host of pendingTeardownHosts) {
     if (!host.isConnected) {
       pendingTeardownHosts.delete(host)
+      if (host === unpoisonedHost) {
+        unpoisonedHost = null
+      }
     }
   }
 }
@@ -1119,15 +1121,17 @@ function hasExternalOpenDialogElement(): boolean {
 function releaseBodyOverflowOwnership(): void {
   savedBodyOverflow = null
   pendingPreOpenOverflow = null
-  initialLockOwnerToken = null
-  didOverlapOrChainDialog = false
+  unpoisonedHost = null
   if (typeof window !== 'undefined' && scrollLockRafId !== null) {
     window.cancelAnimationFrame(scrollLockRafId)
     scrollLockRafId = null
   }
 }
 
-function shouldRestoreSavedBodyOverflow(snapshot: BodyOverflowSnapshot): boolean {
+function shouldRestoreSavedBodyOverflow(
+  snapshot: BodyOverflowSnapshot,
+  closedByUnpoisonedHost: boolean,
+): boolean {
   if (hasExternalOpenDialogElement()) return false
   const current = readBodyOverflow()
   // Upstream material only assigns `body.style.overflow = ...` with normal
@@ -1136,14 +1140,15 @@ function shouldRestoreSavedBodyOverflow(snapshot: BodyOverflowSnapshot): boolean
   if (current.priority === 'important') {
     return false
   }
-  if (!didOverlapOrChainDialog && pendingTeardownHosts.size === 0) {
-    // A single standalone `<m-dialog>` already restored `snapshot.value` via
-    // upstream `releaseBackground()`, except it strips `!important` priority.
-    // Only write back when restoring that stripped `!important`; any other
-    // value was set externally after upstream released its lock.
+  if (closedByUnpoisonedHost && pendingTeardownHosts.size === 0) {
+    // The initial host opened from idle captured the true pre-open value, so
+    // its upstream `releaseBackground()` already restored `snapshot.value`
+    // (stripping `!important` if any). Only write back to restore a stripped
+    // `!important`; any other value (including plain `"hidden"`) was written
+    // externally after upstream released its lock.
     return snapshot.priority === 'important' && current.value === snapshot.value
   }
-  // When dialogs were chained/nested or a Suspense-hidden host is still
+  // When a chained/child host closed last or a Suspense-hidden host is still
   // connected, upstream writes either its poisoned `"hidden"` or
   // `snapshot.value` (with normal priority). Any other value means external
   // code already took over.
@@ -1158,18 +1163,18 @@ function capturePreOpenBodyOverflowIfIdle(): void {
   }
 }
 
-function registerDialogLockOwner(token: symbol): void {
+function registerDialogLockOwner(host: HTMLElement | null): void {
   if (savedBodyOverflow === null) {
     savedBodyOverflow = pendingPreOpenOverflow ?? readBodyOverflow()
     pendingPreOpenOverflow = null
-    initialLockOwnerToken = token
-    didOverlapOrChainDialog = false
-  } else if (initialLockOwnerToken !== null && initialLockOwnerToken !== token) {
-    didOverlapOrChainDialog = true
+    unpoisonedHost = host
   }
 }
 
-function applyDialogBodyScrollLock(finalizeIfIdle: boolean): void {
+function applyDialogBodyScrollLock(
+  finalizeIfIdle: boolean,
+  closedByUnpoisonedHost = false,
+): void {
   if (typeof document === 'undefined' || !document.body) return
   pruneDisconnectedDialogHosts()
   if (openDialogTokens.size > 0) {
@@ -1181,7 +1186,7 @@ function applyDialogBodyScrollLock(finalizeIfIdle: boolean): void {
     return
   }
   if (savedBodyOverflow !== null) {
-    if (shouldRestoreSavedBodyOverflow(savedBodyOverflow)) {
+    if (shouldRestoreSavedBodyOverflow(savedBodyOverflow, closedByUnpoisonedHost)) {
       writeBodyOverflow(savedBodyOverflow)
     }
     if (finalizeIfIdle && pendingTeardownHosts.size === 0) {
@@ -1284,7 +1289,7 @@ export function M3Dialog({
       }
       return
     }
-    registerDialogLockOwner(token)
+    registerDialogLockOwner(dialogHostRef.current)
     openDialogTokens.add(token)
     scheduleDialogBodyScrollLockReconcile()
     return () => {
@@ -1338,7 +1343,7 @@ export function M3Dialog({
           if (dialogHostRef.current) {
             pendingTeardownHosts.add(dialogHostRef.current)
           }
-          registerDialogLockOwner(dialogTokenRef.current)
+          registerDialogLockOwner(dialogHostRef.current)
           openDialogTokens.add(dialogTokenRef.current)
           scheduleDialogBodyScrollLockReconcile()
         }
@@ -1347,8 +1352,13 @@ export function M3Dialog({
       onClose={event => {
         // Ignore bubbled `close` events from nested overlays (e.g. m-menu inside dialog).
         if (event.target !== event.currentTarget) return
-        if (dialogHostRef.current) {
-          pendingTeardownHosts.delete(dialogHostRef.current)
+        const closingHost = dialogHostRef.current
+        const closedByUnpoisonedHost = closingHost !== null && closingHost === unpoisonedHost
+        if (closingHost) {
+          pendingTeardownHosts.delete(closingHost)
+          if (closingHost === unpoisonedHost) {
+            unpoisonedHost = null
+          }
         }
         if (dialogTokenRef.current) {
           openDialogTokens.delete(dialogTokenRef.current)
@@ -1360,7 +1370,7 @@ export function M3Dialog({
           // `body.style.overflow` again. Restore & release ownership synchronously
           // before invoking `onClose` or subsequent `close` listeners / microtasks
           // so any immediate external scroll-lock takeover is never overwritten.
-          applyDialogBodyScrollLock(true)
+          applyDialogBodyScrollLock(true, closedByUnpoisonedHost)
         } else {
           scheduleDialogBodyScrollLockReconcile()
         }
