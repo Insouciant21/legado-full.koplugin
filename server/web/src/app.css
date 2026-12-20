@@ -600,14 +600,15 @@ m-dialog {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 4px;
-  padding: 8px 0 14px;
+  gap: 14px;
+  padding: 10px 0 14px;
   flex-shrink: 0;
 }
 
 .m3-desktop-rail[data-expanded='true'] .m3-rail-footer {
   align-items: stretch;
-  padding: 8px 16px 14px;
+  gap: 14px;
+  padding: 10px 16px 14px;
 }
 
 .m3-rail-footer-btn::part(button) {
@@ -658,6 +659,8 @@ m-navigation-bar.m3-mobile-nav-bar {
   max-width: 1260px;
   margin: 0 auto;
   min-width: 0;
+  container-type: inline-size;
+  container-name: workspace;
 }
 
 @media (min-width: 840px) {
@@ -877,34 +880,28 @@ m-navigation-bar.m3-mobile-nav-bar {
   flex-shrink: 0;
 }
 
-/* Responsive Grids */
+/* Responsive Grids (container-aware so expanding the desktop rail keeps cards generous) */
 .m3-grid-books {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 12px;
 }
 
-@media (min-width: 600px) {
+@container workspace (min-width: 580px) {
   .m3-grid-books {
     grid-template-columns: repeat(3, minmax(0, 1fr));
     gap: 14px;
   }
 }
 
-@media (min-width: 840px) and (max-width: 1020px) {
-  .m3-desktop-rail[data-expanded='true'] ~ .m3-main-viewport .m3-grid-books {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-}
-
-@media (min-width: 960px) {
+@container workspace (min-width: 820px) {
   .m3-grid-books {
     grid-template-columns: repeat(4, minmax(0, 1fr));
     gap: 16px;
   }
 }
 
-@media (min-width: 1240px) {
+@container workspace (min-width: 1060px) {
   .m3-grid-books {
     grid-template-columns: repeat(5, minmax(0, 1fr));
   }
@@ -1522,10 +1519,13 @@ mark.legado-highlight {
   }
 }
 
+.m3-sources-editor-pane {
+  min-width: 0;
+  container-type: inline-size;
+  container-name: editor-pane;
+}
+
 @media (min-width: 840px) {
-  .m3-explore-layout {
-    grid-template-columns: minmax(270px, 320px) minmax(0, 1fr);
-  }
   .m3-explore-layout[data-list-collapsed='true'] {
     grid-template-columns: minmax(0, 1fr);
   }
@@ -1534,6 +1534,14 @@ mark.legado-highlight {
   }
   .m3-explore-books-grid {
     grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+  }
+  @container workspace (min-width: 720px) {
+    .m3-explore-layout:not([data-list-collapsed='true']) {
+      grid-template-columns: minmax(270px, 320px) minmax(0, 1fr);
+    }
+    .m3-sources-layout:not([data-list-collapsed='true']) {
+      grid-template-columns: minmax(280px, 340px) minmax(0, 1fr);
+    }
   }
 }
 
@@ -1550,9 +1558,6 @@ mark.legado-highlight {
 }
 
 @media (min-width: 840px) {
-  .m3-sources-layout {
-    grid-template-columns: minmax(290px, 350px) minmax(0, 1fr);
-  }
   .m3-sources-layout[data-list-collapsed='true'] {
     grid-template-columns: minmax(0, 1fr);
   }
@@ -1565,6 +1570,9 @@ mark.legado-highlight {
   .m3-desktop-only {
     display: block;
   }
+}
+
+@container editor-pane (min-width: 480px) {
   .m3-source-field-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }

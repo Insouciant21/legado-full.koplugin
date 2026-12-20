@@ -565,6 +565,7 @@ export const M3TextField = forwardRef<M3TextFieldHandle, M3TextFieldProps>(funct
   const hostRef = useRef<HTMLElement | null>(null)
   const [showPassword, setShowPassword] = useState(false)
   const isMultiline = Boolean(rows || autosize || minRows || maxRows)
+  const wasAutosizeRef = useRef(Boolean(autosize))
 
   useImperativeHandle(forwardedRef, () => ({
     focus: () => {
@@ -604,14 +605,12 @@ export const M3TextField = forwardRef<M3TextFieldHandle, M3TextFieldProps>(funct
     return () => window.clearTimeout(timer)
   }, [autoFocus])
 
-  // Keep numeric min/max/step and spellCheck/name synced to the underlying control inside shadow DOM.
+  // Keep numeric min/max/step and spellCheck synced to the underlying control inside shadow DOM.
   useEffect(() => {
     const syncControl = () => {
       const el = hostRef.current
       const inner = el?.shadowRoot?.querySelector('input, textarea') as HTMLInputElement | HTMLTextAreaElement | null
       if (!inner) return
-      if (name) inner.name = name
-      else inner.removeAttribute('name')
       if (spellCheck !== undefined) inner.spellcheck = spellCheck
       if (!isMultiline && inner instanceof HTMLInputElement) {
         if (min !== undefined) inner.min = String(min)
@@ -625,35 +624,67 @@ export const M3TextField = forwardRef<M3TextFieldHandle, M3TextFieldProps>(funct
     syncControl()
     const raf = window.requestAnimationFrame(syncControl)
     return () => window.cancelAnimationFrame(raf)
-  }, [isMultiline, min, max, step, type, name, spellCheck])
+  }, [isMultiline, min, max, step, type, spellCheck])
 
-  // Sync multiline textarea row sizing and autosize inside native TextField shadow DOM.
+  // Static multiline row configuration (separated from value so user manual resize is preserved).
   useEffect(() => {
     if (!isMultiline) return
-    const syncSize = () => {
+    const syncStatic = () => {
       const ta = hostRef.current?.shadowRoot?.querySelector('textarea') as HTMLTextAreaElement | null
       if (!ta) return
       const targetRows = rows ?? minRows ?? 3
       ta.rows = targetRows
-      const lineHeight = 24
-      const verticalChrome = 36
-      const minH = (minRows ?? rows ?? 2) * lineHeight + verticalChrome
-      const maxH = maxRows ? maxRows * lineHeight + verticalChrome : Infinity
+      const minH = (minRows ?? rows ?? 2) * 24 + 36
       ta.style.minHeight = `${minH}px`
-      if (autosize) {
-        ta.style.height = 'auto'
-        const scrollH = ta.scrollHeight
-        const nextH = Math.max(minH, Math.min(maxH, scrollH || minH))
-        ta.style.height = `${nextH}px`
-        ta.style.overflowY = scrollH > maxH ? 'auto' : 'hidden'
-      } else {
-        ta.style.height = ''
+      if (!autosize) {
+        if (wasAutosizeRef.current) {
+          ta.style.height = ''
+        }
         ta.style.overflowY = 'auto'
       }
+      wasAutosizeRef.current = Boolean(autosize)
     }
-    syncSize()
-    const raf = window.requestAnimationFrame(syncSize)
+    syncStatic()
+    const raf = window.requestAnimationFrame(syncStatic)
     return () => window.cancelAnimationFrame(raf)
+  }, [isMultiline, autosize, rows, minRows])
+
+  // Dynamic autosize for multiline text fields — recomputes on both value and container width changes.
+  useEffect(() => {
+    if (!isMultiline || !autosize) return
+    let lastWidth = -1
+    const syncAutosize = () => {
+      const ta = hostRef.current?.shadowRoot?.querySelector('textarea') as HTMLTextAreaElement | null
+      if (!ta) return
+      const minH = (minRows ?? rows ?? 2) * 24 + 36
+      const maxH = maxRows ? maxRows * 24 + 36 : Infinity
+      ta.style.minHeight = `${minH}px`
+      ta.style.height = 'auto'
+      const scrollH = ta.scrollHeight
+      const nextH = Math.max(minH, Math.min(maxH, scrollH || minH))
+      ta.style.height = `${nextH}px`
+      ta.style.overflowY = 'auto'
+    }
+    syncAutosize()
+    const raf = window.requestAnimationFrame(syncAutosize)
+    const el = hostRef.current
+    const observer = typeof ResizeObserver !== 'undefined' && el
+      ? new ResizeObserver(entries => {
+          const width = entries[0]?.contentRect.width ?? el.getBoundingClientRect().width
+          if (Math.abs(width - lastWidth) > 0.5) {
+            lastWidth = width
+            syncAutosize()
+          }
+        })
+      : null
+    if (el) {
+      lastWidth = el.getBoundingClientRect().width
+      observer?.observe(el)
+    }
+    return () => {
+      window.cancelAnimationFrame(raf)
+      observer?.disconnect()
+    }
   }, [isMultiline, autosize, value, minRows, maxRows, rows])
 
   const effectiveType = isMultiline
@@ -686,6 +717,7 @@ export const M3TextField = forwardRef<M3TextFieldHandle, M3TextFieldProps>(funct
   const textFieldEl = (
     <TextField
       ref={hostRef as React.Ref<never>}
+      name={name}
       variant={variant}
       density={density}
       type={effectiveType}
