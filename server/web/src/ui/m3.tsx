@@ -12,6 +12,7 @@ import React, {
   type ReactNode,
 } from 'react'
 import {
+  Badge,
   Button,
   ButtonGroup,
   ButtonGroupItem,
@@ -2088,6 +2089,44 @@ export function M3DropdownMenu({
   )
 }
 
+export type M3BadgeColor = 'error' | 'primary' | 'secondary' | 'tertiary' | 'success' | 'warning' | 'info'
+
+export interface M3BadgeProps {
+  label?: string | number
+  max?: number
+  variant?: 'small' | 'large'
+  color?: M3BadgeColor
+  visible?: boolean
+  className?: string
+  style?: CSSProperties
+  'aria-label'?: string
+}
+
+export function M3Badge({
+  label,
+  max,
+  variant = 'large',
+  color = 'primary',
+  visible = true,
+  className,
+  style,
+  'aria-label': ariaLabel,
+}: M3BadgeProps) {
+  const text = label === undefined || label === null ? '' : String(label)
+  return (
+    <Badge
+      label={text}
+      max={max}
+      variant={variant}
+      color={color}
+      visible={visible}
+      aria-label={ariaLabel}
+      className={['m3-badge', className || ''].filter(Boolean).join(' ')}
+      style={style}
+    />
+  )
+}
+
 export type M3TagTone = 'primary' | 'secondary' | 'tertiary' | 'success' | 'warning' | 'error' | 'neutral' | 'comic' | 'audio'
 
 export interface M3TagProps {
@@ -2142,18 +2181,22 @@ export function M3Alert({
   children,
 }: M3AlertProps) {
   return (
-    <div
-      role={tone === 'error' ? 'alert' : 'status'}
-      className={['m3-alert', `m3-alert-${tone}`, className || ''].filter(Boolean).join(' ')}
+    <Card
+      variant="filled"
+      fullWidth
+      noRipple
+      className={['m3-card', 'm3-alert-card', `m3-alert-${tone}`, className || ''].filter(Boolean).join(' ')}
       style={style}
     >
-      {icon && <span className="m3-alert-icon">{icon}</span>}
-      <div className="m3-alert-body">
-        {title && <div className="m3-alert-title">{title}</div>}
-        {children && <div className="m3-alert-content">{children}</div>}
+      <div role={tone === 'error' ? 'alert' : 'status'} className="m3-alert">
+        {icon && <span className="m3-alert-icon">{icon}</span>}
+        <div className="m3-alert-body">
+          {title && <div className="m3-alert-title">{title}</div>}
+          {children && <div className="m3-alert-content">{children}</div>}
+        </div>
+        {action && <div className="m3-alert-action">{action}</div>}
       </div>
-      {action && <div className="m3-alert-action">{action}</div>}
-    </div>
+    </Card>
   )
 }
 
@@ -2410,19 +2453,24 @@ export function M3Collapse({
   children: ReactNode
 }) {
   return (
-    <details
-      open={defaultOpen || undefined}
-      className={['m3-collapse', className || ''].filter(Boolean).join(' ')}
+    <Card
+      variant="outlined"
+      fullWidth
+      noRipple
+      className={['m3-card', 'm3-collapse-card', className || ''].filter(Boolean).join(' ')}
       style={style}
     >
-      <summary className="m3-collapse-summary">
-        <span className="m3-collapse-label">{summary}</span>
-        <span className="m3-collapse-chevron" aria-hidden="true">
-          <Icon name="chevronDown" size={18} />
-        </span>
-      </summary>
-      <div className="m3-collapse-body">{children}</div>
-    </details>
+      <details open={defaultOpen || undefined} className="m3-collapse">
+        <summary className="m3-collapse-summary">
+          <span className="m3-collapse-label">{summary}</span>
+          <span className="m3-collapse-chevron" aria-hidden="true">
+            <Icon name="chevronDown" size={18} />
+          </span>
+        </summary>
+        <Divider />
+        <div className="m3-collapse-body">{children}</div>
+      </details>
+    </Card>
   )
 }
 
@@ -2492,10 +2540,17 @@ export function M3EmptyState({
   className?: string
 }) {
   return (
-    <div className={['m3-empty', className || ''].filter(Boolean).join(' ')}>
-      <div className="m3-empty-icon">{icon}</div>
-      <div className="m3-empty-title">{title}</div>
-      {action && <div className="m3-empty-action">{action}</div>}
-    </div>
+    <Card
+      variant="filled"
+      fullWidth
+      noRipple
+      className={['m3-card', 'm3-empty-card', className || ''].filter(Boolean).join(' ')}
+    >
+      <div className="m3-empty">
+        <div className="m3-empty-icon">{icon}</div>
+        <div className="m3-empty-title">{title}</div>
+        {action && <div className="m3-empty-action">{action}</div>}
+      </div>
+    </Card>
   )
 }
