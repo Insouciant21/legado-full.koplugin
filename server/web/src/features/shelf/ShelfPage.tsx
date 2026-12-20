@@ -27,6 +27,7 @@ import { SourceSwitchModal } from '../../SourceSwitchModal'
 import { toast } from '../../Toast'
 import {
   M3Alert,
+  M3Badge,
   M3Button,
   M3Card,
   M3Checkbox,
@@ -1204,14 +1205,13 @@ export default function ShelfPage({ onOpenBook, onOpenTasks, onShelfItemsChange,
                   )}
 
                   {!batchMode && item.lastCheckCount > 0 && (
-                    <M3Tag
-                      tone="primary"
-                      variant="filled"
-                      size="xs"
+                    <M3Badge
+                      color="primary"
+                      label={`+${item.lastCheckCount}`}
+                      max={999}
+                      aria-label={`新增 ${item.lastCheckCount} 章`}
                       style={{ position: 'absolute', top: 6, left: 6, zIndex: 3 }}
-                    >
-                      +{item.lastCheckCount}
-                    </M3Tag>
+                    />
                   )}
 
                   {cacheMeta && (

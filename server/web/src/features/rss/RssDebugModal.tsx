@@ -172,7 +172,7 @@ export function RssDebugModal({ sourceId, sourceName, initialKey = '', onClose }
               tone="danger"
               icon={<Icon name="stop" size={15} />}
               onClick={() => stopStream(true)}
-              style={{ flexShrink: 0, marginTop: 8 }}
+              className="m3-rss-debug-action-btn"
             >
               停止
             </M3Button>
@@ -181,7 +181,7 @@ export function RssDebugModal({ sourceId, sourceName, initialKey = '', onClose }
               variant="filled"
               icon={<Icon name="play" size={15} />}
               onClick={() => void startDebug()}
-              style={{ flexShrink: 0, marginTop: 8 }}
+              className="m3-rss-debug-action-btn"
             >
               开始调试
             </M3Button>

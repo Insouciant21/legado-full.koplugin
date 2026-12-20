@@ -299,7 +299,7 @@ m-dialog {
   flex-shrink: 0;
 }
 
-.m3-automation-problem-btn {
+m-button.m3-automation-problem-btn {
   flex-shrink: 1;
   min-width: 0;
   max-width: 100%;
@@ -341,7 +341,7 @@ m-dialog {
   vertical-align: middle;
 }
 
-.m3-automation-tag {
+.m3-tag.m3-automation-tag {
   max-width: 100%;
   min-width: 0;
   flex-shrink: 1;
@@ -442,32 +442,35 @@ m-dialog {
   color: var(--mtrl-sys-color-on-surface-variant);
 }
 
-/* M3 Inline Alert Banner */
+/* M3 Inline Alert Banner (composed on native MD3e filled Card) */
+.m3-alert-card {
+  color: var(--legado-alert-color);
+}
+
+.m3-alert-error {
+  --legado-alert-bg: var(--mtrl-sys-color-error-container);
+  --legado-alert-color: var(--mtrl-sys-color-on-error-container);
+}
+.m3-alert-warning {
+  --legado-alert-bg: var(--mtrl-sys-color-warning-container, var(--mtrl-sys-color-tertiary-container));
+  --legado-alert-color: var(--mtrl-sys-color-on-warning-container, var(--mtrl-sys-color-on-tertiary-container));
+}
+.m3-alert-info {
+  --legado-alert-bg: var(--mtrl-sys-color-primary-container);
+  --legado-alert-color: var(--mtrl-sys-color-on-primary-container);
+}
+.m3-alert-success {
+  --legado-alert-bg: var(--mtrl-sys-color-success-container, var(--mtrl-sys-color-secondary-container));
+  --legado-alert-color: var(--mtrl-sys-color-on-success-container, var(--mtrl-sys-color-on-secondary-container));
+}
+
 .m3-alert {
   display: flex;
   align-items: flex-start;
   gap: 12px;
-  padding: 12px 16px;
-  border-radius: var(--mtrl-sys-shape-corner-large);
+  color: var(--legado-alert-color);
   font-size: var(--mtrl-sys-typescale-body-medium-font-size, 0.875rem);
   line-height: 1.5;
-}
-
-.m3-alert-error {
-  background-color: var(--mtrl-sys-color-error-container);
-  color: var(--mtrl-sys-color-on-error-container);
-}
-.m3-alert-warning {
-  background-color: var(--mtrl-sys-color-warning-container, var(--mtrl-sys-color-tertiary-container));
-  color: var(--mtrl-sys-color-on-warning-container, var(--mtrl-sys-color-on-tertiary-container));
-}
-.m3-alert-info {
-  background-color: var(--mtrl-sys-color-primary-container);
-  color: var(--mtrl-sys-color-on-primary-container);
-}
-.m3-alert-success {
-  background-color: var(--mtrl-sys-color-success-container, var(--mtrl-sys-color-secondary-container));
-  color: var(--mtrl-sys-color-on-success-container, var(--mtrl-sys-color-on-secondary-container));
 }
 
 .m3-alert-icon {
@@ -479,15 +482,25 @@ m-dialog {
 .m3-alert-body {
   flex: 1;
   min-width: 0;
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 
 .m3-alert-title {
-  font-weight: 600;
+  font-size: var(--mtrl-sys-typescale-title-small-font-size, 0.875rem);
+  font-weight: var(--mtrl-sys-typescale-title-small-font-weight, 600);
   margin-bottom: 2px;
 }
 
 .m3-alert-action {
   flex-shrink: 0;
+}
+
+.m3-alert-action m-button[variant="outlined"],
+.m3-alert-action m-button[variant="text"] {
+  --mtrl-sys-color-on-surface-variant: var(--legado-alert-color);
+  --mtrl-sys-color-primary: var(--legado-alert-color);
+  --mtrl-sys-color-outline-variant: color-mix(in srgb, var(--legado-alert-color) 45%, transparent);
 }
 
 /* M3 Dialog Responsive Structure (material@3.20.2 auto-exposes dialog/content/header-*) */
@@ -813,7 +826,7 @@ m-navigation-bar.m3-mobile-nav-bar {
   }
 }
 
-/* M3 Empty State */
+/* M3 Empty State (composed on native MD3e filled Card) */
 .m3-empty {
   display: flex;
   flex-direction: column;
@@ -821,10 +834,6 @@ m-navigation-bar.m3-mobile-nav-bar {
   justify-content: center;
   text-align: center;
   gap: 12px;
-  padding: 40px 20px;
-  border-radius: var(--mtrl-sys-shape-corner-large-increased);
-  background-color: var(--surface-low);
-  border: none;
 }
 
 .m3-empty-icon {
@@ -1969,7 +1978,9 @@ mark.legado-highlight {
   border-radius: var(--mtrl-sys-shape-corner-full);
   background-color: var(--mtrl-sys-color-primary-container);
   color: var(--mtrl-sys-color-on-primary-container);
-  font-weight: 600;
+  font-family: var(--font-sans);
+  font-size: var(--mtrl-sys-typescale-title-small-font-size, 0.875rem);
+  font-weight: var(--mtrl-sys-typescale-title-small-font-weight, 600);
   flex-shrink: 0;
   user-select: none;
 }
@@ -2051,11 +2062,10 @@ mark.legado-highlight {
   color: var(--ink-secondary);
 }
 
+/* M3 Collapse (semantic <details> composed on native MD3e outlined Card + Divider) */
 .m3-collapse {
-  border-radius: var(--mtrl-sys-shape-corner-large);
-  border: 1px solid var(--line);
-  background-color: var(--surface-low);
-  overflow: hidden;
+  width: 100%;
+  min-width: 0;
 }
 
 .m3-collapse-summary {
@@ -2063,6 +2073,7 @@ mark.legado-highlight {
   align-items: center;
   justify-content: space-between;
   gap: 10px;
+  min-height: 48px;
   padding: 12px 14px;
   cursor: pointer;
   list-style: none;
@@ -2078,6 +2089,12 @@ mark.legado-highlight {
 
 .m3-collapse-summary:hover {
   background-color: color-mix(in srgb, var(--mtrl-sys-color-on-surface) 5%, transparent);
+}
+
+.m3-collapse-summary:focus-visible {
+  outline: 3px solid var(--mtrl-sys-color-secondary);
+  outline-offset: -3px;
+  border-radius: var(--mtrl-sys-shape-corner-large);
 }
 
 .m3-collapse-label {
@@ -2097,7 +2114,7 @@ mark.legado-highlight {
 }
 
 .m3-collapse-body {
-  padding: 4px 14px 14px;
+  padding: 12px 14px 14px;
 }
 
 .m3-loading-indicator,
@@ -2231,6 +2248,51 @@ mark.legado-highlight {
   padding-block: var(--legado-card-padding-block);
 }
 
+/* Native MD3e Card compositions for Alert, EmptyState, Collapse */
+.m3-alert-card::part(card) {
+  border-radius: var(--mtrl-sys-shape-corner-large);
+  background-color: var(--legado-alert-bg);
+  color: var(--legado-alert-color);
+}
+.m3-alert-card::part(content) {
+  padding: 12px 16px;
+}
+
+.m3-empty-card::part(card) {
+  border-radius: var(--mtrl-sys-shape-corner-large-increased);
+  background-color: var(--mtrl-sys-color-surface-container-low);
+}
+.m3-empty-card::part(content) {
+  padding: 40px 20px;
+}
+
+.m3-collapse-card::part(card) {
+  border-radius: var(--mtrl-sys-shape-corner-large);
+  border-color: var(--mtrl-sys-color-outline-variant);
+  background-color: var(--mtrl-sys-color-surface-container-low);
+  overflow: hidden;
+}
+.m3-collapse-card::part(content) {
+  padding: 0;
+}
+
+/* Native MD3e Badge adapter */
+.m3-badge {
+  display: inline-flex;
+  align-items: center;
+  pointer-events: none;
+}
+
+.m3-rss-debug-action-btn {
+  flex-shrink: 0;
+  min-width: 132px;
+  margin-top: 8px;
+}
+
+.m3-rss-debug-action-btn::part(button) {
+  width: 100%;
+}
+
 .legado-book-card-actions {
   display: flex;
   align-items: center;
@@ -2309,108 +2371,6 @@ mark.legado-highlight {
 
 .m3-side-sheet::part(content) {
   padding: 10px 12px 16px;
-}
-
-/* Self-contained top-layer popover Toast (keeps document CSS even above modal dialogs) */
-.m3-toast-host {
-  position: fixed;
-  inset: auto 0 max(18px, var(--safe-bottom)) 0;
-  margin: 0 auto;
-  padding: 0 16px;
-  border: none;
-  background: transparent;
-  width: fit-content;
-  max-width: min(560px, 100vw);
-  overflow: visible;
-  pointer-events: none;
-  z-index: var(--z-toast);
-}
-
-.m3-toast-host:not(:popover-open) {
-  display: none;
-}
-
-.m3-toast-host:popover-open {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 8px;
-}
-
-.m3-snackbar {
-  pointer-events: auto;
-  display: flex;
-  align-items: flex-start;
-  gap: 14px;
-  width: fit-content;
-  max-width: min(528px, calc(100vw - 32px));
-  padding: 12px 12px 12px 16px;
-  border-radius: var(--mtrl-sys-shape-corner-small);
-  background-color: var(--mtrl-sys-color-inverse-surface);
-  color: var(--mtrl-sys-color-inverse-on-surface);
-  box-shadow: var(--m3-elevation-4);
-  font-family: var(--font-sans);
-  font-size: var(--mtrl-sys-typescale-body-medium-font-size, 0.875rem);
-  line-height: 1.45;
-}
-
-.m3-snackbar-error {
-  background-color: var(--mtrl-sys-color-error-container);
-  color: var(--mtrl-sys-color-on-error-container);
-}
-
-.m3-snackbar-warning {
-  background-color: var(--mtrl-sys-color-warning-container);
-  color: var(--mtrl-sys-color-on-warning-container);
-}
-
-.m3-snackbar-text {
-  flex: 1 1 auto;
-  min-width: 0;
-  white-space: pre-wrap;
-  word-break: break-word;
-  overflow-wrap: anywhere;
-  max-height: 55dvh;
-  overflow-y: auto;
-  scrollbar-width: thin;
-}
-
-.m3-snackbar-close {
-  position: relative;
-  flex-shrink: 0;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 24px;
-  height: 24px;
-  border: none;
-  border-radius: var(--mtrl-sys-shape-corner-full);
-  background: transparent;
-  color: inherit;
-  font-size: 1.15rem;
-  line-height: 1;
-  cursor: pointer;
-  opacity: 0.8;
-}
-
-.m3-snackbar-close::after {
-  content: "";
-  position: absolute;
-  width: 48px;
-  height: 48px;
-  top: 50%;
-  left: 50%;
-  transform: translate(-50%, -50%);
-}
-
-.m3-snackbar-close:hover {
-  opacity: 1;
-  background-color: color-mix(in srgb, currentColor 12%, transparent);
-}
-
-.m3-snackbar-close:focus-visible {
-  outline: 2px solid currentColor;
-  outline-offset: 2px;
 }
 
 /* Native MD3e Segmented List adapter */
