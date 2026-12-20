@@ -35,6 +35,7 @@ import {
   TextField,
 } from 'material/react'
 import { Icon } from '../icons'
+import { syncToastModalHost } from '../Toast'
 import { renderIconHtml } from './iconHtml'
 
 export type M3ButtonVariant = 'filled' | 'tonal' | 'outlined' | 'text' | 'elevated'
@@ -679,13 +680,20 @@ export function M3Select({
     let attachedTargets: EventTarget[] = []
     let activeClips: HTMLElement[] = []
 
-    const closeMenu = (menu: HTMLElement & { hidePopover?: () => void }) => {
+    const closeMenu = (menu: HTMLElement & { hidePopover?: () => void; open?: boolean }) => {
       try {
-        menu.hidePopover?.()
+        if (typeof menu.hidePopover === 'function') {
+          menu.hidePopover()
+          return
+        }
       } catch {
-        // ignore
+        // Fall through to select-scoped close fallback.
       }
-      menu.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, composed: true }))
+      if ('open' in menu && menu.open) {
+        menu.open = false
+      }
+      // Keep synthetic Escape strictly inside the select's shadow root so it never closes an outer dialog.
+      menu.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, composed: false }))
     }
 
     const isClippedOrOffscreen = (): boolean => {
@@ -835,6 +843,15 @@ export function M3Dialog({
   const onCloseRef = useRef(onClose)
   onCloseRef.current = onClose
 
+  useEffect(() => {
+    if (!open) return
+    const frame = window.requestAnimationFrame(() => syncToastModalHost())
+    return () => {
+      window.cancelAnimationFrame(frame)
+      window.requestAnimationFrame(() => syncToastModalHost())
+    }
+  }, [open])
+
   if (!open) return null
 
   const classes = ['m3-dialog', `m3-dialog-${size}`, fullscreen ? 'm3-dialog-fullscreen' : '', className || '']
@@ -855,10 +872,15 @@ export function M3Dialog({
       actions={actions ? <div className="m3-dialog-actions">{actions}</div> : undefined}
       className={classes}
       style={style}
+      onOpen={event => {
+        if (event.target !== event.currentTarget) return
+        syncToastModalHost()
+      }}
       onClose={event => {
         // Ignore bubbled `close` events from nested overlays (e.g. m-menu inside dialog).
         if (event.target !== event.currentTarget) return
         onCloseRef.current()
+        window.requestAnimationFrame(() => syncToastModalHost())
       }}
     >
       <div className="m3-dialog-body">
@@ -911,12 +933,14 @@ export function M3Drawer({
           dialog.setAttribute('open', '')
         }
       }
+      syncToastModalHost()
       return () => {
         // Close the native modal cleanly before unmount and restore keyboard focus.
         closedByParentRef.current = true
         if (dialog?.open) {
           dialog.close()
         }
+        window.requestAnimationFrame(() => syncToastModalHost())
         const prev = triggerFocusRef.current
         triggerFocusRef.current = null
         if (prev && prev.isConnected) {

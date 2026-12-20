@@ -222,6 +222,35 @@ function finishActive(): void {
   }
 }
 
+function bindModalClose(entry: ActiveToast, mount: HTMLDialogElement | null): void {
+  detachModalListener(entry)
+  if (!mount) return
+  const onModalClose = () => {
+    if (currentToast?.id !== entry.id) return
+    syncToastModalHost()
+  }
+  entry.modalHost = mount
+  entry.onModalClose = onModalClose
+  mount.addEventListener('close', onModalClose)
+}
+
+/**
+ * Re-parents the active toast host into the currently topmost open modal `<dialog>`
+ * (or back to `document.body` when none is open), preserving message, timer, and queue.
+ */
+export function syncToastModalHost(): void {
+  if (typeof document === 'undefined' || !currentToast || !hostEl) return
+  const nextModal = findTopmostModalDialog()
+  const nextParent: Node = nextModal ?? document.body
+  if (hostEl.parentNode !== nextParent) {
+    nextParent.appendChild(hostEl)
+  }
+  if (currentToast.modalHost !== nextModal) {
+    bindModalClose(currentToast, nextModal)
+  }
+  showHostTopLayer(hostEl)
+}
+
 function presentToast(item: QueuedToast): void {
   const { host, shadow, mount } = ensureHost()
 
@@ -263,30 +292,13 @@ function presentToast(item: QueuedToast): void {
           }
         }, item.duration)
       : null,
-    modalHost: mount,
+    modalHost: null,
     onModalClose: null,
   }
 
   // If the hosting modal closes while the toast is still visible, move the host
   // back to the next open modal or document.body so the toast remains alive.
-  if (mount) {
-    const onModalClose = () => {
-      if (currentToast?.id !== item.id) return
-      detachModalListener(entry)
-      const nextModal = findTopmostModalDialog()
-      const nextParent: Node = nextModal && nextModal !== mount ? nextModal : document.body
-      nextParent.appendChild(host)
-      showHostTopLayer(host)
-      if (nextModal && nextModal !== mount) {
-        entry.modalHost = nextModal
-        entry.onModalClose = onModalClose
-        nextModal.addEventListener('close', onModalClose)
-      }
-    }
-    entry.onModalClose = onModalClose
-    mount.addEventListener('close', onModalClose)
-  }
-
+  bindModalClose(entry, mount)
   currentToast = entry
 }
 

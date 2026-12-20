@@ -1695,6 +1695,7 @@ mark.legado-highlight {
 .m3-text-field {
   display: block;
   width: 100%;
+  min-width: 0;
 }
 
 .m3-textarea-field {
