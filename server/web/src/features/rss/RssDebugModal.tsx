@@ -151,13 +151,14 @@ export function RssDebugModal({ sourceId, sourceName, initialKey = '', onClose }
       }
     >
       <div className="m3-stack">
-        <div className="m3-row" style={{ gap: 8, alignItems: 'flex-end' }}>
+        <div className="m3-row-wrap m3-gap-2" style={{ alignItems: 'flex-start' }}>
           <M3TextField
-            label="调试入口（分类名或指定 URL，留空自动从首分类开始）"
+            label="调试入口"
+            helper="分类名或指定 URL，留空自动从首分类开始"
             value={key}
-            placeholder="例如：默认 或 https://example.com/feed.xml"
+            placeholder="例如：默认 或 https://example.invalid/feed.xml"
             onChange={setKey}
-            style={{ flex: 1 }}
+            style={{ flex: '1 1 180px', minWidth: 0 }}
             onKeyDown={e => {
               if (e.key === 'Enter' && !running) {
                 e.preventDefault()
@@ -171,6 +172,7 @@ export function RssDebugModal({ sourceId, sourceName, initialKey = '', onClose }
               tone="danger"
               icon={<Icon name="stop" size={15} />}
               onClick={() => stopStream(true)}
+              style={{ flexShrink: 0, marginTop: 8 }}
             >
               停止
             </M3Button>
@@ -179,6 +181,7 @@ export function RssDebugModal({ sourceId, sourceName, initialKey = '', onClose }
               variant="filled"
               icon={<Icon name="play" size={15} />}
               onClick={() => void startDebug()}
+              style={{ flexShrink: 0, marginTop: 8 }}
             >
               开始调试
             </M3Button>

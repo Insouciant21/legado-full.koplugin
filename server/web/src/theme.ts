@@ -16,10 +16,10 @@ const PAPER_SURFACE_OVERRIDES: Record<string, string> = {
   '--mtrl-sys-color-surface-dim': '#DED6C6',
   '--mtrl-sys-color-surface-bright': '#FCF9F2',
   '--mtrl-sys-color-surface-container-lowest': '#FCF9F2',
-  '--mtrl-sys-color-surface-container-low': '#F7F2E8',
-  '--mtrl-sys-color-surface-container': '#EFE9DC',
-  '--mtrl-sys-color-surface-container-high': '#E8E0D1',
-  '--mtrl-sys-color-surface-container-highest': '#E0D7C6',
+  '--mtrl-sys-color-surface-container-low': '#F3EDE1',
+  '--mtrl-sys-color-surface-container': '#ECE5D7',
+  '--mtrl-sys-color-surface-container-high': '#E5DDD0',
+  '--mtrl-sys-color-surface-container-highest': '#DDD4C3',
   '--mtrl-sys-color-surface-variant': '#E7DFD0',
   '--mtrl-sys-color-on-surface': '#221F19',
   '--mtrl-sys-color-on-surface-variant': '#524C41',
@@ -47,7 +47,9 @@ export function applyThemeClasses(theme: ReaderTheme): void {
   if (key !== lastAppliedKey) {
     const seed = theme === 'paper' ? PAPER_INK_SEED : GOOGLE_BLUE_SEED
     // Use 2025 tonalSpot for calm long-form reading surfaces (avoids neon-mint
-    // secondary/tertiary containers in expressive) while keeping >= 6.02:1 contrast.
+    // secondary/tertiary containers in expressive). Primary/secondary/tertiary
+    // roles and their containers hold >= 6.02:1 contrast; errorContainer /
+    // onErrorContainer holds >= 4.54:1 (WCAG AA).
     const scheme = createScheme(seed, {
       variant: tonalSpot,
       mode,
