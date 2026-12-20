@@ -136,12 +136,12 @@ export const NetworkImportModal: React.FC<NetworkImportModalProps> = ({
       size="lg"
       zIndex={2650}
       headline={
-        <div className="m3-between" style={{ flexWrap: 'wrap', gap: 8 }}>
-          <div className="m3-row" style={{ gap: 8 }}>
+        <div className="m3-between m3-wrap m3-gap-2">
+          <div className="m3-row">
             <Icon name="cloudDownload" size={18} />
             <span>{isRss ? `导入${itemLabel}` : t('source.networkImportTitle', '导入书源')}</span>
           </div>
-          <div className="m3-row" style={{ gap: 6 }}>
+          <div className="m3-row m3-gap-1-5">
             <M3Button
               size="xs"
               variant={effectiveGroup ? 'tonal' : 'outlined'}
@@ -180,7 +180,7 @@ export const NetworkImportModal: React.FC<NetworkImportModalProps> = ({
         </>
       }
     >
-      <div className="m3-stack" style={{ gap: 12 }}>
+      <div className="m3-stack">
         {groupOpen && (
           <div className="m3-surface-box m3-grid-2">
             <M3Select
@@ -237,7 +237,7 @@ export const NetworkImportModal: React.FC<NetworkImportModalProps> = ({
         )}
 
         {preview && (
-          <div className="m3-stack" style={{ gap: 10 }}>
+          <div className="m3-stack m3-gap-2-5">
             <M3Alert tone="info">
               共 {preview.total} 条：新增 {preview.newCount}，更新 {preview.updateCount}，不可导入 {preview.invalidCount}
             </M3Alert>
@@ -254,9 +254,9 @@ export const NetworkImportModal: React.FC<NetworkImportModalProps> = ({
                         checked={checked}
                         disabled={invalid}
                         onChange={() => toggleOne(item.index)}
-                        label={<span className="m3-body-sm m3-truncate" style={{ fontWeight: 500 }}>{item.name}</span>}
+                        label={<span className="m3-body-sm m3-truncate m3-medium">{item.name}</span>}
                       />
-                      <div className="m3-row" style={{ gap: 6 }}>
+                      <div className="m3-row m3-gap-1-5">
                         <M3Tag tone={invalid ? 'error' : item.status === 'update' ? 'primary' : 'success'} size="xs">
                           {invalid ? '不可导入' : item.status === 'update' ? '更新' : '新增'}
                         </M3Tag>

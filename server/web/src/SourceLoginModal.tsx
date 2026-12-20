@@ -578,7 +578,7 @@ export const SourceLoginModal: React.FC<SourceLoginModalProps> = ({
         closeOnOverlayClick={!hasChildModal}
         headline={
           <div className="m3-between" style={{ gap: 8, width: '100%' }}>
-            <div className="m3-row" style={{ gap: 8, minWidth: 0, flex: 1 }}>
+            <div className="m3-row m3-flex-1">
               <Icon name="key" size={18} />
               <span className="m3-truncate">{displayName ? `登录 · ${displayName}` : '书源登录'}</span>
             </div>
@@ -657,15 +657,15 @@ export const SourceLoginModal: React.FC<SourceLoginModalProps> = ({
             <span className="m3-body-sm m3-muted">加载中…</span>
           </div>
         ) : !hasLoginUi ? (
-          <div className="m3-stack" style={{ gap: 14 }}>
+          <div className="m3-stack m3-gap-3-5">
             {isUrlLoginSource && (
               <M3Button fullWidth variant="filled" icon={<Icon name="globe" size={16} />} onClick={() => openBuiltInBrowser(uiResponse?.loginUrl || undefined)}>
                 打开登录网页
               </M3Button>
             )}
 
-            <div className="m3-surface-box m3-stack" style={{ gap: 10 }}>
-              <div className="m3-row" style={{ gap: 6 }}>
+            <div className="m3-surface-box m3-stack m3-gap-2-5">
+              <div className="m3-row m3-gap-1-5">
                 <Icon name="cookie" size={16} />
                 <span className="m3-title-sm">Cookie / Token</span>
               </div>

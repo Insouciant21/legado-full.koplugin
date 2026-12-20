@@ -90,13 +90,13 @@ export function RssHistoryModal({ onClose, onChanged }: Props) {
       size="lg"
       zIndex={2620}
       headline={
-        <div className="m3-between" style={{ flexWrap: 'wrap', gap: 8 }}>
-          <div className="m3-row" style={{ gap: 8 }}>
+        <div className="m3-between m3-wrap m3-gap-2">
+          <div className="m3-row">
             <Icon name="history" size={18} />
             <span>订阅阅读历史</span>
             <M3Tag tone="neutral">{items.length}</M3Tag>
           </div>
-          <div className="m3-row" style={{ gap: 6 }}>
+          <div className="m3-row m3-gap-1-5">
             {items.length > 0 && (
               <M3Button
                 size="xs"
@@ -120,7 +120,7 @@ export function RssHistoryModal({ onClose, onChanged }: Props) {
         </M3Button>
       }
     >
-      <div className="m3-stack" style={{ gap: 12 }}>
+      <div className="m3-stack">
         <M3TextField
           value={query}
           placeholder="搜索已读标题、订阅源或链接…"
@@ -137,7 +137,7 @@ export function RssHistoryModal({ onClose, onChanged }: Props) {
           <M3EmptyState
             icon={<Icon name="history" size={28} />}
             title={
-              <div className="m3-stack" style={{ gap: 4 }}>
+              <div className="m3-stack m3-gap-1">
                 <span>暂无阅读记录</span>
                 <span className="m3-body-xs m3-muted">已读文章按全局链接去重记录，跨订阅源同步已读状态。</span>
               </div>
@@ -152,7 +152,7 @@ export function RssHistoryModal({ onClose, onChanged }: Props) {
                   <div className="m3-between" style={{ gap: 10, alignItems: 'flex-start' }}>
                     <div className="m3-stack" style={{ gap: 4, flex: 1, minWidth: 0 }}>
                       <div className="m3-title-sm" style={{ wordBreak: 'break-word' }}>{item.title}</div>
-                      <div className="m3-row-wrap m3-body-xs m3-muted" style={{ gap: 8 }}>
+                      <div className="m3-row-wrap m3-body-xs m3-muted">
                         <span>{item.sourceName || item.origin}</span>
                         {item.sort && <M3Tag tone="neutral">{item.sort}</M3Tag>}
                         {item.readTime > 0 && <span>{formatTime(item.readTime)}</span>}

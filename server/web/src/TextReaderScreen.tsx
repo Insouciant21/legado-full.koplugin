@@ -324,7 +324,7 @@ export function TextReaderScreen({ openBook, startIndex, onClose, onBookChange, 
             <span className="m3-title-sm m3-truncate" style={{ maxWidth: '100%' }}>{openBook.details.name}</span>
             <span className="m3-body-xs m3-muted m3-truncate" style={{ maxWidth: '100%' }}>{title}</span>
           </div>
-          <div className="m3-row" style={{ gap: 2 }}>
+          <div className="m3-row m3-gap-0-5">
             {onThemeChange && (
               <M3DropdownMenu
                 trigger={
@@ -358,7 +358,7 @@ export function TextReaderScreen({ openBook, startIndex, onClose, onBookChange, 
         placement="right"
         aria-label="章节目录"
         headline={
-          <div className="m3-row" style={{ gap: 8 }}>
+          <div className="m3-row">
             <span className="m3-title-md">章节目录</span>
             <M3Tag tone="primary" size="xs">{openBook.chapters.length} 章</M3Tag>
           </div>
@@ -377,7 +377,7 @@ export function TextReaderScreen({ openBook, startIndex, onClose, onBookChange, 
               }}
               endIcon={item.isVolume ? <M3Tag tone="neutral" variant="outlined" size="xs">卷</M3Tag> : undefined}
             >
-              <span className="m3-truncate" style={{ display: 'block' }}>{item.title}</span>
+              <span className="m3-truncate m3-block">{item.title}</span>
             </M3ListItem>
           ))}
         </M3List>

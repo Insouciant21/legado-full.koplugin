@@ -587,7 +587,7 @@ export function VerificationPanel() {
           zIndex={2700}
           headline={
             <div className="m3-between">
-              <div className="m3-row-wrap" style={{ gap: 8 }}>
+              <div className="m3-row-wrap">
                 <span className="m3-truncate">{selectedTitle}</span>
                 <M3Tag tone={isActiveVerification(selected) ? 'primary' : selected.state === 'completed' ? 'success' : 'neutral'} size="xs">
                   {stateLabel(selected)}
@@ -615,7 +615,7 @@ export function VerificationPanel() {
             </>
           }
         >
-          <div className="m3-stack" style={{ gap: 12 }}>
+          <div className="m3-stack">
             {manualSessions.length > 1 && (
               <M3Tabs
                 value={selected.id}
@@ -648,10 +648,10 @@ export function VerificationPanel() {
                   <M3IconButton size="sm" disabled={!canInteract} onClick={() => void runInteraction({ action: 'reload' })} title="刷新">
                     <Icon name="refresh" size={15} />
                   </M3IconButton>
-                  <span className="m3-body-xs m3-mono m3-truncate" style={{ flex: 1 }} title={selected.url}>
+                  <span className="m3-body-xs m3-mono m3-truncate m3-flex-1" title={selected.url}>
                     {locationLabel}
                   </span>
-                  <div className="m3-row" style={{ gap: 4 }}>
+                  <div className="m3-row m3-gap-1">
                     <M3IconButton size="sm" disabled={!interactive || zoomIndex <= 0} onClick={() => changeZoom(-1)} title="缩小">-</M3IconButton>
                     <span className="m3-body-xs">{zoom === 1 ? '100%' : `${Math.round(zoom * 100)}%`}</span>
                     <M3IconButton size="sm" disabled={!interactive || zoomIndex >= VIEWPORT_ZOOM_LEVELS.length - 1} onClick={() => changeZoom(1)} title="放大">+</M3IconButton>
@@ -710,8 +710,8 @@ export function VerificationPanel() {
               </div>
 
               {/* Control Sidebar */}
-              <div className="m3-stack" style={{ gap: 10 }}>
-                <div className="m3-row-wrap" style={{ gap: 6 }}>
+              <div className="m3-stack m3-gap-2-5">
+                <div className="m3-row-wrap m3-gap-1-5">
                   <M3Tag tone="primary">{selected.sourceId}</M3Tag>
                   {selected.kind === 'captcha' && <M3Tag tone="warning">验证码</M3Tag>}
                 </div>
@@ -738,7 +738,7 @@ export function VerificationPanel() {
                   </div>
                 ) : (
                   <>
-                    <div className="m3-surface-box m3-stack" style={{ gap: 8 }}>
+                    <div className="m3-surface-box m3-stack m3-gap-2">
                       <span className="m3-title-sm">输入文本</span>
                       <M3TextField
                         value={textInput}
@@ -764,9 +764,9 @@ export function VerificationPanel() {
                       </M3Button>
                     </div>
 
-                    <div className="m3-surface-box m3-stack" style={{ gap: 8 }}>
+                    <div className="m3-surface-box m3-stack m3-gap-2">
                       <span className="m3-title-sm">快捷按键</span>
-                      <div className="m3-grid-2" style={{ gap: 6 }}>
+                      <div className="m3-grid-2 m3-gap-1-5">
                         {['Enter', 'Tab', 'Backspace', 'Escape'].map(key => (
                           <M3Button
                             key={key}
@@ -782,9 +782,9 @@ export function VerificationPanel() {
                       </div>
                     </div>
 
-                    <div className="m3-surface-box m3-stack" style={{ gap: 8 }}>
+                    <div className="m3-surface-box m3-stack m3-gap-2">
                       <span className="m3-title-sm">页面工具</span>
-                      <div className="m3-grid-2" style={{ gap: 6 }}>
+                      <div className="m3-grid-2 m3-gap-1-5">
                         <M3Button size="xs" variant="outlined" tone="neutral" icon={<Icon name="arrowUp" size={14} />} disabled={!canInteract} onClick={() => void runInteraction({ action: 'scroll', deltaY: -480 })}>
                           向上滚动
                         </M3Button>

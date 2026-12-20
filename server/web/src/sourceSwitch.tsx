@@ -404,7 +404,7 @@ export function SourceSwitchModal({
       zIndex={2650}
       headline={
         <div className="m3-between">
-          <div className="m3-stack" style={{ gap: 2 }}>
+          <div className="m3-stack m3-gap-0-5">
             <span className="m3-truncate">{t('source.switchSourceTitle', '切换书源')} · {bookName}</span>
             <span className="m3-body-xs m3-muted m3-truncate">
               {author || t('library.unknownAuthor', '未知作者')} · {currentSourceId}
@@ -416,9 +416,9 @@ export function SourceSwitchModal({
         </div>
       }
     >
-      <div className="m3-stack" style={{ gap: 12 }}>
+      <div className="m3-stack">
         <div className="m3-surface-box">
-          <div className="m3-row-wrap" style={{ gap: 14 }}>
+          <div className="m3-row-wrap m3-gap-3-5">
             {optionItems.map(item => (
               <M3Checkbox
                 key={item.key}
@@ -430,9 +430,9 @@ export function SourceSwitchModal({
           </div>
         </div>
 
-        <div className="m3-surface-box m3-stack" style={{ gap: 8 }}>
+        <div className="m3-surface-box m3-stack m3-gap-2">
           <div className="m3-between">
-            <span className="m3-body-sm" style={{ fontWeight: 500 }}>
+            <span className="m3-body-sm m3-medium">
               {searching ? `检索中 · ${visibleCandidates.length} 源` : `共 ${visibleCandidates.length} 个书源`}
             </span>
             {searchProgress && (
@@ -478,8 +478,8 @@ export function SourceSwitchModal({
                 }}
               >
                 <div className="m3-between">
-                  <div className="m3-stack" style={{ flex: 1, gap: 4 }}>
-                    <div className="m3-row-wrap" style={{ gap: 6 }}>
+                  <div className="m3-stack m3-flex-1 m3-gap-1">
+                    <div className="m3-row-wrap m3-gap-1-5">
                       <span className="m3-title-sm m3-truncate">{c.result.sourceId}</span>
                       {isCurrent && <M3Tag tone="primary" variant="filled" size="xs">{t('source.currentSourceBadge', '当前')}</M3Tag>}
                       {c.isKnownAlternate && !isCurrent && <M3Tag tone="warning" size="xs">{t('source.candidateBadge', '备选')}</M3Tag>}

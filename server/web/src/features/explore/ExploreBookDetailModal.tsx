@@ -191,7 +191,7 @@ export function ExploreBookDetailModal({
           </div>
         }
       >
-        <div className="m3-stack" style={{ gap: 16 }}>
+        <div className="m3-stack m3-gap-4">
           <div className="m3-row" style={{ alignItems: 'flex-start', gap: 16 }}>
             <div style={{ width: 88, position: 'relative' }} className="legado-cover-frame">
               <BookCover coverUrl={details.coverUrl} name={details.name} />
@@ -202,7 +202,7 @@ export function ExploreBookDetailModal({
                 {details.author || t('common.unknownAuthor', '未知作者')}
                 {source?.name ? ` · ${source.name}` : ''}
               </span>
-              <div className="m3-row-wrap" style={{ gap: 6 }}>
+              <div className="m3-row-wrap m3-gap-1-5">
                 {details.kind && <M3Tag tone="neutral">{details.kind}</M3Tag>}
                 {details.wordCount && <M3Tag tone="neutral">{details.wordCount}</M3Tag>}
                 {!loading && <M3Tag tone="primary">{chapters.length} 章</M3Tag>}
@@ -267,10 +267,10 @@ export function ExploreBookDetailModal({
               {error}
             </M3Alert>
           ) : (
-            <div className="m3-stack" style={{ gap: 14 }}>
+            <div className="m3-stack m3-gap-3-5">
               {details.intro && (
-                <div className="m3-surface-box m3-stack" style={{ gap: 6 }}>
-                  <span className="m3-body-xs m3-muted" style={{ fontWeight: 600 }}>简介</span>
+                <div className="m3-surface-box m3-stack m3-gap-1-5">
+                  <span className="m3-body-xs m3-muted m3-strong">简介</span>
                   <div
                     className={introExpanded ? 'm3-body-sm' : 'm3-body-sm m3-clamp-2'}
                     style={{ whiteSpace: 'pre-line', WebkitLineClamp: introExpanded ? undefined : 4 }}
@@ -286,12 +286,12 @@ export function ExploreBookDetailModal({
               )}
 
               {chapters.length > 0 && (
-                <div className="m3-stack" style={{ gap: 8 }}>
+                <div className="m3-stack m3-gap-2">
                   <div className="m3-between">
                     <span className="m3-title-sm">目录预览</span>
                     <span className="m3-body-xs m3-muted">共 {chapters.length} 章</span>
                   </div>
-                  <div className="m3-grid-2" style={{ gap: 6 }}>
+                  <div className="m3-grid-2 m3-gap-1-5">
                     {chapters.slice(0, 16).map(item => (
                       <div
                         key={`${item.index}-${item.url}`}
@@ -307,7 +307,7 @@ export function ExploreBookDetailModal({
                           {item.title}
                         </span>
                         {(item.isVip || item.isPay || item.tag || item.wordCount) && (
-                          <span className="m3-body-xs m3-muted" style={{ flexShrink: 0 }}>
+                          <span className="m3-body-xs m3-muted m3-shrink-0">
                             {[item.isVip ? 'VIP' : '', item.isPay ? '已购' : '', item.tag || '', item.wordCount || '']
                               .filter(Boolean)
                               .join(' · ')}

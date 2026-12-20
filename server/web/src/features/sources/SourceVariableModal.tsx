@@ -88,7 +88,7 @@ export function SourceVariableModal({
         </>
       }
     >
-      <div className="m3-stack" style={{ gap: 12 }}>
+      <div className="m3-stack">
         {comment && (
           <M3Alert tone="info">
             <div style={{ whiteSpace: 'pre-wrap' }}>{comment}</div>

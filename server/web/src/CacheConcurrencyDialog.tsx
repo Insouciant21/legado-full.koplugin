@@ -85,9 +85,9 @@ export function CacheConcurrencyDialog({
         </>
       }
     >
-      <div className="m3-stack" style={{ gap: 16 }}>
+      <div className="m3-stack m3-gap-4">
         <div className="m3-between">
-          <span className="m3-body-sm m3-truncate" style={{ fontWeight: 500 }}>{bookName}</span>
+          <span className="m3-body-sm m3-truncate m3-medium">{bookName}</span>
           <M3Tag tone="primary">{chapterConcurrency} 并发 · {levelLabel}</M3Tag>
         </div>
 

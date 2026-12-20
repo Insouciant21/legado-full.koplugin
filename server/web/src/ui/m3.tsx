@@ -660,8 +660,9 @@ export const M3TextField = forwardRef<M3TextFieldHandle, M3TextFieldProps>(funct
       const maxH = maxRows ? maxRows * 24 + 36 : Infinity
       ta.style.minHeight = `${minH}px`
       ta.style.height = 'auto'
+      const borderY = Math.max(0, ta.offsetHeight - ta.clientHeight)
       const scrollH = ta.scrollHeight
-      const nextH = Math.max(minH, Math.min(maxH, scrollH || minH))
+      const nextH = Math.max(minH, Math.min(maxH, (scrollH ? scrollH + borderY : minH)))
       ta.style.height = `${nextH}px`
       ta.style.overflowY = 'auto'
     }

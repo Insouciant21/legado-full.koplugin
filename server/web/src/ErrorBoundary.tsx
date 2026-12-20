@@ -49,7 +49,7 @@ export class ErrorBoundary extends Component<Props, State> {
       return (
         <div className="m3-center-page">
           <M3Card variant="outlined" className="m3-error-card">
-            <div className="m3-stack" style={{ gap: 16 }}>
+            <div className="m3-stack m3-gap-4">
               <M3Alert
                 tone="error"
                 icon={<Icon name="alert" size={18} />}

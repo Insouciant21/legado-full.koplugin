@@ -102,7 +102,7 @@ export function SourceDebugModal({
         </>
       }
     >
-      <div className="m3-stack" style={{ gap: 14 }}>
+      <div className="m3-stack m3-gap-3-5">
         <div className="m3-row" style={{ gap: 10, alignItems: 'flex-end', flexWrap: 'wrap' }}>
           <div style={{ flex: '1 1 220px' }}>
             <M3TextField
@@ -122,7 +122,7 @@ export function SourceDebugModal({
           />
         </div>
 
-        <div className="m3-row-wrap" style={{ gap: 6 }}>
+        <div className="m3-row-wrap m3-gap-1-5">
           <M3Chip selectable selected={checkSearch} onClick={() => setCheckSearch(v => !v)}>搜索</M3Chip>
           <M3Chip selectable selected={checkDiscovery} onClick={() => setCheckDiscovery(v => !v)}>发现</M3Chip>
           <M3Chip selectable selected={checkInfo} onClick={() => setCheckInfo(v => !v)}>详情</M3Chip>
@@ -134,9 +134,9 @@ export function SourceDebugModal({
         {error && <M3Alert tone="error">{error}</M3Alert>}
 
         {result && (
-          <div className="m3-stack" style={{ gap: 12 }}>
-            <div className="m3-between" style={{ flexWrap: 'wrap', gap: 8 }}>
-              <div className="m3-row-wrap" style={{ gap: 6 }}>
+          <div className="m3-stack">
+            <div className="m3-between m3-wrap m3-gap-2">
+              <div className="m3-row-wrap m3-gap-1-5">
                 <M3Tag tone={result.ok ? 'success' : 'error'}>
                   {result.ok ? '全部通过' : '存在失败'}
                 </M3Tag>
@@ -157,8 +157,8 @@ export function SourceDebugModal({
             <div className="m3-debug-steps">
               {result.steps.map((step, idx) => (
                 <div key={`${step.step}-${idx}`} className="m3-debug-step" data-ok={step.ok ? 'true' : 'false'}>
-                  <div className="m3-between" style={{ gap: 8 }}>
-                    <div className="m3-row" style={{ gap: 6 }}>
+                  <div className="m3-between m3-gap-2">
+                    <div className="m3-row m3-gap-1-5">
                       <Icon name={step.ok ? 'checkCircle' : 'alert'} size={15} />
                       <span className="m3-title-sm">{STEP_LABELS[step.step] ?? step.step}</span>
                     </div>
@@ -175,7 +175,7 @@ export function SourceDebugModal({
 
             {result.book && (
               <div className="m3-surface-box m3-stack" style={{ gap: 4, padding: 12 }}>
-                <div className="m3-row-wrap" style={{ gap: 8 }}>
+                <div className="m3-row-wrap">
                   <span className="m3-title-sm">{result.book.name}</span>
                   {result.book.author && <span className="m3-body-xs m3-muted">{result.book.author}</span>}
                   {result.book.chapterCount > 0 && <M3Tag tone="neutral" size="xs">{result.book.chapterCount} 章</M3Tag>}

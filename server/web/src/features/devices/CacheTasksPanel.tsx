@@ -378,9 +378,9 @@ export function CacheTasksPanel({
   }
 
   return (
-    <div className="m3-stack" style={{ gap: 12 }}>
-      <div className="m3-between" style={{ flexWrap: 'wrap', gap: 8 }}>
-        <div className="m3-row-wrap" style={{ gap: 6 }}>
+    <div className="m3-stack">
+      <div className="m3-between m3-wrap m3-gap-2">
+        <div className="m3-row-wrap m3-gap-1-5">
           <M3Chip variant="filter" selected={filter === 'all'} onClick={() => setFilter('all')}>
             全部 ({tasks.length})
           </M3Chip>
@@ -407,7 +407,7 @@ export function CacheTasksPanel({
           title={filter === 'active' ? '当前没有进行中的缓存任务' : '当前没有异常或已暂停的任务'}
         />
       ) : (
-        <div className="m3-stack" style={{ gap: 10 }}>
+        <div className="m3-stack m3-gap-2-5">
           {filteredTasks.map(item => {
             const key = taskKey(item)
             const meta = statusMeta(item)
@@ -424,8 +424,8 @@ export function CacheTasksPanel({
                 <div className="m3-stack" style={{ gap: 10, minWidth: 0 }}>
                   <div className="m3-between" style={{ alignItems: 'flex-start', gap: 12, flexWrap: 'wrap' }}>
                     <div className="m3-stack" style={{ gap: 4, minWidth: 0, flex: '1 1 200px' }}>
-                      <div className="m3-row-wrap" style={{ gap: 6 }}>
-                        <span className="m3-body-md m3-truncate" style={{ fontWeight: 600 }}>
+                      <div className="m3-row-wrap m3-gap-1-5">
+                        <span className="m3-body-md m3-truncate m3-strong">
                           {item.name}
                         </span>
                         <M3Tag tone={meta.tone} size="xs">{meta.label}</M3Tag>
@@ -464,7 +464,7 @@ export function CacheTasksPanel({
                     </div>
                   </div>
 
-                  <div className="m3-stack" style={{ gap: 6 }}>
+                  <div className="m3-stack m3-gap-1-5">
                     <div className="m3-between">
                       <span className="m3-body-xs m3-muted">
                         已缓存 {item.cachedChapters} / {total > 0 ? total : '?'} 章

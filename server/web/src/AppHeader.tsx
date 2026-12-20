@@ -288,7 +288,7 @@ export function AppHeader({
             </M3IconButton>
           }
           trailing={
-            <div className="m3-row" style={{ gap: 2 }}>
+            <div className="m3-row m3-gap-0-5">
               <M3IconButton
                 variant="standard"
                 title={t(currentThemeMeta.key, currentThemeMeta.name)}

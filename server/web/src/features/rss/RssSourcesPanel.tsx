@@ -243,13 +243,13 @@ export default function RssSourcesPanel({ selectedId, onSelectId }: Props) {
         onChange={e => void handleLocalImport(e.target.files?.[0])}
       />
 
-      <section className="m3-sources-list-pane m3-stack" style={{ gap: 12 }}>
-        <div className="m3-between" style={{ flexWrap: 'wrap', gap: 8 }}>
-          <div className="m3-row" style={{ gap: 8 }}>
+      <section className="m3-sources-list-pane m3-stack">
+        <div className="m3-between m3-wrap m3-gap-2">
+          <div className="m3-row">
             <span className="m3-title-md">订阅源</span>
             <M3Tag tone="primary">{sources.length}</M3Tag>
           </div>
-          <div className="m3-row" style={{ gap: 6, flexWrap: 'wrap' }}>
+          <div className="m3-row m3-wrap m3-gap-1-5">
             <M3Button
               size="xs"
               variant="filled"
@@ -304,7 +304,7 @@ export default function RssSourcesPanel({ selectedId, onSelectId }: Props) {
           icon={<Icon name="search" size={16} />}
         />
 
-        <div className="m3-row" style={{ gap: 8 }}>
+        <div className="m3-row">
           <M3Select
             value={groupFilter}
             onChange={setGroupFilter}
@@ -334,7 +334,7 @@ export default function RssSourcesPanel({ selectedId, onSelectId }: Props) {
           <div className="m3-stack" style={{ gap: 8, padding: 10, borderRadius: 12, background: 'var(--mtrl-sys-color-surface-container-low)' }}>
             <div className="m3-between">
               <span className="m3-body-xs">已选 {selectedIds.size} 条</span>
-              <div className="m3-row" style={{ gap: 4 }}>
+              <div className="m3-row m3-gap-1">
                 <M3Button size="xs" variant="text" onClick={() => setSelectedIds(new Set(filtered.map(s => s.id)))}>
                   全选当前
                 </M3Button>
@@ -343,7 +343,7 @@ export default function RssSourcesPanel({ selectedId, onSelectId }: Props) {
                 </M3Button>
               </div>
             </div>
-            <div className="m3-row-wrap" style={{ gap: 6 }}>
+            <div className="m3-row-wrap m3-gap-1-5">
               <M3Chip variant="assist" disabled={busyBatch} onClick={() => void handleBatchAction('enable')}>启用</M3Chip>
               <M3Chip variant="assist" disabled={busyBatch} onClick={() => void handleBatchAction('disable')}>禁用</M3Chip>
               <M3Chip variant="assist" disabled={busyBatch} onClick={() => void handleBatchAction('set_group')}>设分组</M3Chip>
@@ -353,7 +353,7 @@ export default function RssSourcesPanel({ selectedId, onSelectId }: Props) {
           </div>
         )}
 
-        <div className="m3-sources-list-scroll m3-stack" style={{ gap: 8 }}>
+        <div className="m3-sources-list-scroll m3-stack m3-gap-2">
           {loading ? (
             <div className="m3-empty-state" style={{ minHeight: 200 }}>
               <M3Spinner size={20} />
@@ -362,7 +362,7 @@ export default function RssSourcesPanel({ selectedId, onSelectId }: Props) {
             <M3EmptyState
               icon={<Icon name="rss" size={26} />}
               title={
-                <div className="m3-stack" style={{ gap: 4 }}>
+                <div className="m3-stack m3-gap-1">
                   <span>没有匹配的订阅源</span>
                   <span className="m3-body-xs m3-muted">可以通过上方“更多 → 网络导入/本地 JSON”导入 Android rssSources.json，或点击“新建”。</span>
                 </div>
@@ -390,8 +390,8 @@ export default function RssSourcesPanel({ selectedId, onSelectId }: Props) {
                     }
                   }}
                 >
-                  <div className="m3-between" style={{ gap: 8 }}>
-                    <div className="m3-row" style={{ gap: 8, minWidth: 0, flex: 1 }}>
+                  <div className="m3-between m3-gap-2">
+                    <div className="m3-row m3-flex-1">
                       {isBatchMode && (
                         <M3Checkbox
                           checked={checked}
@@ -405,8 +405,8 @@ export default function RssSourcesPanel({ selectedId, onSelectId }: Props) {
                           }}
                         />
                       )}
-                      <div className="m3-stack" style={{ gap: 2, minWidth: 0, flex: 1 }}>
-                        <div className="m3-row" style={{ gap: 6 }}>
+                      <div className="m3-stack m3-flex-1 m3-gap-0-5">
+                        <div className="m3-row m3-gap-1-5">
                           <span className="m3-title-sm m3-truncate">{item.sourceName}</span>
                           {item.singleUrl && <M3Tag tone="primary">单源</M3Tag>}
                           {item.hasLogin && (
@@ -486,16 +486,16 @@ export default function RssSourcesPanel({ selectedId, onSelectId }: Props) {
         ) : activeId ? (
           detailLoading ? (
             <div className="m3-empty-state m3-sources-empty">
-              <div className="m3-row" style={{ gap: 10 }}>
+              <div className="m3-row m3-gap-2-5">
                 <M3Spinner size={20} />
                 <span className="m3-body-sm m3-muted">正在加载订阅源详情…</span>
               </div>
             </div>
           ) : detailError ? (
             <M3Alert tone="error" icon={<Icon name="alert" size={18} />}>
-              <div className="m3-stack" style={{ gap: 8 }}>
+              <div className="m3-stack m3-gap-2">
                 <span>{detailError}</span>
-                <div className="m3-row" style={{ gap: 8 }}>
+                <div className="m3-row">
                   <M3Button size="xs" variant="tonal" onClick={() => void loadDetail(activeId)}>
                     重试
                   </M3Button>
@@ -559,13 +559,13 @@ export default function RssSourcesPanel({ selectedId, onSelectId }: Props) {
             className="m3-sources-empty"
             icon={<Icon name="rss" size={30} />}
             title={
-              <div className="m3-stack" style={{ gap: 4 }}>
+              <div className="m3-stack m3-gap-1">
                 <span>选择或新建订阅源</span>
                 <span className="m3-body-xs m3-muted">支持 Android Legado rssSources.json 规则编辑、在线调试、登录鉴权与批量管理。</span>
               </div>
             }
             action={
-              <div className="m3-row" style={{ gap: 8 }}>
+              <div className="m3-row">
                 <M3Button size="sm" variant="filled" onClick={() => setIsCreating(true)}>
                   新建订阅源
                 </M3Button>
