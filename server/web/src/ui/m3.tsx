@@ -25,7 +25,6 @@ import {
   LoadingIndicator,
   Menu,
   MenuItem,
-  NavigationDrawer,
   Progress,
   Select,
   SelectOption,
@@ -483,11 +482,12 @@ export const M3TextField = forwardRef<M3TextFieldHandle, M3TextFieldProps>(funct
   const effectiveType = type === 'password' && togglePassword && showPassword ? 'text' : type
   const showPasswordToggle = Boolean(type === 'password' && togglePassword)
   const showClear = Boolean(clearable && !showPasswordToggle && value.length > 0 && !disabled && !readonly)
-  const trailingNode = showPasswordToggle
+  const hasInteractiveEndOverlay = Boolean(!showPasswordToggle && !showClear && endIcon)
+  const builtInTrailingNode = showPasswordToggle
     ? <Icon name={showPassword ? 'eyeOff' : 'eye'} size={18} />
     : showClear
       ? <Icon name="close" size={18} />
-      : endIcon
+      : undefined
   const trailingLabel = showPasswordToggle
     ? (showPassword ? '隐藏密码' : '显示密码')
     : showClear
@@ -502,7 +502,7 @@ export const M3TextField = forwardRef<M3TextFieldHandle, M3TextFieldProps>(funct
     }
   }
 
-  return (
+  const textFieldEl = (
     <TextField
       ref={hostRef as React.Ref<never>}
       variant={variant}
@@ -512,7 +512,7 @@ export const M3TextField = forwardRef<M3TextFieldHandle, M3TextFieldProps>(funct
       placeholder={placeholder}
       supportingText={helper}
       leadingIcon={renderIconHtml(icon)}
-      trailingIcon={renderIconHtml(trailingNode)}
+      trailingIcon={renderIconHtml(builtInTrailingNode)}
       trailingIconLabel={trailingLabel}
       disabled={disabled || undefined}
       required={required || undefined}
@@ -520,8 +520,8 @@ export const M3TextField = forwardRef<M3TextFieldHandle, M3TextFieldProps>(funct
       autocomplete={autoComplete}
       enterkeyhint={enterKeyHint}
       aria-label={ariaLabel ?? label ?? placeholder}
-      className={['m3-text-field', className || ''].filter(Boolean).join(' ')}
-      style={style}
+      className={['m3-text-field', hasInteractiveEndOverlay ? 'm3-text-field-has-trailing' : '', hasInteractiveEndOverlay ? '' : (className || '')].filter(Boolean).join(' ')}
+      style={hasInteractiveEndOverlay ? undefined : style}
       onInput={event => {
         const next = (event as CustomEvent<{ value: string }>).detail?.value ?? ''
         onChange?.(next)
@@ -529,6 +529,17 @@ export const M3TextField = forwardRef<M3TextFieldHandle, M3TextFieldProps>(funct
       onTrailing={handleTrailing}
       onKeyDown={onKeyDown}
     />
+  )
+
+  if (!hasInteractiveEndOverlay) {
+    return textFieldEl
+  }
+
+  return (
+    <div className={['m3-text-field-wrap', className || ''].filter(Boolean).join(' ')} style={style}>
+      {textFieldEl}
+      <span className="m3-text-field-trailing-overlay">{endIcon}</span>
+    </div>
   )
 })
 
@@ -569,6 +580,7 @@ export function M3Select({
   style,
   'aria-label': ariaLabel,
 }: M3SelectProps) {
+  const wrapRef = useRef<HTMLDivElement | null>(null)
   const hasEmptyOption = options.some(opt => opt.value === '')
   const encodeValue = (v: string) => (v === '' && hasEmptyOption ? M3_SELECT_EMPTY_SENTINEL : v)
   const decodeValue = (v: string | null) => {
@@ -578,8 +590,70 @@ export function M3Select({
   const encodedValue = encodeValue(value)
   const mappedPlacement = placement === 'top' ? 'top-start' : 'bottom-start'
 
+  // Close the inner dropdown menu if its trigger scrolls outside the viewport or clipping container.
+  useEffect(() => {
+    const wrap = wrapRef.current
+    if (!wrap) return
+
+    const getOpenMenu = (): (HTMLElement & { hidePopover?: () => void }) | null => {
+      const host = wrap.querySelector('m-select') as HTMLElement | null
+      const root = host?.shadowRoot
+      if (!root) return null
+      const openMenu = root.querySelector('.mtrl-menu--open, .mtrl-menu:popover-open, m-menu[open]') as (HTMLElement & { hidePopover?: () => void }) | null
+      return openMenu
+    }
+
+    const isClippedOrOffscreen = (): boolean => {
+      const rect = wrap.getBoundingClientRect()
+      if (rect.width === 0 && rect.height === 0) return false
+      const vh = window.innerHeight || document.documentElement.clientHeight || 800
+      const vw = window.innerWidth || document.documentElement.clientWidth || 1200
+      if (rect.bottom <= 0 || rect.top >= vh || rect.right <= 0 || rect.left >= vw) {
+        return true
+      }
+      let node: HTMLElement | null = wrap.parentElement
+      while (node && node !== document.body && node !== document.documentElement) {
+        const cs = window.getComputedStyle(node)
+        const clipsY = /(auto|scroll|overlay|hidden|clip)/.test(cs.overflowY)
+        const clipsX = /(auto|scroll|overlay|hidden|clip)/.test(cs.overflowX)
+        if (clipsY || clipsX) {
+          const cr = node.getBoundingClientRect()
+          if (cr.width > 0 && cr.height > 0) {
+            if (clipsY && (rect.bottom <= cr.top || rect.top >= cr.bottom)) return true
+            if (clipsX && (rect.right <= cr.left || rect.left >= cr.right)) return true
+          }
+        }
+        node = node.parentElement
+      }
+      return false
+    }
+
+    const handleScrollOrResize = (event: Event) => {
+      const menu = getOpenMenu()
+      if (!menu) return
+      if (event.type === 'scroll') {
+        const target = event.target
+        if (target instanceof Node && (target === menu || menu.contains(target))) return
+      }
+      if (!isClippedOrOffscreen()) return
+      try {
+        menu.hidePopover?.()
+      } catch {
+        // ignore
+      }
+      menu.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, composed: true }))
+    }
+
+    window.addEventListener('scroll', handleScrollOrResize, { capture: true, passive: true })
+    window.addEventListener('resize', handleScrollOrResize, { passive: true })
+    return () => {
+      window.removeEventListener('scroll', handleScrollOrResize, { capture: true })
+      window.removeEventListener('resize', handleScrollOrResize)
+    }
+  }, [])
+
   return (
-    <div className={['m3-select-wrap', className || ''].filter(Boolean).join(' ')} style={style}>
+    <div ref={wrapRef} className={['m3-select-wrap', className || ''].filter(Boolean).join(' ')} style={style}>
       <Select
         variant={variant}
         label={label ?? placeholder}
@@ -681,11 +755,15 @@ export function M3Dialog({
       subtitle={typeof description === 'string' ? description : undefined}
       noCloseOnEscape={!closeOnEsc || undefined}
       noCloseOnScrimClick={!closeOnOverlayClick || undefined}
-      headline={headline}
+      headline={headline != null ? <span className="m3-dialog-headline">{headline}</span> : undefined}
       actions={actions ? <div className="m3-dialog-actions">{actions}</div> : undefined}
       className={classes}
       style={style}
-      onClose={() => onCloseRef.current()}
+      onClose={event => {
+        // Ignore bubbled `close` events from nested overlays (e.g. m-menu inside dialog).
+        if (event.target !== event.currentTarget) return
+        onCloseRef.current()
+      }}
     >
       <div className="m3-dialog-body">
         {description && typeof description !== 'string' && (
@@ -714,22 +792,50 @@ export function M3Drawer({
   style,
   children,
 }: M3DrawerProps) {
+  const dialogRef = useRef<HTMLDialogElement | null>(null)
   const onCloseRef = useRef(onClose)
   onCloseRef.current = onClose
+
+  useEffect(() => {
+    const dialog = dialogRef.current
+    if (!dialog) return
+    if (open) {
+      if (!dialog.open) {
+        try {
+          dialog.showModal()
+        } catch {
+          dialog.setAttribute('open', '')
+        }
+      }
+    } else if (dialog.open) {
+      dialog.close()
+    }
+  }, [open])
 
   if (!open) return null
 
   return (
-    <NavigationDrawer
-      open={open}
-      modal
-      position={placement}
-      className={['m3-drawer', className || ''].filter(Boolean).join(' ')}
+    <dialog
+      ref={dialogRef}
+      data-placement={placement}
+      className={['m3-drawer-dialog', className || ''].filter(Boolean).join(' ')}
       style={style}
-      onClose={() => onCloseRef.current()}
+      onCancel={event => {
+        event.preventDefault()
+        onCloseRef.current()
+      }}
+      onClose={event => {
+        if (event.target !== event.currentTarget) return
+        onCloseRef.current()
+      }}
+      onClick={event => {
+        if (event.target === event.currentTarget) {
+          onCloseRef.current()
+        }
+      }}
     >
-      {children}
-    </NavigationDrawer>
+      <div className="m3-drawer-surface">{children}</div>
+    </dialog>
   )
 }
 
@@ -801,6 +907,7 @@ export interface M3SegmentedProps<T extends string = string> {
   onChange: (value: T) => void
   options: M3SegmentedOption<T>[]
   size?: 'xs' | 's' | 'm'
+  required?: boolean
   fullWidth?: boolean
   className?: string
   'aria-label'?: string
@@ -814,6 +921,7 @@ export function M3Segmented<T extends string = string>({
   onChange,
   options,
   size = 's',
+  required = false,
   fullWidth = false,
   className,
   'aria-label': ariaLabel,
@@ -828,7 +936,7 @@ export function M3Segmented<T extends string = string>({
       selection="single"
       size={size}
       shape="round"
-      required
+      required={required}
       equalWidth={fullWidth || undefined}
       value={value}
       aria-label={ariaLabel}
@@ -846,7 +954,7 @@ export function M3Segmented<T extends string = string>({
           label={opt.label}
           icon={renderIconHtml(opt.icon)}
           disabled={opt.disabled || undefined}
-          selected={opt.value === value || undefined}
+          selected={opt.value === value}
         />
       ))}
     </ButtonGroup>
@@ -889,12 +997,15 @@ export function M3Chip({
   const label = typeof children === 'string' || typeof children === 'number' ? String(children) : ''
   const isInteractive = selectable ?? (variant === 'filter')
 
-  if (typeof children !== 'string' && typeof children !== 'number') {
+  // Render an accessible M3e button chip for rich children, action chips (assist/suggestion),
+  // non-selectable chips, and deletable chips so clicks and deletes each fire reliably once.
+  if ((typeof children !== 'string' && typeof children !== 'number') || !isInteractive || deletable) {
     return (
       <button
         type="button"
         disabled={disabled}
         title={title}
+        aria-pressed={isInteractive ? selected : undefined}
         className={[
           'm3-chip-rich',
           `m3-chip-rich-${variant}`,
@@ -937,27 +1048,22 @@ export function M3Chip({
 
   return (
     <Chips
-      selection={isInteractive ? 'single' : 'none'}
-      value={selected ? 'item' : undefined}
+      selection="single"
+      value={selected ? 'item' : ''}
       className={['m3-chips-single', className || ''].filter(Boolean).join(' ')}
       style={style}
       title={title}
       onChange={() => {
         if (!disabled) onClick?.()
       }}
-      onRemove={() => {
-        if (!disabled) onDelete?.()
-      }}
     >
       <Chip
         value="item"
         label={label}
-        variant={deletable ? 'input' : variant}
+        variant={variant}
         icon={renderIconHtml(icon)}
         trailingIcon={renderIconHtml(endIcon)}
-        removeLabel={deletable ? '删除' : undefined}
-        selectable={isInteractive ? undefined : 'false'}
-        selected={selected || undefined}
+        selected={Boolean(selected)}
         elevated={elevated || undefined}
         disabled={disabled || undefined}
       />
@@ -1022,7 +1128,7 @@ export function M3Checkbox({
   const checkbox = (
     <Checkbox
       checked={checked}
-      indeterminate={indeterminate || undefined}
+      indeterminate={Boolean(indeterminate)}
       disabled={disabled || undefined}
       aria-label={ariaLabel ?? labelText}
       className={className}
@@ -1147,8 +1253,12 @@ export function M3DropdownMenu({
         variant="vertical"
         color="standard"
         dense
-        onClose={() => setOpen(false)}
+        onClose={event => {
+          event.stopPropagation()
+          setOpen(false)
+        }}
         onSelect={event => {
+          event.stopPropagation()
           const key = (event as CustomEvent<{ value: string }>).detail?.value
           const matched = items.find(item => item.key === key)
           setOpen(false)
@@ -1425,7 +1535,7 @@ export function M3Progress({
       thickness="thin"
       value={indeterminate ? undefined : value}
       max={indeterminate ? undefined : max}
-      indeterminate={indeterminate || undefined}
+      indeterminate={Boolean(indeterminate)}
       aria-label={ariaLabel}
       className={className}
       style={{ width: '100%', ...style }}

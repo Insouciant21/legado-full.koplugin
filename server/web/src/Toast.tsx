@@ -1,48 +1,105 @@
-import 'material/styles/snackbar'
-import { createSnackbar, type SnackbarComponent } from 'material'
-
 export type ToastType = 'success' | 'info' | 'error' | 'warning'
 
-const activeSnackbars = new Map<string, SnackbarComponent>()
+type ActiveToast = {
+  id: string
+  el: HTMLDivElement
+  timer: number | null
+}
+
 let seq = 0
+const activeToasts = new Map<string, ActiveToast>()
+let hostEl: HTMLDivElement | null = null
+
+function ensureHost(): HTMLDivElement {
+  if (hostEl && hostEl.isConnected) return hostEl
+  const el = document.createElement('div')
+  el.className = 'm3-toast-host'
+  el.setAttribute('popover', 'manual')
+  el.setAttribute('aria-live', 'polite')
+  el.setAttribute('aria-atomic', 'false')
+  document.body.appendChild(el)
+  hostEl = el
+  return el
+}
+
+function showHostTopLayer(host: HTMLDivElement): void {
+  const pop = host as HTMLDivElement & {
+    showPopover?: () => void
+    hidePopover?: () => void
+    matches: (selector: string) => boolean
+  }
+  try {
+    // Re-entering popover top layer guarantees rendering above any modal <dialog>
+    // opened after the previous toast, while keeping document CSS intact.
+    if (pop.matches(':popover-open')) {
+      pop.hidePopover?.()
+    }
+    pop.showPopover?.()
+  } catch {
+    // Fallback for browsers without popover API: CSS fixed positioning still applies.
+  }
+}
+
+function hideHostIfEmpty(): void {
+  if (!hostEl || activeToasts.size > 0) return
+  const pop = hostEl as HTMLDivElement & { hidePopover?: () => void; matches: (selector: string) => boolean }
+  try {
+    if (pop.matches(':popover-open')) {
+      pop.hidePopover?.()
+    }
+  } catch {
+    // ignore
+  }
+}
+
+function removeToast(id: string): void {
+  const entry = activeToasts.get(id)
+  if (!entry) return
+  if (entry.timer !== null) {
+    window.clearTimeout(entry.timer)
+  }
+  entry.el.remove()
+  activeToasts.delete(id)
+  hideHostIfEmpty()
+}
 
 export const toast = {
   show(message: string, type: ToastType = 'info', duration = 3000) {
+    if (typeof document === 'undefined') return ''
     const id = `toast-${++seq}`
-    const snackbar = createSnackbar({
-      message,
-      position: 'center',
-      dismissible: true,
-      compactClose: true,
-      duration: duration > 0 ? duration : 0,
-      queueBehavior: 'queue',
-      layer: 'top',
-      closeLabel: '关闭',
-      onClose: () => {
-        activeSnackbars.delete(id)
-        snackbar.destroy()
-      },
-    })
-    const el = snackbar.element
-    el.classList.add('m3-snackbar', `m3-snackbar-${type}`)
-    if (type === 'error') {
-      el.style.setProperty('--mtrl-sys-color-inverse-surface', 'var(--mtrl-sys-color-error-container)')
-      el.style.setProperty('--mtrl-sys-color-inverse-on-surface', 'var(--mtrl-sys-color-on-error-container)')
-      el.style.setProperty('--mtrl-sys-color-inverse-primary', 'var(--mtrl-sys-color-error)')
-    } else if (type === 'warning') {
-      el.style.setProperty('--mtrl-sys-color-inverse-surface', 'var(--mtrl-sys-color-warning-container)')
-      el.style.setProperty('--mtrl-sys-color-inverse-on-surface', 'var(--mtrl-sys-color-on-warning-container)')
+    const host = ensureHost()
+
+    // Keep single visible toast like Material snackbar queue semantics (replace oldest).
+    for (const prevId of Array.from(activeToasts.keys())) {
+      removeToast(prevId)
     }
-    activeSnackbars.set(id, snackbar)
-    snackbar.show()
+
+    const el = document.createElement('div')
+    el.className = `m3-snackbar m3-snackbar-${type}`
+    el.setAttribute('role', type === 'error' ? 'alert' : 'status')
+
+    const text = document.createElement('div')
+    text.className = 'm3-snackbar-text'
+    text.textContent = message
+
+    const closeBtn = document.createElement('button')
+    closeBtn.type = 'button'
+    closeBtn.className = 'm3-snackbar-close'
+    closeBtn.setAttribute('aria-label', '关闭')
+    closeBtn.textContent = '×'
+    closeBtn.addEventListener('click', () => removeToast(id))
+
+    el.appendChild(text)
+    el.appendChild(closeBtn)
+    host.appendChild(el)
+    showHostTopLayer(host)
+
+    const timer = duration > 0 ? window.setTimeout(() => removeToast(id), duration) : null
+    activeToasts.set(id, { id, el, timer })
     return id
   },
   dismiss(id: string) {
-    const snackbar = activeSnackbars.get(id)
-    if (snackbar) {
-      snackbar.hide()
-      activeSnackbars.delete(id)
-    }
+    removeToast(id)
   },
   success(message: string, duration = 2600) {
     return this.show(message, 'success', duration)

@@ -88,6 +88,7 @@ export default function SettingsPage({
           <M3Segmented<SettingsTab>
             value={tab}
             onChange={onTabChange}
+            required
             size={isCompact ? 'xs' : 's'}
             fullWidth={isCompact}
             aria-label="设置分区"

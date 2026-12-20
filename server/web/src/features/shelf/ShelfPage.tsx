@@ -1300,8 +1300,8 @@ export default function ShelfPage({ onOpenBook, onOpenTasks, onShelfItemsChange,
 
                 {/* Card Actions */}
                 {!batchMode && (
-                  <div className="m3-row" style={{ gap: 4 }}>
-                    <M3Button size="xs" variant="tonal" style={{ flex: 1 }} onClick={openItem}>
+                  <div className="m3-row legado-book-card-actions" style={{ gap: 2 }}>
+                    <M3Button size="xs" variant="tonal" className="legado-book-card-read-btn" onClick={openItem}>
                       {item.isReading ? '继续阅读' : '阅读'}
                     </M3Button>
                     <M3IconButton size="sm" onClick={() => setDetailItem(item)} title="书籍详情">

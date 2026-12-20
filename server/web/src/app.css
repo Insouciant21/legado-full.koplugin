@@ -2037,14 +2037,232 @@ mark.legado-highlight {
   border-radius: 0;
 }
 
-/* Expressive card fill & hover spring */
+/* Expressive card fill & zero double padding (callers own inner padding) */
 .m3-card-outlined {
   background-color: var(--surface);
 }
 
-/* Ensure long snackbar error messages wrap nicely */
-.m3-snackbar .mtrl-snackbar__label,
+.m3-card::part(content) {
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.legado-book-card::part(content) {
+  gap: 10px;
+}
+
+.legado-book-card-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 2px;
+  min-width: 0;
+}
+
+.legado-book-card-read-btn {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+@media (max-width: 419px) {
+  .legado-book-card {
+    padding: 8px;
+    gap: 8px;
+  }
+
+  .legado-book-card::part(content) {
+    gap: 8px;
+  }
+
+  .legado-book-card-read-btn {
+    flex-basis: 100%;
+    width: 100%;
+  }
+
+  .legado-book-card-actions {
+    justify-content: flex-end;
+  }
+}
+
+/* TextField trailing interactive overlay */
+.m3-text-field-wrap {
+  position: relative;
+  display: block;
+  width: 100%;
+  min-width: 0;
+}
+
+.m3-text-field-has-trailing {
+  --mtrl-text-field-trailing-space: 44px;
+}
+
+.m3-text-field-trailing-overlay {
+  position: absolute;
+  top: 50%;
+  right: 6px;
+  transform: translateY(-50%);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 2;
+}
+
+/* Dialog header wrapping (works for both string and element headlines) */
+.m3-dialog::part(header-content),
+.m3-dialog::part(header-title),
+.m3-dialog-headline {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+/* Native modal drawer (arbitrary React children + top-layer + ESC/scrim close) */
+dialog.m3-drawer-dialog {
+  position: fixed;
+  inset: 0;
+  width: min(88vw, 380px);
+  max-width: 88vw;
+  height: 100dvh;
+  max-height: 100dvh;
+  margin: 0;
+  padding: 0;
+  border: none;
+  background-color: var(--mtrl-sys-color-surface-container-low);
+  color: var(--ink);
+  box-shadow: var(--m3-elevation-4);
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+
+dialog.m3-drawer-dialog[data-placement='right'] {
+  margin-left: auto;
+  border-radius: var(--mtrl-sys-shape-corner-large) 0 0 var(--mtrl-sys-shape-corner-large);
+  animation: m3-drawer-in-right 240ms var(--m3-spring-spatial-default);
+}
+
+dialog.m3-drawer-dialog[data-placement='left'] {
+  margin-right: auto;
+  border-radius: 0 var(--mtrl-sys-shape-corner-large) var(--mtrl-sys-shape-corner-large) 0;
+  animation: m3-drawer-in-left 240ms var(--m3-spring-spatial-default);
+}
+
+dialog.m3-drawer-dialog::backdrop {
+  background-color: rgba(0, 0, 0, 0.36);
+}
+
+.m3-drawer-surface {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
+}
+
+@keyframes m3-drawer-in-right {
+  from {
+    transform: translateX(100%);
+  }
+  to {
+    transform: translateX(0);
+  }
+}
+
+@keyframes m3-drawer-in-left {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(0);
+  }
+}
+
+/* Self-contained top-layer popover Toast (keeps document CSS even above modal dialogs) */
+.m3-toast-host {
+  position: fixed;
+  inset: auto 0 max(18px, var(--safe-bottom)) 0;
+  margin: 0 auto;
+  padding: 0 16px;
+  border: none;
+  background: transparent;
+  width: fit-content;
+  max-width: min(560px, 100vw);
+  overflow: visible;
+  pointer-events: none;
+  z-index: 3200;
+}
+
+.m3-toast-host:not(:popover-open) {
+  display: none;
+}
+
+.m3-toast-host:popover-open {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+}
+
 .m3-snackbar {
+  pointer-events: auto;
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  width: fit-content;
+  max-width: min(528px, calc(100vw - 32px));
+  padding: 12px 12px 12px 16px;
+  border-radius: var(--mtrl-sys-shape-corner-small);
+  background-color: var(--mtrl-sys-color-inverse-surface);
+  color: var(--mtrl-sys-color-inverse-on-surface);
+  box-shadow: var(--m3-elevation-4);
+  font-family: var(--font-sans);
+  font-size: 0.875rem;
+  line-height: 1.45;
+}
+
+.m3-snackbar-error {
+  background-color: var(--mtrl-sys-color-error-container);
+  color: var(--mtrl-sys-color-on-error-container);
+}
+
+.m3-snackbar-warning {
+  background-color: var(--mtrl-sys-color-warning-container);
+  color: var(--mtrl-sys-color-on-warning-container);
+}
+
+.m3-snackbar-text {
+  flex: 1 1 auto;
+  min-width: 0;
   white-space: pre-wrap;
   word-break: break-word;
+  overflow-wrap: anywhere;
+  max-height: 55dvh;
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+
+.m3-snackbar-close {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border: none;
+  border-radius: var(--mtrl-sys-shape-corner-full);
+  background: transparent;
+  color: inherit;
+  font-size: 1.15rem;
+  line-height: 1;
+  cursor: pointer;
+  opacity: 0.8;
+}
+
+.m3-snackbar-close:hover {
+  opacity: 1;
+  background-color: color-mix(in srgb, currentColor 12%, transparent);
 }
