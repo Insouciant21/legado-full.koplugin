@@ -856,7 +856,7 @@ export default function ShelfPage({ onOpenBook, onOpenTasks, onShelfItemsChange,
       />
 
       {/* Group Chips + Search/Sort/View Controls */}
-      <div className="m3-stack" style={{ gap: 10 }}>
+      <div className="m3-stack" style={{ gap: 16 }}>
         <div className="m3-between" style={{ gap: 8 }}>
           <div className="m3-scroll-row" style={{ flex: 1 }}>
             <M3Chip variant="filter" selected={selectedGroup === 'all'} onClick={() => setSelectedGroup('all')}>

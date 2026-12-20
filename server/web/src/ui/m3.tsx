@@ -700,14 +700,24 @@ export function M3Select({
       const root = menu.getRootNode()
       if (root instanceof ShadowRoot) {
         const input = root.querySelector<HTMLInputElement>('input[role="combobox"]')
-        input?.dispatchEvent(
-          new KeyboardEvent('keydown', {
-            key: 'Escape',
-            bubbles: true,
-            cancelable: true,
-            composed: false,
-          }),
-        )
+        if (!input) return
+        const escapeEvent = new KeyboardEvent('keydown', {
+          key: 'Escape',
+          bubbles: true,
+          cancelable: true,
+          composed: false,
+        })
+        // Guard bubble phase on wrapper in case a browser ignores `composed: false`
+        // on synthetic KeyboardEvents (observed in Firefox).
+        const stopLeak = (e: Event) => {
+          if (e === escapeEvent) e.stopPropagation()
+        }
+        wrap.addEventListener('keydown', stopLeak)
+        try {
+          input.dispatchEvent(escapeEvent)
+        } finally {
+          wrap.removeEventListener('keydown', stopLeak)
+        }
       }
     }
 
@@ -1162,9 +1172,62 @@ export function M3Chip({
   const label = typeof children === 'string' || typeof children === 'number' ? String(children) : ''
   const isInteractive = selectable ?? (variant === 'filter')
 
-  // Render an accessible M3e button chip for rich children, action chips (assist/suggestion),
-  // non-selectable chips, and deletable chips so clicks and deletes each fire reliably once.
-  if ((typeof children !== 'string' && typeof children !== 'number') || !isInteractive || deletable) {
+  // Render an accessible M3e chip for rich children, action chips (assist/suggestion),
+  // non-selectable chips, and deletable chips so clicks and deletes each fire reliably once
+  // without nesting interactive elements.
+  if (deletable) {
+    const hasMainAction = Boolean(onClick || isInteractive)
+    return (
+      <span
+        className={[
+          'm3-chip-rich',
+          'm3-chip-rich-group',
+          `m3-chip-rich-${variant}`,
+          selected ? 'm3-chip-rich-selected' : '',
+          elevated ? 'm3-chip-rich-elevated' : '',
+          disabled ? 'm3-chip-rich-disabled' : '',
+          className || '',
+        ].filter(Boolean).join(' ')}
+        style={style}
+        title={title}
+      >
+        {hasMainAction ? (
+          <button
+            type="button"
+            disabled={disabled}
+            aria-pressed={isInteractive ? selected : undefined}
+            className="m3-chip-rich-main"
+            onClick={() => {
+              if (!disabled) onClick?.()
+            }}
+          >
+            {icon && <span className="m3-slot-icon">{icon}</span>}
+            <span className="m3-chip-rich-label">{children}</span>
+            {endIcon && <span className="m3-slot-icon">{endIcon}</span>}
+          </button>
+        ) : (
+          <span className="m3-chip-rich-main m3-chip-rich-static">
+            {icon && <span className="m3-slot-icon">{icon}</span>}
+            <span className="m3-chip-rich-label">{children}</span>
+            {endIcon && <span className="m3-slot-icon">{endIcon}</span>}
+          </span>
+        )}
+        <button
+          type="button"
+          disabled={disabled}
+          aria-label="删除"
+          className="m3-chip-rich-close"
+          onClick={() => {
+            if (!disabled) onDelete?.()
+          }}
+        >
+          <Icon name="close" size={14} />
+        </button>
+      </span>
+    )
+  }
+
+  if ((typeof children !== 'string' && typeof children !== 'number') || !isInteractive) {
     return (
       <button
         type="button"
@@ -1186,27 +1249,6 @@ export function M3Chip({
         {icon && <span className="m3-slot-icon">{icon}</span>}
         <span className="m3-chip-rich-label">{children}</span>
         {endIcon && <span className="m3-slot-icon">{endIcon}</span>}
-        {deletable && (
-          <span
-            role="button"
-            tabIndex={disabled ? -1 : 0}
-            aria-label="删除"
-            className="m3-chip-rich-close"
-            onClick={e => {
-              e.stopPropagation()
-              if (!disabled) onDelete?.()
-            }}
-            onKeyDown={e => {
-              if (e.key === 'Enter' || e.key === ' ') {
-                e.preventDefault()
-                e.stopPropagation()
-                if (!disabled) onDelete?.()
-              }
-            }}
-          >
-            <Icon name="close" size={14} />
-          </span>
-        )}
       </button>
     )
   }

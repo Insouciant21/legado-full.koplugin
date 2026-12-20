@@ -602,6 +602,7 @@ export default function ExplorePage({
           type="button"
           className={`m3-login-fillet-btn m3-explore-cat-btn${isActive ? ' m3-explore-cat-active' : ''}`}
           style={{ justifyContent }}
+          aria-pressed={isActive}
           title={label}
           onClick={() => handleSelectCategory(item)}
         >

@@ -296,6 +296,40 @@ m-dialog {
   flex-shrink: 0;
 }
 
+.m3-automation-tag {
+  max-width: 100%;
+  min-width: 0;
+  flex-shrink: 1;
+  overflow: hidden;
+}
+
+.m3-automation-tag > .m3-tag-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.m3-automation-problem-btn {
+  flex-shrink: 1;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.m3-automation-problem-btn::part(button) {
+  justify-content: flex-start;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.m3-automation-problem-btn::part(label) {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .m3-surface-tonal {
   background-color: var(--surface-high);
   border-radius: var(--mtrl-sys-shape-corner-large);
@@ -682,7 +716,8 @@ m-navigation-bar.m3-mobile-nav-bar {
   flex-wrap: nowrap;
   scrollbar-width: none;
   -webkit-overflow-scrolling: touch;
-  padding-bottom: 2px;
+  padding-block: 8px;
+  margin-block: -8px;
 }
 
 .m3-scroll-row::-webkit-scrollbar {
@@ -694,6 +729,11 @@ m-navigation-bar.m3-mobile-nav-bar {
   flex: 0 0 auto;
 }
 
+.m3-scroll-row > button.m3-chip-rich::after,
+.m3-scroll-row > .m3-chip-rich-group > button.m3-chip-rich-main::after {
+  inset-block: -9px;
+}
+
 .m3-scroll-row .m3-chip-rich-label {
   white-space: nowrap;
 }
@@ -702,7 +742,7 @@ m-navigation-bar.m3-mobile-nav-bar {
 .m3-shelf-filter-bar {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 14px;
   min-width: 0;
 }
 
@@ -1311,15 +1351,20 @@ mark.legado-highlight {
   border: 1px solid color-mix(in srgb, var(--mtrl-sys-color-outline-variant) 80%, transparent);
   background-color: var(--mtrl-sys-color-secondary-container);
   color: var(--mtrl-sys-color-on-secondary-container);
-  font: inherit;
-  font-size: 0.875rem;
-  font-weight: 500;
+  font-family: var(--font-sans);
+  font-size: var(--mtrl-sys-typescale-label-large-font-size, 0.875rem);
+  font-weight: var(--mtrl-sys-typescale-label-large-font-weight, 500);
   line-height: 1.3;
   cursor: pointer;
   user-select: none;
   -webkit-user-select: none;
   touch-action: manipulation;
-  transition: background-color 120ms ease, transform 90ms ease, opacity 120ms ease;
+  transition: background-color 140ms var(--m3-spring-effects-default), transform 120ms var(--m3-spring-spatial-fast), opacity 120ms ease;
+}
+
+.m3-login-fillet-btn:focus-visible {
+  outline: 2px solid var(--mtrl-sys-color-secondary);
+  outline-offset: 2px;
 }
 
 .m3-login-fillet-btn:hover:not(:disabled) {
@@ -1882,6 +1927,7 @@ mark.legado-highlight {
 }
 
 .m3-chip-rich {
+  position: relative;
   display: inline-flex;
   align-items: center;
   gap: 6px;
@@ -1892,18 +1938,31 @@ mark.legado-highlight {
   background-color: transparent;
   color: var(--mtrl-sys-color-on-surface-variant);
   font-family: var(--font-sans);
-  font-size: 0.84rem;
-  font-weight: 500;
+  font-size: var(--mtrl-sys-typescale-label-large-font-size, 0.875rem);
+  font-weight: var(--mtrl-sys-typescale-label-large-font-weight, 500);
   line-height: 1.3;
   cursor: pointer;
   transition: background-color 140ms ease, border-color 140ms ease, border-radius 180ms var(--m3-spring-spatial-fast);
 }
 
-.m3-chip-rich:hover:not(:disabled) {
+button.m3-chip-rich::after {
+  content: "";
+  position: absolute;
+  inset: -4px 0;
+}
+
+.m3-chip-rich:focus-visible,
+.m3-chip-rich-main:focus-visible,
+.m3-chip-rich-close:focus-visible {
+  outline: 2px solid var(--mtrl-sys-color-secondary);
+  outline-offset: 2px;
+}
+
+.m3-chip-rich:hover:not(:disabled):not(.m3-chip-rich-disabled) {
   background-color: color-mix(in srgb, var(--mtrl-sys-color-on-surface) 6%, transparent);
 }
 
-.m3-chip-rich:active:not(:disabled) {
+button.m3-chip-rich:active:not(:disabled) {
   border-radius: var(--mtrl-sys-shape-corner-full);
 }
 
@@ -1919,18 +1978,67 @@ mark.legado-highlight {
   border-color: transparent;
 }
 
-.m3-chip-rich:disabled {
+.m3-chip-rich:disabled,
+.m3-chip-rich-disabled {
   opacity: 0.5;
   cursor: not-allowed;
 }
 
+.m3-chip-rich-group {
+  padding: 0;
+  gap: 0;
+  cursor: default;
+}
+
+.m3-chip-rich-main {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 30px;
+  padding: 4px 4px 4px 12px;
+  border: none;
+  border-radius: inherit;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+button.m3-chip-rich-main::after {
+  content: "";
+  position: absolute;
+  inset: -4px 0;
+}
+
+.m3-chip-rich-static {
+  cursor: default;
+}
+
 .m3-chip-rich-close {
+  position: relative;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 18px;
-  height: 18px;
+  width: 24px;
+  height: 24px;
+  margin-inline-end: 4px;
+  padding: 0;
+  border: none;
   border-radius: var(--mtrl-sys-shape-corner-full);
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+
+.m3-chip-rich-close::after {
+  content: "";
+  position: absolute;
+  inset: -8px -4px -8px 0;
+}
+
+.m3-chip-rich-close:hover:not(:disabled) {
+  background-color: color-mix(in srgb, currentColor 12%, transparent);
 }
 
 .m3-dropdown-root {
@@ -2372,7 +2480,7 @@ dialog.m3-drawer-dialog::backdrop {
   pointer-events: auto;
   display: flex;
   align-items: flex-start;
-  gap: 10px;
+  gap: 14px;
   width: fit-content;
   max-width: min(528px, calc(100vw - 32px));
   padding: 12px 12px 12px 16px;
@@ -2407,6 +2515,7 @@ dialog.m3-drawer-dialog::backdrop {
 }
 
 .m3-snackbar-close {
+  position: relative;
   flex-shrink: 0;
   display: inline-flex;
   align-items: center;
@@ -2423,7 +2532,22 @@ dialog.m3-drawer-dialog::backdrop {
   opacity: 0.8;
 }
 
+.m3-snackbar-close::after {
+  content: "";
+  position: absolute;
+  width: 48px;
+  height: 48px;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+}
+
 .m3-snackbar-close:hover {
   opacity: 1;
   background-color: color-mix(in srgb, currentColor 12%, transparent);
+}
+
+.m3-snackbar-close:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: 2px;
 }

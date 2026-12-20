@@ -5,6 +5,7 @@ import {
   M3Alert,
   M3Button,
   M3Card,
+  M3Collapse,
   M3Dialog,
   M3IconButton,
   M3Spinner,
@@ -239,23 +240,20 @@ export function RssDebugModal({ sourceId, sourceName, initialKey = '', onClose }
         )}
 
         {(lastListSrc || lastContentSrc) && (
-          <details>
-            <summary className="m3-body-xs m3-muted" style={{ cursor: 'pointer' }}>
-              查看原始抓取片段（调试）
-            </summary>
-            <div className="m3-stack" style={{ gap: 8, marginTop: 8 }}>
+          <M3Collapse summary="查看原始抓取片段（调试）">
+            <div className="m3-stack" style={{ gap: 8 }}>
               {lastListSrc && (
-                <pre className="m3-body-xs m3-mono" style={{ maxHeight: 140, overflow: 'auto', padding: 8, borderRadius: 8, background: 'var(--mtrl-sys-color-surface-container-low)', whiteSpace: 'pre-wrap', wordBreak: 'break-all' }}>
+                <pre className="m3-code-block" style={{ maxHeight: 140 }}>
                   {lastListSrc.slice(0, 3000)}
                 </pre>
               )}
               {lastContentSrc && (
-                <pre className="m3-body-xs m3-mono" style={{ maxHeight: 140, overflow: 'auto', padding: 8, borderRadius: 8, background: 'var(--mtrl-sys-color-surface-container-low)', whiteSpace: 'pre-wrap', wordBreak: 'break-all' }}>
+                <pre className="m3-code-block" style={{ maxHeight: 140 }}>
                   {lastContentSrc.slice(0, 3000)}
                 </pre>
               )}
             </div>
-          </details>
+          </M3Collapse>
         )}
       </div>
     </M3Dialog>
