@@ -3,6 +3,7 @@ import React, {
   useCallback,
   useEffect,
   useImperativeHandle,
+  useLayoutEffect,
   useRef,
   useState,
   type CSSProperties,
@@ -1054,6 +1055,74 @@ export function M3Select({
   )
 }
 
+const useIsomorphicLayoutEffect = typeof window !== 'undefined' ? useLayoutEffect : useEffect
+
+// Reconcile document.body scroll locking across sequential and nested M3Dialog
+// instances. Upstream material@3.20.2 defers `<m-dialog>` teardown to a
+// microtask in `disconnectedCallback()` and stores `scrollLock` per instance
+// without ref-counting, so swapping Dialog A -> Dialog B in one React commit
+// lets Dialog B snapshot `"hidden"` and permanently lock `body.style.overflow`
+// when Dialog B later closes (e.g. via mobile Back / CloseWatcher / popstate).
+const openDialogTokens = new Set<symbol>()
+let savedBodyOverflow: { value: string; priority: string } | null = null
+let scrollLockRafId: number | null = null
+
+function hasLiveOpenDialogElement(): boolean {
+  if (typeof document === 'undefined') return false
+  const hosts = document.querySelectorAll('m-dialog')
+  for (let i = 0; i < hosts.length; i += 1) {
+    const host = hosts[i] as HTMLElement & { component?: { isOpen?: () => boolean } }
+    if (typeof host.component?.isOpen === 'function') {
+      if (host.component.isOpen()) return true
+      continue
+    }
+    const inner = host.shadowRoot?.querySelector('dialog')
+    if (inner ? inner.open : host.hasAttribute('open')) return true
+  }
+  return false
+}
+
+function applyDialogBodyScrollLock(): void {
+  if (typeof document === 'undefined' || !document.body) return
+  const hasOpenDialog = openDialogTokens.size > 0 || hasLiveOpenDialogElement()
+  if (hasOpenDialog) {
+    if (savedBodyOverflow === null) {
+      const current = document.body.style.getPropertyValue('overflow')
+      const priority = document.body.style.getPropertyPriority('overflow')
+      // Never snapshot a stale `"hidden"` written by `<m-dialog>`'s own connectedCallback.
+      savedBodyOverflow = current === 'hidden'
+        ? { value: '', priority: '' }
+        : { value: current, priority }
+    }
+    document.body.style.overflow = 'hidden'
+    return
+  }
+  if (savedBodyOverflow !== null) {
+    if (savedBodyOverflow.value) {
+      document.body.style.setProperty('overflow', savedBodyOverflow.value, savedBodyOverflow.priority)
+    } else {
+      document.body.style.removeProperty('overflow')
+    }
+    savedBodyOverflow = null
+  } else if (document.body.style.overflow === 'hidden') {
+    document.body.style.removeProperty('overflow')
+  }
+}
+
+function scheduleDialogBodyScrollLockReconcile(): void {
+  applyDialogBodyScrollLock()
+  queueMicrotask(() => {
+    applyDialogBodyScrollLock()
+    queueMicrotask(applyDialogBodyScrollLock)
+  })
+  if (typeof window !== 'undefined' && scrollLockRafId === null) {
+    scrollLockRafId = window.requestAnimationFrame(() => {
+      scrollLockRafId = null
+      applyDialogBodyScrollLock()
+    })
+  }
+}
+
 export interface M3DialogProps {
   open: boolean
   onClose: () => void
@@ -1085,6 +1154,28 @@ export function M3Dialog({
 }: M3DialogProps) {
   const onCloseRef = useRef(onClose)
   onCloseRef.current = onClose
+  const openRef = useRef(open)
+  openRef.current = open
+  const dialogTokenRef = useRef<symbol | null>(null)
+  if (!dialogTokenRef.current) {
+    dialogTokenRef.current = Symbol('m3-dialog')
+  }
+
+  useIsomorphicLayoutEffect(() => {
+    const token = dialogTokenRef.current!
+    if (!open) {
+      if (openDialogTokens.delete(token)) {
+        scheduleDialogBodyScrollLockReconcile()
+      }
+      return
+    }
+    openDialogTokens.add(token)
+    scheduleDialogBodyScrollLockReconcile()
+    return () => {
+      openDialogTokens.delete(token)
+      scheduleDialogBodyScrollLockReconcile()
+    }
+  }, [open])
 
   useEffect(() => {
     if (!open) return
@@ -1123,11 +1214,19 @@ export function M3Dialog({
       style={style}
       onOpen={event => {
         if (event.target !== event.currentTarget) return
+        if (openRef.current && dialogTokenRef.current) {
+          openDialogTokens.add(dialogTokenRef.current)
+          scheduleDialogBodyScrollLockReconcile()
+        }
         syncToastModalHost()
       }}
       onClose={event => {
         // Ignore bubbled `close` events from nested overlays (e.g. m-menu inside dialog).
         if (event.target !== event.currentTarget) return
+        if (dialogTokenRef.current) {
+          openDialogTokens.delete(dialogTokenRef.current)
+          scheduleDialogBodyScrollLockReconcile()
+        }
         onCloseRef.current()
         window.requestAnimationFrame(() => syncToastModalHost())
       }}

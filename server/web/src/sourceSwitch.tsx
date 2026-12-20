@@ -98,6 +98,19 @@ export function SourceSwitchModal({
   const socketRef = useRef<WebSocket | null>(null)
   const hydratingRef = useRef<Set<string>>(new Set())
   const activeHydrationsRef = useRef(0)
+  const mountedRef = useRef(true)
+  const hydrationAbortRef = useRef<AbortController | null>(null)
+
+  useEffect(() => {
+    const controller = new AbortController()
+    mountedRef.current = true
+    hydrationAbortRef.current = controller
+    return () => {
+      mountedRef.current = false
+      controller.abort()
+      hydrationAbortRef.current = null
+    }
+  }, [])
 
   useEffect(() => {
     try {
@@ -118,6 +131,8 @@ export function SourceSwitchModal({
     const effectiveLoadToc = requestedOptions.loadToc || requestedOptions.loadWordCount
     const needDetails = requestedOptions.loadInfo || effectiveLoadToc
     if (!needDetails) return
+    const signal = hydrationAbortRef.current?.signal
+    if (!mountedRef.current || signal?.aborted) return
 
     const key = `${candidate.result.sourceId}\u0000${candidate.result.bookUrl}`
     const enrichmentKey = sourceSwitchEnrichmentKey(requestedOptions)
@@ -139,7 +154,9 @@ export function SourceSwitchModal({
         tocUrl: candidate.result.tocUrl,
         bookKind: candidate.result.bookKind,
         variables: candidate.result.variables,
-      })
+      }, signal)
+      if (!mountedRef.current || signal?.aborted) return
+
       let chapters = candidate.chapters
       if (effectiveLoadToc && !chapters) {
         chapters = await api.chapters(candidate.result.sourceId, candidate.result.bookUrl, details.tocUrl, {
@@ -148,7 +165,8 @@ export function SourceSwitchModal({
           tocUrl: details.tocUrl,
           bookKind: details.bookKind || candidate.result.bookKind,
           variables: details.variables,
-        })
+        }, signal)
+        if (!mountedRef.current || signal?.aborted) return
       }
 
       const best = chapters ? matchBestChapter(chapters, currentChapterTitle, currentChapterIndex) : undefined
@@ -176,10 +194,13 @@ export function SourceSwitchModal({
               bookKind: details.bookKind || candidate.result.bookKind,
               variables: details.variables,
             },
+            signal,
           )
+          if (!mountedRef.current || signal?.aborted) return
           wordCount = preview.content.length
           wordCountText = `[${wordCountChapterIndex + 1}] ${wordTitle}\n${t('source.wordCountLabel', '字数')}：${wordCount}`
         } catch (err) {
+          if (!mountedRef.current || signal?.aborted) return
           wordCount = -1
           const reason = err instanceof Error ? err.message : t('common.unknownReason', '未知原因')
           wordCountText = `[${wordCountChapterIndex + 1}] ${wordTitle}\n${t('source.wordCountFailed', '获取字数失败')}：${reason}`
@@ -187,6 +208,7 @@ export function SourceSwitchModal({
         respondTimeMs = Math.max(0, Math.round(performance.now() - startedAt))
       }
 
+      if (!mountedRef.current || signal?.aborted) return
       setCandidates(prev =>
         prev.map(c =>
           c.result.sourceId === candidate.result.sourceId && c.result.bookUrl === candidate.result.bookUrl
@@ -210,6 +232,7 @@ export function SourceSwitchModal({
         ),
       )
     } catch (err) {
+      if (!mountedRef.current || signal?.aborted) return
       const errorMsg = err instanceof Error
         ? err.message
         : requestedOptions.loadInfo
@@ -354,11 +377,11 @@ export function SourceSwitchModal({
 
       const targetTitle = chapters[targetIndex]?.title || t('reader.chapterIndex', { count: targetIndex + 1, defaultValue: `第 ${targetIndex + 1} 章` })
       toast.success(t('source.switchSourceSuccess', { source: candidate.result.sourceId, title: targetTitle, defaultValue: `已切换至【${candidate.result.sourceId}】，定位至：${targetTitle}` }))
-      onClose()
+      if (mountedRef.current) onClose()
     } catch (err) {
       toast.error(err instanceof Error ? err.message : t('source.switchSourceFailed', '切换书源失败'))
     } finally {
-      setSwitchingSourceId(null)
+      if (mountedRef.current) setSwitchingSourceId(null)
     }
   }
 
