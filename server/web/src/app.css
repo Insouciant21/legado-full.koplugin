@@ -15,7 +15,7 @@
 
   /* Semantic aliases pointing to material (MD3 Expressive 2025) HCT tokens */
   --surface: var(--mtrl-sys-color-surface-container-lowest);
-  --canvas: var(--mtrl-sys-color-surface-container);
+  --canvas: var(--mtrl-sys-color-surface);
   --surface-low: var(--mtrl-sys-color-surface-container-low);
   --surface-high: var(--mtrl-sys-color-surface-container-high);
   --surface-highest: var(--mtrl-sys-color-surface-container-highest);
@@ -72,6 +72,9 @@
 
 [data-theme-mode="dark"],
 html.theme-dark {
+  /* In MD3 dark mode, surface-container-lowest is tone 0 (#000000); keep elevated
+     surfaces on surface-container-low (#121318) so cards/headers lift above surface (#0D0E12). */
+  --surface: var(--mtrl-sys-color-surface-container-low);
   --mtrl-sys-color-success-container: #0F5223;
   --mtrl-sys-color-on-success-container: #C4EED0;
   --mtrl-sys-color-warning-container: #633B00;
@@ -645,7 +648,13 @@ m-navigation-bar.m3-mobile-nav-bar {
   bottom: 0;
   z-index: var(--z-bottom-bar);
   padding-bottom: var(--safe-bottom);
-  background-color: var(--canvas);
+  background-color: var(--mtrl-sys-color-surface-container);
+}
+
+@media (max-width: 839px) {
+  html {
+    scroll-padding-top: calc(72px + var(--safe-top));
+  }
 }
 
 .m3-main-viewport {
@@ -688,7 +697,7 @@ m-navigation-bar.m3-mobile-nav-bar {
   }
 
   .m3-workspace-surface {
-    background-color: var(--surface);
+    background-color: var(--mtrl-sys-color-surface);
     border-radius: var(--mtrl-sys-shape-corner-extra-large);
     border: none;
     min-height: calc(100dvh - 32px);
@@ -887,21 +896,21 @@ m-navigation-bar.m3-mobile-nav-bar {
   gap: 12px;
 }
 
-@container workspace (min-width: 580px) {
+@container workspace (min-width: 640px) {
   .m3-grid-books {
     grid-template-columns: repeat(3, minmax(0, 1fr));
     gap: 14px;
   }
 }
 
-@container workspace (min-width: 820px) {
+@container workspace (min-width: 880px) {
   .m3-grid-books {
     grid-template-columns: repeat(4, minmax(0, 1fr));
     gap: 16px;
   }
 }
 
-@container workspace (min-width: 1060px) {
+@container workspace (min-width: 1120px) {
   .m3-grid-books {
     grid-template-columns: repeat(5, minmax(0, 1fr));
   }
@@ -2306,7 +2315,6 @@ button.m3-chip-rich-main::after {
   height: 100%;
 }
 .m3-card-outlined::part(card) {
-  background-color: var(--surface);
   border-color: var(--legado-card-border-color, var(--mtrl-sys-color-outline-variant));
 }
 .m3-card::part(content) {
