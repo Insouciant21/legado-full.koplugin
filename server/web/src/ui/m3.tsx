@@ -3,6 +3,7 @@ import React, {
   useCallback,
   useEffect,
   useImperativeHandle,
+  useLayoutEffect,
   useRef,
   useState,
   type CSSProperties,
@@ -1054,6 +1055,142 @@ export function M3Select({
   )
 }
 
+const useIsomorphicLayoutEffect = typeof window !== 'undefined' ? useLayoutEffect : useEffect
+
+// Reconcile document.body scroll locking across sequential, nested, and
+// Suspense-deferred M3Dialog instances. Upstream material@3.20.2 defers
+// `<m-dialog>` teardown to a microtask in `disconnectedCallback()` and stores
+// `scrollLock` per instance without ref-counting. By omitting the initial
+// client `open` attribute and calling `host.show()` in `useIsomorphicLayoutEffect`
+// while temporarily presenting the true pre-dialog `savedBodyOverflow.value`,
+// every managed `<m-dialog>` snapshots an unpoisoned `scrollLock` so upstream
+// `releaseBackground()` restores the true pre-dialog overflow BEFORE any
+// capture or bubble `close` listener runs.
+type BodyOverflowSnapshot = { value: string; priority: string }
+type MaterialDialogElement = HTMLElement & {
+  show?: () => void
+  component?: { isOpen?: () => boolean }
+}
+
+const openDialogTokens = new Set<symbol>()
+const pendingTeardownHosts = new Set<HTMLElement>()
+let savedBodyOverflow: BodyOverflowSnapshot | null = null
+let scrollLockRafId: number | null = null
+
+function readBodyOverflow(): BodyOverflowSnapshot {
+  if (typeof document === 'undefined' || !document.body) {
+    return { value: '', priority: '' }
+  }
+  return {
+    value: document.body.style.getPropertyValue('overflow'),
+    priority: document.body.style.getPropertyPriority('overflow'),
+  }
+}
+
+function writeBodyOverflow(snapshot: BodyOverflowSnapshot): void {
+  if (typeof document === 'undefined' || !document.body) return
+  if (snapshot.value) {
+    document.body.style.setProperty('overflow', snapshot.value, snapshot.priority)
+  } else {
+    document.body.style.removeProperty('overflow')
+  }
+}
+
+function pruneDisconnectedDialogHosts(): void {
+  for (const host of pendingTeardownHosts) {
+    if (!host.isConnected) {
+      pendingTeardownHosts.delete(host)
+    }
+  }
+}
+
+function hasExternalOpenDialogElement(): boolean {
+  if (typeof document === 'undefined') return false
+  const hosts = document.querySelectorAll('m-dialog')
+  for (let i = 0; i < hosts.length; i += 1) {
+    const host = hosts[i] as MaterialDialogElement
+    if (pendingTeardownHosts.has(host)) continue
+    if (typeof host.component?.isOpen === 'function') {
+      if (host.component.isOpen()) return true
+      continue
+    }
+    const inner = host.shadowRoot?.querySelector('dialog')
+    if (inner ? inner.open : host.hasAttribute('open')) return true
+  }
+  return false
+}
+
+function releaseBodyOverflowOwnership(): void {
+  savedBodyOverflow = null
+  if (typeof window !== 'undefined' && scrollLockRafId !== null) {
+    window.cancelAnimationFrame(scrollLockRafId)
+    scrollLockRafId = null
+  }
+}
+
+function shouldRestoreSavedBodyOverflow(snapshot: BodyOverflowSnapshot): boolean {
+  if (hasExternalOpenDialogElement()) return false
+  const current = readBodyOverflow()
+  if (current.priority === 'important') {
+    return false
+  }
+  if (pendingTeardownHosts.size === 0) {
+    // Every managed `<m-dialog>` opened with an unpoisoned `scrollLock`, so
+    // upstream `releaseBackground()` already restored `snapshot.value` (only
+    // stripping `!important` if any). Only write back to restore a stripped
+    // `!important` on the matching value; any other value was set externally.
+    return snapshot.priority === 'important' && current.value === snapshot.value
+  }
+  // A Suspense-hidden `<m-dialog>` is still connected in the DOM and has not
+  // run `releaseBackground()` yet, so unlock its `"hidden"` during the wait.
+  return current.value === 'hidden' || current.value === snapshot.value
+}
+
+function applyDialogBodyScrollLock(finalizeIfIdle: boolean): void {
+  if (typeof document === 'undefined' || !document.body) return
+  pruneDisconnectedDialogHosts()
+  if (openDialogTokens.size > 0) {
+    if (savedBodyOverflow === null) {
+      savedBodyOverflow = readBodyOverflow()
+    }
+    document.body.style.overflow = 'hidden'
+    return
+  }
+  if (savedBodyOverflow !== null) {
+    if (shouldRestoreSavedBodyOverflow(savedBodyOverflow)) {
+      writeBodyOverflow(savedBodyOverflow)
+    }
+    if (finalizeIfIdle && pendingTeardownHosts.size === 0) {
+      releaseBodyOverflowOwnership()
+    }
+  }
+}
+
+function scheduleDialogBodyScrollLockReconcile(): void {
+  if (openDialogTokens.size > 0) {
+    applyDialogBodyScrollLock(false)
+  } else if (savedBodyOverflow === null && pendingTeardownHosts.size === 0) {
+    return
+  }
+  // material's `<m-dialog>` defers `#teardown()` (and `releaseBackground()`) to
+  // `queueMicrotask` inside `disconnectedCallback()`. Run a 2-hop microtask
+  // barrier so hop 2 always executes strictly AFTER any tearing-down dialog
+  // finishes, re-locking if another dialog is still open or releasing ownership
+  // once idle and all connected hosts have detached.
+  queueMicrotask(() => {
+    applyDialogBodyScrollLock(false)
+    queueMicrotask(() => {
+      applyDialogBodyScrollLock(true)
+    })
+  })
+  if (typeof window !== 'undefined' && scrollLockRafId === null) {
+    scrollLockRafId = window.requestAnimationFrame(() => {
+      scrollLockRafId = null
+      applyDialogBodyScrollLock(true)
+    })
+  }
+}
+
 export interface M3DialogProps {
   open: boolean
   onClose: () => void
@@ -1085,12 +1222,71 @@ export function M3Dialog({
 }: M3DialogProps) {
   const onCloseRef = useRef(onClose)
   onCloseRef.current = onClose
+  const openRef = useRef(open)
+  openRef.current = open
+  const dialogHostRef = useRef<MaterialDialogElement | null>(null)
+  const dialogTokenRef = useRef<symbol | null>(null)
+  if (!dialogTokenRef.current) {
+    dialogTokenRef.current = Symbol('m3-dialog')
+  }
+
+  const handleDialogHostRef = useCallback((node: HTMLElement | null) => {
+    const previous = dialogHostRef.current
+    dialogHostRef.current = node as MaterialDialogElement | null
+    if (node) {
+      pendingTeardownHosts.add(node)
+      return
+    }
+    if (previous) {
+      if (!previous.isConnected) {
+        pendingTeardownHosts.delete(previous)
+      }
+      scheduleDialogBodyScrollLockReconcile()
+    }
+  }, [])
+
+  useIsomorphicLayoutEffect(() => {
+    const token = dialogTokenRef.current!
+    if (!open) {
+      if (openDialogTokens.delete(token)) {
+        scheduleDialogBodyScrollLockReconcile()
+      }
+      return
+    }
+    pruneDisconnectedDialogHosts()
+    if (savedBodyOverflow === null) {
+      savedBodyOverflow = readBodyOverflow()
+    }
+    const host = dialogHostRef.current
+    if (host) {
+      pendingTeardownHosts.add(host)
+      if (typeof host.show === 'function' && !host.component?.isOpen?.()) {
+        // Present the true pre-dialog value before opening so upstream
+        // `inertBackground()` captures an unpoisoned `scrollLock`.
+        if (savedBodyOverflow.value) {
+          document.body.style.setProperty('overflow', savedBodyOverflow.value)
+        } else {
+          document.body.style.removeProperty('overflow')
+        }
+        host.show()
+      }
+    }
+    openDialogTokens.add(token)
+    scheduleDialogBodyScrollLockReconcile()
+    return () => {
+      openDialogTokens.delete(token)
+      scheduleDialogBodyScrollLockReconcile()
+    }
+  }, [open])
 
   useEffect(() => {
     if (!open) return
     const frame = window.requestAnimationFrame(() => syncToastModalHost())
     return () => {
       window.cancelAnimationFrame(frame)
+      // Passive effect cleanup runs on actual unmount (including when React
+      // Suspense unmounts a previously hidden subtree after a lazy chunk loads).
+      scheduleDialogBodyScrollLockReconcile()
       window.requestAnimationFrame(() => syncToastModalHost())
     }
   }, [open])
@@ -1111,7 +1307,8 @@ export function M3Dialog({
 
   return (
     <Dialog
-      open={open}
+      ref={handleDialogHostRef}
+      {...(typeof window === 'undefined' ? { open } : {})}
       size={materialSize}
       fullscreen={fullscreen || undefined}
       subtitle={typeof description === 'string' ? description : undefined}
@@ -1123,11 +1320,38 @@ export function M3Dialog({
       style={style}
       onOpen={event => {
         if (event.target !== event.currentTarget) return
+        if (openRef.current && dialogTokenRef.current) {
+          if (dialogHostRef.current) {
+            pendingTeardownHosts.add(dialogHostRef.current)
+          }
+          if (savedBodyOverflow === null) {
+            savedBodyOverflow = readBodyOverflow()
+          }
+          openDialogTokens.add(dialogTokenRef.current)
+          scheduleDialogBodyScrollLockReconcile()
+        }
         syncToastModalHost()
       }}
       onClose={event => {
         // Ignore bubbled `close` events from nested overlays (e.g. m-menu inside dialog).
         if (event.target !== event.currentTarget) return
+        const closingHost = dialogHostRef.current
+        if (closingHost) {
+          pendingTeardownHosts.delete(closingHost)
+        }
+        if (dialogTokenRef.current) {
+          openDialogTokens.delete(dialogTokenRef.current)
+        }
+        pruneDisconnectedDialogHosts()
+        if (openDialogTokens.size === 0 && pendingTeardownHosts.size === 0) {
+          // Every managed host captured an unpoisoned `scrollLock`, so upstream
+          // `releaseBackground()` already restored `savedBodyOverflow.value`
+          // before any capture or bubble `close` listener ran. Only put back a
+          // stripped `!important` if unchanged, then release ownership immediately.
+          applyDialogBodyScrollLock(true)
+        } else {
+          scheduleDialogBodyScrollLockReconcile()
+        }
         onCloseRef.current()
         window.requestAnimationFrame(() => syncToastModalHost())
       }}

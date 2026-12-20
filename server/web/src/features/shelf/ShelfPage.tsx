@@ -432,34 +432,39 @@ export default function ShelfPage({ onOpenBook, onOpenTasks, onShelfItemsChange,
   }
 
   const handleSwitchShelfSource = async (chosen: { result: SearchResult; chapters: Chapter[]; targetChapterIndex: number }) => {
-    if (!switchingItem) return
+    const target = switchingItem
+    if (!target) return
     const details = await api.details(chosen.result.sourceId, chosen.result.bookUrl, {
-      name: chosen.result.name || switchingItem.name,
-      author: chosen.result.author || switchingItem.author,
+      name: chosen.result.name || target.name,
+      author: chosen.result.author || target.author,
       tocUrl: chosen.result.tocUrl,
-      bookKind: chosen.result.bookKind || switchingItem.bookKind,
-      variables: parseBookVariables(switchingItem.variable),
+      bookKind: chosen.result.bookKind || target.bookKind,
+      variables: parseBookVariables(target.variable),
     })
     const fallbackCover = details.coverUrl?.trim() ||
       chosen.result.coverUrl?.trim() ||
-      switchingItem.alternateSources?.find(s => s.coverUrl?.trim())?.coverUrl?.trim()
+      target.alternateSources?.find(s => s.coverUrl?.trim())?.coverUrl?.trim()
 
     await api.switchBookshelfSource({
-      oldSourceId: switchingItem.sourceId,
-      oldBookUrl: switchingItem.bookUrl,
+      oldSourceId: target.sourceId,
+      oldBookUrl: target.bookUrl,
       book: {
         sourceId: details.sourceId,
         bookUrl: chosen.result.bookUrl,
-        name: cleanTitle(details.name?.trim() || switchingItem.name) || switchingItem.name,
-        author: cleanAuthor(details.author?.trim() || switchingItem.author) || switchingItem.author,
+        name: cleanTitle(details.name?.trim() || target.name) || target.name,
+        author: cleanAuthor(details.author?.trim() || target.author) || target.author,
         tocUrl: details.tocUrl,
         coverUrl: fallbackCover || undefined,
-        groupName: switchingItem.groupName,
+        groupName: target.groupName,
         catalogChapters: chosen.chapters.length,
       },
-      alternateSources: switchingItem.alternateSources,
+      alternateSources: target.alternateSources,
     })
-    setSwitchingItem(null)
+    setSwitchingItem(current =>
+      current && current.sourceId === target.sourceId && current.bookUrl === target.bookUrl
+        ? null
+        : current,
+    )
     await load()
   }
 
