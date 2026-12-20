@@ -720,14 +720,15 @@ m-navigation-bar.m3-mobile-nav-bar {
 
 .m3-shelf-sort-view {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
   min-width: 0;
 }
 
-.m3-shelf-sort {
-  flex: 1 1 auto;
-  min-width: 120px;
+.m3-select-wrap.m3-shelf-sort {
+  flex: 1 1 144px;
+  min-width: 144px;
 }
 
 @media (min-width: 600px) {
@@ -743,11 +744,13 @@ m-navigation-bar.m3-mobile-nav-bar {
 
   .m3-shelf-sort-view {
     flex: 0 0 auto;
+    flex-wrap: nowrap;
   }
 
-  .m3-shelf-sort {
+  .m3-select-wrap.m3-shelf-sort {
     width: 144px;
     flex: 0 0 144px;
+    min-width: 144px;
   }
 }
 
@@ -2104,7 +2107,14 @@ mark.legado-highlight {
   margin: auto;
 }
 .m3-dialog::part(dialog) {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
   max-height: min(88dvh, 840px);
+}
+.m3-dialog::part(header),
+.m3-dialog::part(footer) {
+  flex-shrink: 0;
 }
 .m3-dialog-sm::part(dialog) {
   width: min(calc(100vw - 32px), 420px);
@@ -2130,6 +2140,8 @@ mark.legado-highlight {
   border-radius: 0;
 }
 .m3-dialog::part(content) {
+  flex: 1 1 auto;
+  min-height: 0;
   overflow-x: hidden;
   overflow-y: auto;
   scrollbar-width: thin;
@@ -2160,6 +2172,9 @@ mark.legado-highlight {
 /* Card inner surface & padding (host stays bare so there is never an outer white moat) */
 .m3-card::part(card) {
   border-radius: var(--legado-card-radius, var(--mtrl-sys-shape-corner-large));
+}
+.m3-card[style*="--legado-card-bg"]::part(card) {
+  background-color: var(--legado-card-bg);
 }
 .legado-book-card::part(card) {
   height: 100%;

@@ -1082,7 +1082,7 @@ export default function ShelfPage({ onOpenBook, onOpenTasks, onShelfItemsChange,
 
                     <div className="m3-row" style={{ gap: 10 }}>
                       <div style={{ flex: 1, maxWidth: 260 }}>
-                        <M3Progress value={isCaching ? cachePct : readingPct} />
+                        <M3Progress value={isCaching ? cachePct : readingPct} shape={isCaching ? 'wavy' : 'flat'} />
                       </div>
                       <span className="m3-body-xs m3-muted" style={{ fontVariantNumeric: 'tabular-nums' }}>
                         {item.isReadFinished

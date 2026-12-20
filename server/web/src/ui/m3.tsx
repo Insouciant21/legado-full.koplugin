@@ -879,11 +879,9 @@ export function M3Dialog({
     ? 'fullscreen'
     : size === 'sm'
       ? 'small'
-      : size === 'lg'
-        ? 'large'
-        : size === 'xl'
-          ? 'fullwidth'
-          : 'medium'
+      : size === 'xl'
+        ? 'fullwidth'
+        : 'medium'
 
   return (
     <Dialog
@@ -1553,6 +1551,7 @@ export function M3Card({
       paddingInline,
       paddingBlock,
       borderColor,
+      backgroundColor,
       ...rest
     } = style
     hostStyle = { ...rest }
@@ -1565,6 +1564,7 @@ export function M3Card({
     if (paddingInline !== undefined) hostStyle['--legado-card-padding-inline'] = normalizeCssLength(paddingInline)
     if (paddingBlock !== undefined) hostStyle['--legado-card-padding-block'] = normalizeCssLength(paddingBlock)
     if (borderColor !== undefined) hostStyle['--legado-card-border-color'] = borderColor
+    if (backgroundColor !== undefined) hostStyle['--legado-card-bg'] = backgroundColor
   }
 
   return (
