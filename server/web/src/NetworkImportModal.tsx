@@ -261,7 +261,7 @@ export const NetworkImportModal: React.FC<NetworkImportModalProps> = ({
                           {invalid ? '不可导入' : item.status === 'update' ? '更新' : '新增'}
                         </M3Tag>
                         {invalid ? (
-                          <span className="m3-body-xs m3-truncate" style={{ maxWidth: 140, color: 'rgb(var(--mdui-color-error))' }} title={item.reason ?? undefined}>
+                          <span className="m3-body-xs m3-truncate" style={{ maxWidth: 140, color: 'var(--mtrl-sys-color-error)' }} title={item.reason ?? undefined}>
                             {item.reason}
                           </span>
                         ) : (

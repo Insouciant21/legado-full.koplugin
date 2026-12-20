@@ -1,5 +1,4 @@
-import { setColorScheme } from 'mdui/functions/setColorScheme.js'
-import { setTheme } from 'mdui/functions/setTheme.js'
+import { applyScheme, createScheme, tonalSpot } from 'material/theme/2025'
 import type { ReaderTheme } from './readerSettings'
 
 const THEME_META_COLOR: Record<ReaderTheme, string> = {
@@ -11,29 +10,58 @@ const THEME_META_COLOR: Record<ReaderTheme, string> = {
 const GOOGLE_BLUE_SEED = '#0B57D0'
 const PAPER_INK_SEED = '#1A5C9E'
 
-const CUSTOM_COLORS = [
-  { name: 'success', value: '#146C2E' },
-  { name: 'warning', value: '#B06000' },
-  { name: 'comic', value: '#5E35B1' },
-  { name: 'audio', value: '#00796B' },
-]
+const PAPER_SURFACE_OVERRIDES: Record<string, string> = {
+  '--mtrl-sys-color-background': '#F3EDE2',
+  '--mtrl-sys-color-surface': '#F7F2E8',
+  '--mtrl-sys-color-surface-dim': '#DED6C6',
+  '--mtrl-sys-color-surface-bright': '#FCF9F2',
+  '--mtrl-sys-color-surface-container-lowest': '#FCF9F2',
+  '--mtrl-sys-color-surface-container-low': '#F7F2E8',
+  '--mtrl-sys-color-surface-container': '#EFE9DC',
+  '--mtrl-sys-color-surface-container-high': '#E8E0D1',
+  '--mtrl-sys-color-surface-container-highest': '#E0D7C6',
+  '--mtrl-sys-color-surface-variant': '#E7DFD0',
+  '--mtrl-sys-color-on-surface': '#221F19',
+  '--mtrl-sys-color-on-surface-variant': '#524C41',
+  '--mtrl-sys-color-outline': '#81796C',
+  '--mtrl-sys-color-outline-variant': '#D3CABA',
+}
 
-let lastAppliedSeed = ''
+let lastAppliedKey = ''
 
 export function applyThemeClasses(theme: ReaderTheme): void {
   if (typeof document === 'undefined') return
+  const root = document.documentElement
   const classes = ['theme-light', 'theme-paper', 'theme-dark']
-  document.documentElement.classList.remove(...classes)
-  document.documentElement.classList.add(`theme-${theme}`)
+  root.classList.remove(...classes)
+  root.classList.add(`theme-${theme}`)
   document.body.classList.remove(...classes)
   document.body.classList.add(`theme-${theme}`)
 
-  setTheme(theme === 'dark' ? 'dark' : 'light')
+  const mode = theme === 'dark' ? 'dark' : 'light'
+  root.setAttribute('data-theme-mode', mode)
+  root.setAttribute('data-theme', theme === 'paper' ? 'paper' : 'expressive')
+  root.style.colorScheme = mode
 
-  const seed = theme === 'paper' ? PAPER_INK_SEED : GOOGLE_BLUE_SEED
-  if (seed !== lastAppliedSeed) {
-    setColorScheme(seed, { customColors: CUSTOM_COLORS })
-    lastAppliedSeed = seed
+  const key = `${theme}:${mode}`
+  if (key !== lastAppliedKey) {
+    const seed = theme === 'paper' ? PAPER_INK_SEED : GOOGLE_BLUE_SEED
+    const scheme = createScheme(seed, {
+      variant: tonalSpot,
+      mode,
+      contrast: 0,
+      spec: '2025',
+    })
+    applyScheme(scheme, root)
+
+    if (theme === 'paper') {
+      for (const [token, value] of Object.entries(PAPER_SURFACE_OVERRIDES)) {
+        root.style.setProperty(token, value)
+      }
+    } else {
+      root.style.removeProperty('--mtrl-sys-color-background')
+    }
+    lastAppliedKey = key
   }
 
   const meta = document.querySelector('meta[name="theme-color"]')

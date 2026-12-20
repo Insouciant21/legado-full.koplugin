@@ -1,3 +1,5 @@
+import { LoadingIndicator } from 'material/react'
+
 export interface ButtonSpinnerProps {
   size?: number | 'sm' | 'md' | 'lg'
   className?: string
@@ -13,10 +15,11 @@ const PRESET_SIZE: Record<'sm' | 'md' | 'lg', number> = {
 export function ButtonSpinner({ size = 'md', className = '', label = 'loading' }: ButtonSpinnerProps) {
   const px = typeof size === 'number' ? size : PRESET_SIZE[size]
   return (
-    <mdui-circular-progress
-      className={className || undefined}
+    <LoadingIndicator
+      size={px}
+      className={['m3-loading-inline', className].filter(Boolean).join(' ')}
       aria-label={label}
-      style={{ width: px, height: px, flexShrink: 0 }}
+      style={{ flexShrink: 0 }}
     />
   )
 }

@@ -773,7 +773,7 @@ export default function ShelfPage({ onOpenBook, onOpenTasks, onShelfItemsChange,
             className="m3-stat-tile"
             style={{
               cursor: shelfMetrics.interrupted > 0 ? 'pointer' : undefined,
-              borderColor: shelfMetrics.interrupted > 0 ? 'rgb(var(--mdui-color-error))' : undefined,
+              borderColor: shelfMetrics.interrupted > 0 ? 'var(--mtrl-sys-color-error)' : undefined,
             }}
             onClick={() => {
               if (shelfMetrics.interrupted > 0) setStatusFilter('attention')
@@ -784,7 +784,7 @@ export default function ShelfPage({ onOpenBook, onOpenTasks, onShelfItemsChange,
             </span>
             <span
               className="m3-stat-value"
-              style={{ color: shelfMetrics.interrupted > 0 ? 'rgb(var(--mdui-color-error))' : undefined }}
+              style={{ color: shelfMetrics.interrupted > 0 ? 'var(--mtrl-sys-color-error)' : undefined }}
             >
               {shelfMetrics.interrupted > 0
                 ? shelfMetrics.interrupted
@@ -902,7 +902,7 @@ export default function ShelfPage({ onOpenBook, onOpenTasks, onShelfItemsChange,
               aria-label="排序方式"
               value={sortMode}
               onChange={v => setSortMode((v as ShelfSortMode) || 'lastRead')}
-              style={{ width: 126 }}
+              style={{ width: 144 }}
               options={[
                 { value: 'lastRead', label: '最近阅读' },
                 { value: 'latestUpdate', label: '最近更新' },
@@ -945,7 +945,7 @@ export default function ShelfPage({ onOpenBook, onOpenTasks, onShelfItemsChange,
             <div className="m3-stack" style={{ gap: 6 }}>
               {refreshStatus.items.filter(item => item.state === 'failed').map(item => (
                 <div key={`${item.sourceId}\u0000${item.bookUrl}`} className="m3-between" style={{ flexWrap: 'wrap' }}>
-                  <span className="m3-body-xs m3-truncate" style={{ color: 'rgb(var(--mdui-color-error))', flex: 1 }}>
+                  <span className="m3-body-xs m3-truncate" style={{ color: 'var(--mtrl-sys-color-error)', flex: 1 }}>
                     {item.name}{item.error ? `：${item.error}` : ''}
                   </span>
                   <M3Button
@@ -1014,9 +1014,9 @@ export default function ShelfPage({ onOpenBook, onOpenTasks, onShelfItemsChange,
                 style={{
                   padding: 12,
                   borderColor: isSelected
-                    ? 'rgb(var(--mdui-color-primary))'
+                    ? 'var(--mtrl-sys-color-primary)'
                     : item.updateError
-                      ? 'rgb(var(--mdui-color-error))'
+                      ? 'var(--mtrl-sys-color-error)'
                       : undefined,
                 }}
               >
@@ -1134,9 +1134,9 @@ export default function ShelfPage({ onOpenBook, onOpenTasks, onShelfItemsChange,
                 style={{
                   cursor: batchMode ? 'pointer' : undefined,
                   borderColor: isSelected
-                    ? 'rgb(var(--mdui-color-primary))'
+                    ? 'var(--mtrl-sys-color-primary)'
                     : item.updateError
-                      ? 'rgb(var(--mdui-color-error))'
+                      ? 'var(--mtrl-sys-color-error)'
                       : undefined,
                 }}
               >
@@ -1183,7 +1183,7 @@ export default function ShelfPage({ onOpenBook, onOpenTasks, onShelfItemsChange,
                       size="xs"
                       style={{
                         position: 'absolute',
-                        bottom: isCaching ? 8 : 6,
+                        bottom: isCaching ? 12 : 6,
                         left: 6,
                         zIndex: 2,
                         maxWidth: 'calc(100% - 12px)',
@@ -1215,8 +1215,8 @@ export default function ShelfPage({ onOpenBook, onOpenTasks, onShelfItemsChange,
                   )}
 
                   {isCaching && (
-                    <div style={{ position: 'absolute', bottom: 0, left: 0, right: 0, zIndex: 3 }}>
-                      <M3Progress value={cachePct} />
+                    <div style={{ position: 'absolute', bottom: 0, left: 0, right: 0, zIndex: 3, lineHeight: 0 }}>
+                      <M3Progress value={cachePct} shape="flat" />
                     </div>
                   )}
                 </div>
@@ -1300,8 +1300,8 @@ export default function ShelfPage({ onOpenBook, onOpenTasks, onShelfItemsChange,
 
                 {/* Card Actions */}
                 {!batchMode && (
-                  <div className="m3-row" style={{ gap: 4 }}>
-                    <M3Button size="xs" variant="tonal" style={{ flex: 1 }} onClick={openItem}>
+                  <div className="m3-row legado-book-card-actions" style={{ gap: 2 }}>
+                    <M3Button size="xs" variant="tonal" className="legado-book-card-read-btn" onClick={openItem}>
                       {item.isReading ? '继续阅读' : '阅读'}
                     </M3Button>
                     <M3IconButton size="sm" onClick={() => setDetailItem(item)} title="书籍详情">

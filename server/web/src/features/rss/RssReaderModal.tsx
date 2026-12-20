@@ -267,7 +267,7 @@ export function RssReaderModal({
     >
       <div className="m3-stack" style={{ gap: 12 }}>
         {content && (
-          <div className="m3-between" style={{ flexWrap: 'wrap', gap: 8, padding: '8px 10px', borderRadius: 12, background: 'rgb(var(--mdui-color-surface-container-low))' }}>
+          <div className="m3-between" style={{ flexWrap: 'wrap', gap: 8, padding: '8px 10px', borderRadius: 12, background: 'var(--mtrl-sys-color-surface-container-low)' }}>
             <div className="m3-row" style={{ gap: 8, flexWrap: 'wrap' }}>
               <M3Select
                 value={groupOptions.includes(starGroupChoice) || starGroupChoice === CUSTOM_GROUP_SENTINEL ? starGroupChoice : DEFAULT_STAR_GROUP}

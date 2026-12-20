@@ -21,6 +21,7 @@ import {
   M3Alert,
   M3Button,
   M3Card,
+  M3Collapse,
   M3Dialog,
   M3EmptyState,
   M3Progress,
@@ -427,8 +428,8 @@ export function KindleDevicesModal({
               style={{
                 padding: 16,
                 borderRadius: 16,
-                backgroundColor: 'rgb(var(--mdui-color-primary-container))',
-                color: 'rgb(var(--mdui-color-on-primary-container))',
+                backgroundColor: 'var(--mtrl-sys-color-primary-container)',
+                color: 'var(--mtrl-sys-color-on-primary-container)',
                 gap: 10,
               }}
             >
@@ -466,8 +467,8 @@ export function KindleDevicesModal({
                   padding: '8px 14px',
                   borderRadius: 12,
                   width: 'fit-content',
-                  backgroundColor: 'rgb(var(--mdui-color-surface-container-lowest))',
-                  color: 'rgb(var(--mdui-color-on-surface))',
+                  backgroundColor: 'var(--mtrl-sys-color-surface-container-lowest)',
+                  color: 'var(--mtrl-sys-color-on-surface)',
                 }}
               >
                 {pairing.pairing_code}
@@ -499,11 +500,11 @@ export function KindleDevicesModal({
                           placeItems: 'center',
                           flexShrink: 0,
                           backgroundColor: device.revoked_at
-                            ? 'rgb(var(--mdui-color-surface-container-high))'
-                            : 'rgb(var(--mdui-color-primary-container))',
+                            ? 'var(--mtrl-sys-color-surface-container-high)'
+                            : 'var(--mtrl-sys-color-primary-container)',
                           color: device.revoked_at
-                            ? 'rgb(var(--mdui-color-on-surface-variant))'
-                            : 'rgb(var(--mdui-color-on-primary-container))',
+                            ? 'var(--mtrl-sys-color-on-surface-variant)'
+                            : 'var(--mtrl-sys-color-on-primary-container)',
                         }}
                       >
                         <Icon name="device" size={18} />
@@ -642,7 +643,7 @@ export function KindleDevicesModal({
                         </div>
                         {blocker.total_chapters > 0 && <M3Progress value={autoBlockerProgress(blocker)} />}
                         {blocker.last_error && (
-                          <span className="m3-body-xs" style={{ color: 'rgb(var(--mdui-color-error))' }}>
+                          <span className="m3-body-xs" style={{ color: 'var(--mtrl-sys-color-error)' }}>
                             {blocker.last_error}
                           </span>
                         )}
@@ -657,7 +658,7 @@ export function KindleDevicesModal({
                       <span className="m3-body-xs m3-muted">上次上架 {formatSeen(autoStatus.last_published_at)}</span>
                     )}
                     {autoStatus.last_error && (
-                      <span className="m3-body-xs" style={{ color: 'rgb(var(--mdui-color-error))' }}>
+                      <span className="m3-body-xs" style={{ color: 'var(--mtrl-sys-color-error)' }}>
                         {autoStatus.last_error}
                       </span>
                     )}
@@ -721,24 +722,19 @@ export function KindleDevicesModal({
                   ))}
                 </div>
 
-                <mdui-collapse>
-                  <mdui-collapse-item value="manual">
-                    <mdui-list-item slot="header" rounded>手动上架</mdui-list-item>
-                    <div style={{ padding: '8px 16px 12px' }}>
-                      <M3Button
-                        size="xs"
-                        variant="outlined"
-                        tone="neutral"
-                        loading={publishing}
-                        disabled={publishing || autoStatus?.state === 'publishing'}
-                        icon={<Icon name="upload" size={14} />}
-                        onClick={() => void publishDraft()}
-                      >
-                        {publishing ? '上架中…' : '立即上架当前改动'}
-                      </M3Button>
-                    </div>
-                  </mdui-collapse-item>
-                </mdui-collapse>
+                <M3Collapse summary="手动上架">
+                  <M3Button
+                    size="xs"
+                    variant="outlined"
+                    tone="neutral"
+                    loading={publishing}
+                    disabled={publishing || autoStatus?.state === 'publishing'}
+                    icon={<Icon name="upload" size={14} />}
+                    onClick={() => void publishDraft()}
+                  >
+                    {publishing ? '上架中…' : '立即上架当前改动'}
+                  </M3Button>
+                </M3Collapse>
               </div>
             </M3Card>
           )}

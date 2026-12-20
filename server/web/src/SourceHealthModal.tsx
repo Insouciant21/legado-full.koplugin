@@ -281,7 +281,7 @@ export function SourceHealthModal({
                       </div>
                       <span className="m3-body-xs m3-muted m3-mono m3-truncate" title={item.id}>{item.id}</span>
                       {item.error && (
-                        <span className="m3-body-xs" style={{ color: 'rgb(var(--mdui-color-error))' }}>{item.error}</span>
+                        <span className="m3-body-xs" style={{ color: 'var(--mtrl-sys-color-error)' }}>{item.error}</span>
                       )}
                     </div>
                     <M3IconButton size="sm" onClick={() => void startCheck([item.id])} disabled={running} title="单独重测">

@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { api, SourceSummary, UNGROUPED_SOURCE_GROUP } from './api'
 import { Icon } from './icons'
-import { M3Alert, M3Button, M3Checkbox, M3Dialog, M3Spinner, M3Tag, M3TextField } from './ui/m3'
+import { M3Alert, M3Button, M3Checkbox, M3Dialog, M3List, M3ListItem, M3Spinner, M3Tag, M3TextField } from './ui/m3'
 
 export interface SearchScopePickerModalProps {
   selectedGroups: string[]
@@ -169,38 +169,39 @@ export function SearchScopePickerModal({
             </div>
           )}
           {!loading && !error && items.length > 0 && (
-            <mdui-list>
+            <M3List>
               {items.map(item => {
                 const checked = selectedSet.has(item.id) || selectedGroupForSource(item, draftGroups) !== undefined
                 return (
-                  <mdui-list-item
+                  <M3ListItem
                     key={item.id}
                     rounded
-                    active={checked || undefined}
-                    headline={item.name}
-                    headline-line={1}
+                    clickable
+                    active={checked}
                     description={item.url}
-                    description-line={1}
                     onClick={() => {
                       if (pendingSourceId === null) void toggleSource(item)
                     }}
-                  >
-                    <span slot="icon" onClick={e => e.stopPropagation()}>
-                      <M3Checkbox
-                        checked={checked}
-                        disabled={pendingSourceId !== null}
-                        onChange={() => void toggleSource(item)}
-                      />
-                    </span>
-                    <span slot="end-icon">
+                    icon={
+                      <span onClick={e => e.stopPropagation()}>
+                        <M3Checkbox
+                          checked={checked}
+                          disabled={pendingSourceId !== null}
+                          onChange={() => void toggleSource(item)}
+                        />
+                      </span>
+                    }
+                    endIcon={
                       <M3Tag tone="neutral" size="xs">
                         {item.group || t('search.scopeUngrouped', '未分组')}
                       </M3Tag>
-                    </span>
-                  </mdui-list-item>
+                    }
+                  >
+                    <span className="m3-truncate" style={{ display: 'block' }}>{item.name}</span>
+                  </M3ListItem>
                 )
               })}
-            </mdui-list>
+            </M3List>
           )}
         </div>
       </div>

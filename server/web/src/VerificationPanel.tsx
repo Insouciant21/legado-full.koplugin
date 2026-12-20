@@ -568,16 +568,14 @@ export function VerificationPanel() {
   return (
     <>
       {activeSessions.length > 0 && (
-        <mdui-fab
-          extended
+        <M3Button
+          variant="filled"
+          icon={<Icon name="activity" size={18} />}
           className="legado-verification-fab"
           onClick={() => setOpen(value => !value)}
         >
-          <span slot="icon" className="m3-slot-icon">
-            <Icon name="activity" size={18} />
-          </span>
           待处理 {activeSessions.length} 个
-        </mdui-fab>
+        </M3Button>
       )}
       {open && selected && (
         <M3Dialog

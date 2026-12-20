@@ -19,6 +19,7 @@ import {
   M3Button,
   M3Card,
   M3Checkbox,
+  M3Collapse,
   M3Dialog,
   M3EmptyState,
   M3IconButton,
@@ -136,9 +137,9 @@ function SourceChoiceList({
               style={{
                 padding: '10px 12px',
                 cursor: isLoading ? 'wait' : 'pointer',
-                borderColor: isSelected ? 'rgb(var(--mdui-color-primary))' : undefined,
-                backgroundColor: isSelected ? 'rgb(var(--mdui-color-primary-container))' : undefined,
-                color: isSelected ? 'rgb(var(--mdui-color-on-primary-container))' : undefined,
+                borderColor: isSelected ? 'var(--mtrl-sys-color-primary)' : undefined,
+                backgroundColor: isSelected ? 'var(--mtrl-sys-color-primary-container)' : undefined,
+                color: isSelected ? 'var(--mtrl-sys-color-on-primary-container)' : undefined,
               }}
             >
               <div className="m3-stack" style={{ gap: 4 }}>
@@ -686,24 +687,21 @@ export default function LibraryPage({
       )}
 
       {search.sourceFailures.length > 0 && (
-        <mdui-collapse>
-          <mdui-collapse-item value="failures">
-            <mdui-list-item slot="header" rounded>
-              {t('library.searchFailureDetails', { count: search.sourceFailures.length, defaultValue: `失败书源（${search.sourceFailures.length}）` })}
-            </mdui-list-item>
-            <div className="m3-stack" style={{ gap: 6, padding: '8px 16px 14px', maxHeight: 220, overflowY: 'auto' }}>
-              {search.sourceFailures.map(failure => (
-                <div key={failure.sourceId} className="m3-between">
-                  <div className="m3-row" style={{ gap: 6 }}>
-                    <span className="m3-body-xs" style={{ fontWeight: 600 }}>{failure.sourceId}</span>
-                    <M3Tag tone="error" size="xs">{failureCategoryLabels[failure.category]}</M3Tag>
-                  </div>
-                  {failure.reason && <span className="m3-body-xs m3-muted m3-truncate">{failure.reason}</span>}
+        <M3Collapse
+          summary={t('library.searchFailureDetails', { count: search.sourceFailures.length, defaultValue: `失败书源（${search.sourceFailures.length}）` })}
+        >
+          <div className="m3-stack" style={{ gap: 6, maxHeight: 220, overflowY: 'auto' }}>
+            {search.sourceFailures.map(failure => (
+              <div key={failure.sourceId} className="m3-between">
+                <div className="m3-row" style={{ gap: 6 }}>
+                  <span className="m3-body-xs" style={{ fontWeight: 600 }}>{failure.sourceId}</span>
+                  <M3Tag tone="error" size="xs">{failureCategoryLabels[failure.category]}</M3Tag>
                 </div>
-              ))}
-            </div>
-          </mdui-collapse-item>
-        </mdui-collapse>
+                {failure.reason && <span className="m3-body-xs m3-muted m3-truncate">{failure.reason}</span>}
+              </div>
+            ))}
+          </div>
+        </M3Collapse>
       )}
 
       {search.message && (
@@ -808,7 +806,7 @@ export default function LibraryPage({
                   onClick={() => { if (!search.detailLoading) void search.openGroup(group) }}
                   style={{
                     padding: 12,
-                    borderColor: isExact ? 'rgb(var(--mdui-color-primary))' : undefined,
+                    borderColor: isExact ? 'var(--mtrl-sys-color-primary)' : undefined,
                   }}
                 >
                   <div className="m3-row" style={{ alignItems: 'flex-start', gap: 12 }}>

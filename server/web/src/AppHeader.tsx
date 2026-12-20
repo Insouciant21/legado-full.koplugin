@@ -1,13 +1,19 @@
 import type { ReactNode } from 'react'
-import { useEffect, useRef } from 'react'
-import type { NavigationBar as MduiNavBarEl } from 'mdui/components/navigation-bar.js'
-import type { NavigationRail as MduiNavRailEl } from 'mdui/components/navigation-rail.js'
+import { useEffect } from 'react'
+import {
+  AppBar,
+  NavigationBar,
+  NavigationBarItem,
+  NavigationRail,
+  NavigationRailItem,
+} from 'material/react'
 import { useTranslation } from 'react-i18next'
 import type { AppPage } from './appRoutes'
 import { Icon } from './icons'
 import { useKindleAutoStatus } from './kindleRealtimeStore'
 import { Logo } from './Logo'
 import type { ReaderSettings } from './readerSettings'
+import { renderIconHtml } from './ui/iconHtml'
 import { M3DropdownMenu, M3IconButton } from './ui/m3'
 
 export type { AppPage } from './appRoutes'
@@ -54,33 +60,6 @@ export function AppHeader({
   children,
 }: AppHeaderProps) {
   const { t } = useTranslation()
-  const railRef = useRef<MduiNavRailEl | null>(null)
-  const barRef = useRef<MduiNavBarEl | null>(null)
-  const onNavigateRef = useRef(onNavigate)
-  onNavigateRef.current = onNavigate
-
-  useEffect(() => {
-    if (railRef.current && railRef.current.value !== page) railRef.current.value = page
-    if (barRef.current && barRef.current.value !== page) barRef.current.value = page
-  }, [page])
-
-  useEffect(() => {
-    const rail = railRef.current
-    const bar = barRef.current
-    const handleRailChange = () => {
-      if (rail?.value && rail.value !== page) onNavigateRef.current(rail.value as AppPage)
-    }
-    const handleBarChange = () => {
-      if (bar?.value && bar.value !== page) onNavigateRef.current(bar.value as AppPage)
-    }
-    rail?.addEventListener('change', handleRailChange)
-    bar?.addEventListener('change', handleBarChange)
-    return () => {
-      rail?.removeEventListener('change', handleRailChange)
-      bar?.removeEventListener('change', handleBarChange)
-    }
-  }, [page])
-
   const devicesAutoStatus = useKindleAutoStatus(true)
 
   useEffect(() => {
@@ -110,17 +89,11 @@ export function AppHeader({
   const currentNav = APP_NAVIGATION.find(item => item.id === page) ?? APP_NAVIGATION[0]
   const currentThemeMeta = APP_THEMES.find(item => item.id === settings.theme) ?? APP_THEMES[0]
 
-  const renderBadge = (id: (typeof APP_NAVIGATION)[number]['id']) => {
-    if (id === 'library' && searching) {
-      return <mdui-badge slot="badge" variant="small" />
-    }
-    if (id === 'shelf' && shelfTaskCount > 0) {
-      return <mdui-badge slot="badge">{shelfTaskCount > 99 ? '99+' : shelfTaskCount}</mdui-badge>
-    }
-    if (id === 'settings' && settingsTaskCount > 0) {
-      return <mdui-badge slot="badge">{settingsTaskCount > 99 ? '99+' : settingsTaskCount}</mdui-badge>
-    }
-    return null
+  const resolveBadge = (id: (typeof APP_NAVIGATION)[number]['id']): string | undefined => {
+    if (id === 'library' && searching) return ''
+    if (id === 'shelf' && shelfTaskCount > 0) return shelfTaskCount > 99 ? '99+' : String(shelfTaskCount)
+    if (id === 'settings' && settingsTaskCount > 0) return settingsTaskCount > 99 ? '99+' : String(settingsTaskCount)
+    return undefined
   }
 
   const overflowItems = [
@@ -146,116 +119,111 @@ export function AppHeader({
     },
   ]
 
+  const handleNavChange = (event: CustomEvent<{ value: string }>) => {
+    const next = event.detail?.value as AppPage | undefined
+    if (next && next !== page) onNavigate(next)
+  }
+
   return (
     <div className="m3-app-shell">
-      {/* Material 3 Navigation Rail (Desktop >= 840px) */}
+      {/* Material 3 Expressive Navigation Rail (Desktop >= 840px) */}
       <aside className="m3-desktop-rail" aria-label={t('header.mainNav')}>
-        <mdui-navigation-rail
-          ref={railRef as unknown as React.Ref<HTMLElement>}
+        <NavigationRail
           value={page}
-          alignment="start"
-          contained
-          style={{
-            height: '100%',
-            backgroundColor: 'var(--canvas)',
-            width: 84,
-          }}
+          noToggle
+          collapsedWidth={88}
+          className="m3-nav-rail"
+          header={
+            <div className="m3-rail-header">
+              <M3IconButton
+                variant="standard"
+                title={t('login.brand')}
+                aria-label={t('login.brand')}
+                onClick={() => onNavigate('library')}
+              >
+                <Logo size={26} />
+              </M3IconButton>
+            </div>
+          }
+          onChange={handleNavChange}
         >
-          <div slot="top" style={{ display: 'flex', justifyContent: 'center', padding: '12px 0 8px' }}>
-            <M3IconButton
-              variant="standard"
-              title={t('login.brand')}
-              aria-label={t('login.brand')}
-              onClick={() => onNavigate('library')}
-            >
-              <Logo size={26} />
-            </M3IconButton>
-          </div>
-
           {APP_NAVIGATION.map(item => (
-            <mdui-navigation-rail-item
+            <NavigationRailItem
               key={item.id}
               value={item.id}
-              onClick={() => onNavigate(item.id)}
-            >
-              <span slot="icon" className="m3-slot-icon">
-                <Icon name={item.icon} size={20} />
-              </span>
-              {renderBadge(item.id)}
-              {t(item.labelKey, item.fallback)}
-            </mdui-navigation-rail-item>
+              label={t(item.labelKey, item.fallback)}
+              icon={renderIconHtml(<Icon name={item.icon} size={20} />)}
+              badge={resolveBadge(item.id)}
+            />
           ))}
+        </NavigationRail>
 
-          <div
-            slot="bottom"
-            style={{
-              display: 'flex',
-              flexDirection: 'column',
-              alignItems: 'center',
-              gap: 4,
-              paddingBottom: 14,
-            }}
-          >
-            <M3IconButton
-              variant="standard"
-              title={`切换主题（当前：${t(currentThemeMeta.key, currentThemeMeta.name)}）`}
-              aria-label={t(currentThemeMeta.key, currentThemeMeta.name)}
-              onClick={cycleTheme}
-            >
-              <Icon name={currentThemeMeta.icon} size={19} />
-            </M3IconButton>
-            <M3IconButton
-              variant="standard"
-              title={t('header.webdav', '备份导入')}
-              aria-label={t('header.webdav', '备份导入')}
-              onClick={onOpenConfigImport}
-            >
-              <Icon name="importFile" size={19} />
-            </M3IconButton>
-            <M3IconButton
-              variant="standard"
-              tone="danger"
-              title={t('header.logout', '退出登录')}
-              aria-label={t('header.logout', '退出登录')}
-              onClick={handleLogout}
-            >
-              <Icon name="logOut" size={19} />
-            </M3IconButton>
-          </div>
-        </mdui-navigation-rail>
-      </aside>
-
-      {/* Material 3 Top App Bar (Mobile & Tablet < 840px) */}
-      <header className="m3-mobile-top-bar">
-        <mdui-top-app-bar variant="small" style={{ position: 'static', backgroundColor: 'var(--canvas)' }}>
+        <div className="m3-rail-footer">
           <M3IconButton
             variant="standard"
-            aria-label={t('login.brand')}
-            onClick={() => onNavigate('library')}
-          >
-            <Logo size={24} />
-          </M3IconButton>
-          <mdui-top-app-bar-title style={{ fontSize: '1.05rem', fontWeight: 500 }}>
-            {t(currentNav.labelKey, currentNav.fallback)}
-          </mdui-top-app-bar-title>
-          <div style={{ flexGrow: 1 }} />
-          <M3IconButton
-            variant="standard"
-            title={t(currentThemeMeta.key, currentThemeMeta.name)}
+            title={`切换主题（当前：${t(currentThemeMeta.key, currentThemeMeta.name)}）`}
+            aria-label={t(currentThemeMeta.key, currentThemeMeta.name)}
             onClick={cycleTheme}
           >
             <Icon name={currentThemeMeta.icon} size={19} />
           </M3IconButton>
-          <M3DropdownMenu
-            placement="bottom-end"
-            trigger={
-              <M3IconButton variant="standard" aria-label={t('header.openMenu')}>
-                <Icon name="more" size={20} />
+          <M3IconButton
+            variant="standard"
+            title={t('header.webdav', '备份导入')}
+            aria-label={t('header.webdav', '备份导入')}
+            onClick={onOpenConfigImport}
+          >
+            <Icon name="importFile" size={19} />
+          </M3IconButton>
+          <M3IconButton
+            variant="standard"
+            tone="danger"
+            title={t('header.logout', '退出登录')}
+            aria-label={t('header.logout', '退出登录')}
+            onClick={handleLogout}
+          >
+            <Icon name="logOut" size={19} />
+          </M3IconButton>
+        </div>
+      </aside>
+
+      {/* Material 3 Expressive App Bar (Mobile & Tablet < 840px) */}
+      <header className="m3-mobile-top-bar">
+        <AppBar
+          type="small"
+          headline={t(currentNav.labelKey, currentNav.fallback)}
+          noScroll
+          className="m3-mobile-app-bar"
+          leading={
+            <M3IconButton
+              variant="standard"
+              aria-label={t('login.brand')}
+              onClick={() => onNavigate('library')}
+            >
+              <Logo size={24} />
+            </M3IconButton>
+          }
+          trailing={
+            <div className="m3-row" style={{ gap: 2 }}>
+              <M3IconButton
+                variant="standard"
+                title={t(currentThemeMeta.key, currentThemeMeta.name)}
+                onClick={cycleTheme}
+              >
+                <Icon name={currentThemeMeta.icon} size={19} />
               </M3IconButton>
-            }
-            items={overflowItems}
-          />
-        </mdui-top-app-bar>
+              <M3DropdownMenu
+                placement="bottom-end"
+                trigger={
+                  <M3IconButton variant="standard" aria-label={t('header.openMenu')}>
+                    <Icon name="more" size={20} />
+                  </M3IconButton>
+                }
+                items={overflowItems}
+              />
+            </div>
+          }
+        />
       </header>
 
       {/* Main Content Workspace */}
@@ -263,28 +231,24 @@ export function AppHeader({
         <div className="m3-workspace-surface">{children}</div>
       </main>
 
-      {/* Material 3 Bottom Navigation Bar (Mobile & Tablet < 840px) */}
+      {/* Material 3 Expressive Navigation Bar (Mobile & Tablet < 840px) */}
       <nav className="m3-mobile-bottom-bar" aria-label={t('header.mainNav')}>
-        <mdui-navigation-bar
-          ref={barRef as unknown as React.Ref<HTMLElement>}
+        <NavigationBar
           value={page}
-          label-visibility="labeled"
-          style={{ position: 'static', backgroundColor: 'var(--canvas)' }}
+          itemLayout="vertical"
+          className="m3-mobile-nav-bar"
+          onChange={handleNavChange}
         >
           {APP_NAVIGATION.map(item => (
-            <mdui-navigation-bar-item
+            <NavigationBarItem
               key={item.id}
               value={item.id}
-              onClick={() => onNavigate(item.id)}
-            >
-              <span slot="icon" className="m3-slot-icon">
-                <Icon name={item.icon} size={20} />
-              </span>
-              {renderBadge(item.id)}
-              {t(item.labelKey, item.fallback)}
-            </mdui-navigation-bar-item>
+              label={t(item.labelKey, item.fallback)}
+              icon={renderIconHtml(<Icon name={item.icon} size={20} />)}
+              badge={resolveBadge(item.id)}
+            />
           ))}
-        </mdui-navigation-bar>
+        </NavigationBar>
       </nav>
     </div>
   )

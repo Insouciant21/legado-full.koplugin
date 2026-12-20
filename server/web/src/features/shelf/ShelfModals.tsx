@@ -26,7 +26,10 @@ import {
   M3Button,
   M3Card,
   M3Dialog,
+  M3Divider,
   M3IconButton,
+  M3List,
+  M3ListItem,
   M3Progress,
   M3Select,
   M3Spinner,
@@ -326,7 +329,7 @@ export function BookInfoEditModal({
                         variant="outlined"
                         style={{
                           padding: 8,
-                          borderColor: isChosen ? 'rgb(var(--mdui-color-primary))' : undefined,
+                          borderColor: isChosen ? 'var(--mtrl-sys-color-primary)' : undefined,
                         }}
                       >
                         <div className="m3-row" style={{ alignItems: 'center', gap: 10 }}>
@@ -451,7 +454,7 @@ export function BookInfoEditModal({
                         style={{
                           width: 64,
                           padding: 4,
-                          borderColor: isSelected ? 'rgb(var(--mdui-color-primary))' : undefined,
+                          borderColor: isSelected ? 'var(--mtrl-sys-color-primary)' : undefined,
                         }}
                       >
                         <div className="legado-cover-frame" style={{ width: '100%' }}>
@@ -469,7 +472,7 @@ export function BookInfoEditModal({
           </div>
         </div>
 
-        <mdui-divider />
+        <M3Divider />
 
         <div className="m3-grid-2">
           <M3TextField
@@ -526,21 +529,24 @@ function ManageActionItem({
   onClick: () => void
 }) {
   return (
-    <mdui-list-item
+    <M3ListItem
       rounded
-      disabled={disabled || busy || undefined}
-      headline={title}
+      clickable={!disabled && !busy}
       description={description}
-      style={danger ? { color: 'rgb(var(--mdui-color-error))' } : undefined}
+      style={{
+        ...(danger ? { color: 'var(--mtrl-sys-color-error)' } : null),
+        ...(disabled || busy ? { opacity: 0.55, pointerEvents: 'none' as const } : null),
+      }}
       onClick={() => { if (!disabled && !busy) onClick() }}
+      icon={
+        <span style={{ color: danger ? 'var(--mtrl-sys-color-error)' : 'var(--mtrl-sys-color-primary)', display: 'inline-flex' }}>
+          <Icon name={icon} size={18} />
+        </span>
+      }
+      endIcon={busy ? <M3Spinner size={16} /> : <Icon name="chevronRight" size={16} />}
     >
-      <span slot="icon" className="m3-slot-icon" style={{ color: danger ? 'rgb(var(--mdui-color-error))' : 'rgb(var(--mdui-color-primary))' }}>
-        <Icon name={icon} size={18} />
-      </span>
-      <span slot="end-icon" className="m3-slot-icon">
-        {busy ? <M3Spinner size={16} /> : <Icon name="chevronRight" size={16} />}
-      </span>
-    </mdui-list-item>
+      {title}
+    </M3ListItem>
   )
 }
 
@@ -696,7 +702,7 @@ export function BookManageModal({
             </div>
           )}
 
-          <mdui-list>
+          <M3List>
             {!isLocalBook(item) && (
               <ManageActionItem
                 icon={item.canUpdate === false ? 'refresh' : 'stop'}
@@ -796,12 +802,12 @@ export function BookManageModal({
               title={item.completed ? t('shelf.markAsReading', '标为在读') : t('shelf.markAsCompleted', '标为已读')}
               onClick={() => { onClose(); onToggleCompleted() }}
             />
-            <mdui-divider />
+            <M3Divider />
             {!isLocalBook(item) && (
               <ManageActionItem icon="trash" danger title={t('shelf.clearCache', '清除缓存')} onClick={onClearCache} />
             )}
             <ManageActionItem icon="close" danger title={t('shelf.removeFromShelf', '移出书架')} onClick={() => { onClose(); onRemove() }} />
-          </mdui-list>
+          </M3List>
         </div>
       </M3Dialog>
 
@@ -852,7 +858,7 @@ export function ClearCacheScopeModal({
         </M3Button>
       }
     >
-      <mdui-list>
+      <M3List>
         <ManageActionItem
           icon="cloudDownload"
           danger
@@ -877,7 +883,7 @@ export function ClearCacheScopeModal({
           title={t('shelf.clearCacheBoth', '全部清除')}
           onClick={() => onPick('both')}
         />
-      </mdui-list>
+      </M3List>
     </M3Dialog>
   )
 }
@@ -1097,28 +1103,29 @@ export function BatchMoveGroupModal({
         </M3Button>
       }
     >
-      <mdui-list>
-        <mdui-list-item
+      <M3List>
+        <M3ListItem
           rounded
-          disabled={busy || undefined}
-          headline={t('search.scopeUngrouped', '未分组')}
+          clickable={!busy}
           description={t('shelf.clearGroupBelonging', '清除当前分组归属')}
+          style={busy ? { opacity: 0.55, pointerEvents: 'none' } : undefined}
           onClick={() => { if (!busy) void handleSelect(null) }}
-        />
+        >
+          {t('search.scopeUngrouped', '未分组')}
+        </M3ListItem>
         {groups.map(g => (
-          <mdui-list-item
+          <M3ListItem
             key={g.id}
             rounded
-            disabled={busy || undefined}
-            headline={g.name}
+            clickable={!busy}
+            style={busy ? { opacity: 0.55, pointerEvents: 'none' } : undefined}
             onClick={() => { if (!busy) void handleSelect(g.name) }}
+            endIcon={<M3Tag tone="neutral" size="xs">{g.bookCount} 本</M3Tag>}
           >
-            <span slot="end-icon">
-              <M3Tag tone="neutral" size="xs">{g.bookCount} 本</M3Tag>
-            </span>
-          </mdui-list-item>
+            {g.name}
+          </M3ListItem>
         ))}
-      </mdui-list>
+      </M3List>
     </M3Dialog>
   )
 }
@@ -1287,7 +1294,7 @@ export function ShelfBookDetailModal({
               <span className="m3-stat-label">{t('shelf.updateStatus', '目录更新')}</span>
               <span
                 className="m3-body-sm"
-                style={{ fontWeight: 600, color: item.updateError ? 'rgb(var(--mdui-color-error))' : undefined }}
+                style={{ fontWeight: 600, color: item.updateError ? 'var(--mtrl-sys-color-error)' : undefined }}
               >
                 {item.canUpdate === false ? '已停更' : item.updateError ? '更新失败' : '已启用'}
               </span>
