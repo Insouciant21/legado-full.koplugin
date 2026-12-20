@@ -590,7 +590,8 @@ export function M3Select({
   const encodedValue = encodeValue(value)
   const mappedPlacement = placement === 'top' ? 'top-start' : 'bottom-start'
 
-  // Close the inner dropdown menu if its trigger scrolls outside the viewport or clipping container.
+  // Close the inner dropdown menu if its trigger scrolls outside the viewport or any clipping
+  // ancestor — including Shadow DOM scroll containers like m-dialog's `.mtrl-dialog__content`.
   useEffect(() => {
     const wrap = wrapRef.current
     if (!wrap) return
@@ -599,8 +600,92 @@ export function M3Select({
       const host = wrap.querySelector('m-select') as HTMLElement | null
       const root = host?.shadowRoot
       if (!root) return null
-      const openMenu = root.querySelector('.mtrl-menu--open, .mtrl-menu:popover-open, m-menu[open]') as (HTMLElement & { hidePopover?: () => void }) | null
-      return openMenu
+      return root.querySelector('.mtrl-menu--open, .mtrl-menu:popover-open, m-menu[open]') as (HTMLElement & { hidePopover?: () => void }) | null
+    }
+
+    const collectScrollAncestors = (): { targets: EventTarget[]; clips: HTMLElement[] } => {
+      const targets: EventTarget[] = []
+      const clips: HTMLElement[] = []
+      const seen = new Set<EventTarget>()
+      const visited = new Set<Node>()
+      let node: Node | null = wrap.parentNode
+      while (node && node !== document && !visited.has(node)) {
+        visited.add(node)
+        if (node instanceof ShadowRoot) {
+          if (!seen.has(node)) {
+            seen.add(node)
+            targets.push(node)
+          }
+          // Inspect scrollable elements inside the ShadowRoot containing our slot/host.
+          const host = node.host
+          const shadowEl: HTMLElement | null = (wrap.assignedSlot as HTMLElement | null) ?? null
+          if (shadowEl) {
+            let cur: Node | null = shadowEl.parentNode
+            while (cur && cur !== node && !visited.has(cur)) {
+              visited.add(cur)
+              if (cur instanceof HTMLElement) {
+                const cs = window.getComputedStyle(cur)
+                if (/(auto|scroll|overlay|hidden|clip)/.test(cs.overflowY) || /(auto|scroll|overlay|hidden|clip)/.test(cs.overflowX)) {
+                  clips.push(cur)
+                  if (!seen.has(cur)) {
+                    seen.add(cur)
+                    targets.push(cur)
+                  }
+                }
+              }
+              cur = cur.parentNode
+            }
+          }
+          // Also check standard dialog scrolling content inside m-dialog shadow root.
+          if (host instanceof HTMLElement && host.localName.endsWith('-dialog')) {
+            const dlgContent = node.querySelector('.mtrl-dialog__content') as HTMLElement | null
+            if (dlgContent) {
+              clips.push(dlgContent)
+              if (!seen.has(dlgContent)) {
+                seen.add(dlgContent)
+                targets.push(dlgContent)
+              }
+            }
+          }
+          node = host.parentNode
+          continue
+        }
+        if (node instanceof HTMLElement && node !== document.body && node !== document.documentElement) {
+          const cs = window.getComputedStyle(node)
+          if (/(auto|scroll|overlay|hidden|clip)/.test(cs.overflowY) || /(auto|scroll|overlay|hidden|clip)/.test(cs.overflowX)) {
+            clips.push(node)
+            if (!seen.has(node)) {
+              seen.add(node)
+              targets.push(node)
+            }
+          }
+          // Light-DOM children projected into <m-dialog> scroll inside its ShadowRoot's `.mtrl-dialog__content`.
+          if (node.shadowRoot && node.localName.endsWith('-dialog')) {
+            const dlgContent = node.shadowRoot.querySelector('.mtrl-dialog__content') as HTMLElement | null
+            if (dlgContent) {
+              clips.push(dlgContent)
+              if (!seen.has(dlgContent)) {
+                seen.add(dlgContent)
+                targets.push(dlgContent)
+              }
+            }
+          }
+        }
+        node = node.parentNode
+      }
+      return { targets, clips }
+    }
+
+    let attachedTargets: EventTarget[] = []
+    let activeClips: HTMLElement[] = []
+
+    const closeMenu = (menu: HTMLElement & { hidePopover?: () => void }) => {
+      try {
+        menu.hidePopover?.()
+      } catch {
+        // ignore
+      }
+      menu.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, composed: true }))
     }
 
     const isClippedOrOffscreen = (): boolean => {
@@ -611,19 +696,15 @@ export function M3Select({
       if (rect.bottom <= 0 || rect.top >= vh || rect.right <= 0 || rect.left >= vw) {
         return true
       }
-      let node: HTMLElement | null = wrap.parentElement
-      while (node && node !== document.body && node !== document.documentElement) {
-        const cs = window.getComputedStyle(node)
+      for (const container of activeClips) {
+        if (!container.isConnected) continue
+        const cr = container.getBoundingClientRect()
+        if (cr.width <= 0 || cr.height <= 0) continue
+        const cs = window.getComputedStyle(container)
         const clipsY = /(auto|scroll|overlay|hidden|clip)/.test(cs.overflowY)
         const clipsX = /(auto|scroll|overlay|hidden|clip)/.test(cs.overflowX)
-        if (clipsY || clipsX) {
-          const cr = node.getBoundingClientRect()
-          if (cr.width > 0 && cr.height > 0) {
-            if (clipsY && (rect.bottom <= cr.top || rect.top >= cr.bottom)) return true
-            if (clipsX && (rect.right <= cr.left || rect.left >= cr.right)) return true
-          }
-        }
-        node = node.parentElement
+        if (clipsY && (rect.bottom <= cr.top || rect.top >= cr.bottom)) return true
+        if (clipsX && (rect.right <= cr.left || rect.left >= cr.right)) return true
       }
       return false
     }
@@ -636,17 +717,32 @@ export function M3Select({
         if (target instanceof Node && (target === menu || menu.contains(target))) return
       }
       if (!isClippedOrOffscreen()) return
-      try {
-        menu.hidePopover?.()
-      } catch {
-        // ignore
-      }
-      menu.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, composed: true }))
+      closeMenu(menu)
     }
 
+    const refreshAncestors = () => {
+      for (const t of attachedTargets) {
+        t.removeEventListener('scroll', handleScrollOrResize, { capture: true })
+      }
+      const { targets, clips } = collectScrollAncestors()
+      attachedTargets = targets
+      activeClips = clips
+      for (const t of attachedTargets) {
+        t.addEventListener('scroll', handleScrollOrResize, { capture: true, passive: true })
+      }
+    }
+
+    refreshAncestors()
+    wrap.addEventListener('pointerdown', refreshAncestors, { capture: true })
+    wrap.addEventListener('focusin', refreshAncestors, { capture: true })
     window.addEventListener('scroll', handleScrollOrResize, { capture: true, passive: true })
     window.addEventListener('resize', handleScrollOrResize, { passive: true })
     return () => {
+      for (const t of attachedTargets) {
+        t.removeEventListener('scroll', handleScrollOrResize, { capture: true })
+      }
+      wrap.removeEventListener('pointerdown', refreshAncestors, { capture: true })
+      wrap.removeEventListener('focusin', refreshAncestors, { capture: true })
       window.removeEventListener('scroll', handleScrollOrResize, { capture: true })
       window.removeEventListener('resize', handleScrollOrResize)
     }
@@ -793,23 +889,44 @@ export function M3Drawer({
   children,
 }: M3DrawerProps) {
   const dialogRef = useRef<HTMLDialogElement | null>(null)
+  const triggerFocusRef = useRef<HTMLElement | null>(null)
+  const closedByParentRef = useRef(false)
   const onCloseRef = useRef(onClose)
   onCloseRef.current = onClose
 
   useEffect(() => {
     const dialog = dialogRef.current
-    if (!dialog) return
     if (open) {
-      if (!dialog.open) {
+      closedByParentRef.current = false
+      if (!triggerFocusRef.current) {
+        const active = document.activeElement
+        if (active instanceof HTMLElement && active !== document.body) {
+          triggerFocusRef.current = active
+        }
+      }
+      if (dialog && !dialog.open) {
         try {
           dialog.showModal()
         } catch {
           dialog.setAttribute('open', '')
         }
       }
-    } else if (dialog.open) {
-      dialog.close()
+      return () => {
+        // Close the native modal cleanly before unmount and restore keyboard focus.
+        closedByParentRef.current = true
+        if (dialog?.open) {
+          dialog.close()
+        }
+        const prev = triggerFocusRef.current
+        triggerFocusRef.current = null
+        if (prev && prev.isConnected) {
+          window.requestAnimationFrame(() => {
+            if (prev.isConnected) prev.focus()
+          })
+        }
+      }
     }
+    return undefined
   }, [open])
 
   if (!open) return null
@@ -826,6 +943,7 @@ export function M3Drawer({
       }}
       onClose={event => {
         if (event.target !== event.currentTarget) return
+        if (closedByParentRef.current) return
         onCloseRef.current()
       }}
       onClick={event => {

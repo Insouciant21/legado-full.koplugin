@@ -2095,8 +2095,8 @@ mark.legado-highlight {
   min-width: 0;
 }
 
-.m3-text-field-has-trailing {
-  --mtrl-text-field-trailing-space: 44px;
+.m3-text-field-has-trailing::part(input) {
+  padding-inline-end: 44px;
 }
 
 .m3-text-field-trailing-overlay {
