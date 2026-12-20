@@ -31,6 +31,7 @@ import {
   Progress,
   Select,
   SelectOption,
+  SideSheet,
   Slider,
   SplitButton,
   Switch,
@@ -562,36 +563,23 @@ export const M3TextField = forwardRef<M3TextFieldHandle, M3TextFieldProps>(funct
   forwardedRef,
 ) {
   const hostRef = useRef<HTMLElement | null>(null)
-  const textareaRef = useRef<HTMLTextAreaElement | null>(null)
   const [showPassword, setShowPassword] = useState(false)
   const isMultiline = Boolean(rows || autosize || minRows || maxRows)
 
   useImperativeHandle(forwardedRef, () => ({
     focus: () => {
-      if (isMultiline) {
-        textareaRef.current?.focus()
-        return
-      }
       const el = hostRef.current as (HTMLElement & { focus?: () => void }) | null
       const inner = el?.shadowRoot?.querySelector('input, textarea') as HTMLElement | null
       if (inner) inner.focus()
       else el?.focus?.()
     },
     blur: () => {
-      if (isMultiline) {
-        textareaRef.current?.blur()
-        return
-      }
       const el = hostRef.current as (HTMLElement & { blur?: () => void }) | null
       const inner = el?.shadowRoot?.querySelector('input, textarea') as HTMLElement | null
       if (inner) inner.blur()
       else el?.blur?.()
     },
     select: () => {
-      if (isMultiline) {
-        textareaRef.current?.select()
-        return
-      }
       const el = hostRef.current as (HTMLElement & { select?: () => void }) | null
       if (typeof el?.select === 'function') {
         el.select()
@@ -601,79 +589,80 @@ export const M3TextField = forwardRef<M3TextFieldHandle, M3TextFieldProps>(funct
       inner?.select?.()
     },
     get element() {
-      return isMultiline ? textareaRef.current : hostRef.current
+      return hostRef.current
     },
   }))
 
   useEffect(() => {
     if (!autoFocus) return
     const timer = window.setTimeout(() => {
-      if (isMultiline) {
-        textareaRef.current?.focus()
-        return
-      }
       const el = hostRef.current
       const inner = el?.shadowRoot?.querySelector('input, textarea') as HTMLElement | null
       if (inner) inner.focus()
       else el?.focus()
     }, 60)
     return () => window.clearTimeout(timer)
-  }, [autoFocus, isMultiline])
+  }, [autoFocus])
 
-  // Keep numeric min/max/step synced to the underlying input inside shadow DOM.
+  // Keep numeric min/max/step and spellCheck/name synced to the underlying control inside shadow DOM.
   useEffect(() => {
-    if (isMultiline) return
-    const el = hostRef.current
-    const inner = el?.shadowRoot?.querySelector('input') as HTMLInputElement | null
-    if (!inner) return
-    if (min !== undefined) inner.min = String(min)
-    else inner.removeAttribute('min')
-    if (max !== undefined) inner.max = String(max)
-    else inner.removeAttribute('max')
-    if (step !== undefined) inner.step = String(step)
-    else inner.removeAttribute('step')
-  }, [isMultiline, min, max, step, type])
+    const syncControl = () => {
+      const el = hostRef.current
+      const inner = el?.shadowRoot?.querySelector('input, textarea') as HTMLInputElement | HTMLTextAreaElement | null
+      if (!inner) return
+      if (name) inner.name = name
+      else inner.removeAttribute('name')
+      if (spellCheck !== undefined) inner.spellcheck = spellCheck
+      if (!isMultiline && inner instanceof HTMLInputElement) {
+        if (min !== undefined) inner.min = String(min)
+        else inner.removeAttribute('min')
+        if (max !== undefined) inner.max = String(max)
+        else inner.removeAttribute('max')
+        if (step !== undefined) inner.step = String(step)
+        else inner.removeAttribute('step')
+      }
+    }
+    syncControl()
+    const raf = window.requestAnimationFrame(syncControl)
+    return () => window.cancelAnimationFrame(raf)
+  }, [isMultiline, min, max, step, type, name, spellCheck])
 
-  // Auto-resize textarea when autosize is enabled.
+  // Sync multiline textarea row sizing and autosize inside native TextField shadow DOM.
   useEffect(() => {
-    if (!isMultiline || !autosize || !textareaRef.current) return
-    const ta = textareaRef.current
-    ta.style.height = 'auto'
-    const lineHeight = 22
-    const minH = (minRows ?? rows ?? 2) * lineHeight + 20
-    const maxH = maxRows ? maxRows * lineHeight + 20 : Infinity
-    const nextH = Math.max(minH, Math.min(maxH, ta.scrollHeight))
-    ta.style.height = `${nextH}px`
+    if (!isMultiline) return
+    const syncSize = () => {
+      const ta = hostRef.current?.shadowRoot?.querySelector('textarea') as HTMLTextAreaElement | null
+      if (!ta) return
+      const targetRows = rows ?? minRows ?? 3
+      ta.rows = targetRows
+      const lineHeight = 24
+      const verticalChrome = 36
+      const minH = (minRows ?? rows ?? 2) * lineHeight + verticalChrome
+      const maxH = maxRows ? maxRows * lineHeight + verticalChrome : Infinity
+      ta.style.minHeight = `${minH}px`
+      if (autosize) {
+        ta.style.height = 'auto'
+        const scrollH = ta.scrollHeight
+        const nextH = Math.max(minH, Math.min(maxH, scrollH || minH))
+        ta.style.height = `${nextH}px`
+        ta.style.overflowY = scrollH > maxH ? 'auto' : 'hidden'
+      } else {
+        ta.style.height = ''
+        ta.style.overflowY = 'auto'
+      }
+    }
+    syncSize()
+    const raf = window.requestAnimationFrame(syncSize)
+    return () => window.cancelAnimationFrame(raf)
   }, [isMultiline, autosize, value, minRows, maxRows, rows])
 
-  if (isMultiline) {
-    return (
-      <div className={['m3-textarea-field', `m3-textarea-${variant}`, className || ''].filter(Boolean).join(' ')} style={style}>
-        {label && <label className="m3-textarea-label">{label}</label>}
-        <textarea
-          ref={textareaRef}
-          className="m3-textarea-control"
-          name={name}
-          value={value}
-          rows={rows ?? minRows ?? 3}
-          placeholder={placeholder}
-          disabled={disabled}
-          required={required}
-          readOnly={readonly}
-          autoComplete={autoComplete}
-          spellCheck={spellCheck}
-          aria-label={ariaLabel ?? label ?? placeholder}
-          onChange={e => onChange?.(e.target.value)}
-          onKeyDown={onKeyDown}
-        />
-        {helper && <div className="m3-textarea-helper">{helper}</div>}
-      </div>
-    )
-  }
-
-  const effectiveType = type === 'password' && togglePassword && showPassword ? 'text' : type
-  const showPasswordToggle = Boolean(type === 'password' && togglePassword)
-  const showClear = Boolean(clearable && !showPasswordToggle && value.length > 0 && !disabled && !readonly)
+  const effectiveType = isMultiline
+    ? 'multiline'
+    : type === 'password' && togglePassword && showPassword
+      ? 'text'
+      : type
+  const showPasswordToggle = Boolean(!isMultiline && type === 'password' && togglePassword)
+  const showClear = Boolean(!isMultiline && clearable && !showPasswordToggle && value.length > 0 && !disabled && !readonly)
   const hasInteractiveEndOverlay = Boolean(!showPasswordToggle && !showClear && endIcon)
   const builtInTrailingNode = showPasswordToggle
     ? <Icon name={showPassword ? 'eyeOff' : 'eye'} size={18} />
@@ -713,7 +702,12 @@ export const M3TextField = forwardRef<M3TextFieldHandle, M3TextFieldProps>(funct
       autocomplete={autoComplete}
       enterkeyhint={enterKeyHint}
       aria-label={ariaLabel ?? label ?? placeholder}
-      className={['m3-text-field', hasInteractiveEndOverlay ? 'm3-text-field-has-trailing' : '', hasInteractiveEndOverlay ? '' : (className || '')].filter(Boolean).join(' ')}
+      className={[
+        'm3-text-field',
+        isMultiline ? 'm3-text-field-multiline' : '',
+        hasInteractiveEndOverlay ? 'm3-text-field-has-trailing' : '',
+        hasInteractiveEndOverlay ? '' : (className || ''),
+      ].filter(Boolean).join(' ')}
       style={hasInteractiveEndOverlay ? undefined : style}
       onInput={event => {
         const next = (event as CustomEvent<{ value: string }>).detail?.value ?? ''
@@ -1119,6 +1113,8 @@ export interface M3DrawerProps {
   open: boolean
   onClose: () => void
   placement?: 'left' | 'right'
+  headline?: ReactNode
+  'aria-label'?: string
   className?: string
   style?: CSSProperties
   children: ReactNode
@@ -1128,46 +1124,37 @@ export function M3Drawer({
   open,
   onClose,
   placement = 'right',
+  headline,
+  'aria-label': ariaLabel,
   className,
   style,
   children,
 }: M3DrawerProps) {
-  const dialogRef = useRef<HTMLDialogElement | null>(null)
   const triggerFocusRef = useRef<HTMLElement | null>(null)
-  const closedByParentRef = useRef(false)
+  const openRef = useRef(open)
+  openRef.current = open
   const onCloseRef = useRef(onClose)
   onCloseRef.current = onClose
 
   useEffect(() => {
-    const dialog = dialogRef.current
     if (open) {
-      closedByParentRef.current = false
       if (!triggerFocusRef.current) {
         const active = document.activeElement
         if (active instanceof HTMLElement && active !== document.body) {
           triggerFocusRef.current = active
         }
       }
-      if (dialog && !dialog.open) {
-        try {
-          dialog.showModal()
-        } catch {
-          dialog.setAttribute('open', '')
-        }
-      }
-      syncToastModalHost()
+      const raf = window.requestAnimationFrame(() => syncToastModalHost())
       return () => {
-        // Close the native modal cleanly before unmount and restore keyboard focus.
-        closedByParentRef.current = true
-        if (dialog?.open) {
-          dialog.close()
-        }
+        window.cancelAnimationFrame(raf)
         window.requestAnimationFrame(() => syncToastModalHost())
         const prev = triggerFocusRef.current
         triggerFocusRef.current = null
         if (prev && prev.isConnected) {
           window.requestAnimationFrame(() => {
-            if (prev.isConnected) prev.focus()
+            if (prev.isConnected && document.activeElement !== prev) {
+              prev.focus()
+            }
           })
         }
       }
@@ -1175,31 +1162,24 @@ export function M3Drawer({
     return undefined
   }, [open])
 
-  if (!open) return null
-
   return (
-    <dialog
-      ref={dialogRef}
-      data-placement={placement}
-      className={['m3-drawer-dialog', className || ''].filter(Boolean).join(' ')}
+    <SideSheet
+      open={open}
+      modal
+      position={placement === 'left' ? 'start' : 'end'}
+      width={360}
+      headline={headline}
+      noCloseButton={!headline || undefined}
+      aria-label={ariaLabel ?? (typeof headline === 'string' ? headline : '侧边栏')}
+      className={['m3-side-sheet', className || ''].filter(Boolean).join(' ')}
       style={style}
-      onCancel={event => {
-        event.preventDefault()
-        onCloseRef.current()
-      }}
       onClose={event => {
-        if (event.target !== event.currentTarget) return
-        if (closedByParentRef.current) return
-        onCloseRef.current()
-      }}
-      onClick={event => {
-        if (event.target === event.currentTarget) {
-          onCloseRef.current()
-        }
+        event.stopPropagation()
+        if (openRef.current) onCloseRef.current()
       }}
     >
-      <div className="m3-drawer-surface">{children}</div>
-    </dialog>
+      {open ? children : null}
+    </SideSheet>
   )
 }
 

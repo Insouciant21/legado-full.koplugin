@@ -352,37 +352,35 @@ export function TextReaderScreen({ openBook, startIndex, onClose, onBookChange, 
         </div>
       </header>
 
-      <M3Drawer open={tocOpen} onClose={() => setTocOpen(false)} placement="right">
-        <div className="m3-stack" style={{ height: '100%', padding: 14, gap: 10 }}>
-          <div className="m3-between" style={{ paddingBottom: 8, borderBottom: '1px solid var(--line)' }}>
-            <div className="m3-row" style={{ gap: 8 }}>
-              <span className="m3-title-md">章节目录</span>
-              <M3Tag tone="primary" size="xs">{openBook.chapters.length} 章</M3Tag>
-            </div>
-            <M3IconButton size="sm" onClick={() => setTocOpen(false)} title="关闭">
-              <Icon name="close" size={18} />
-            </M3IconButton>
+      <M3Drawer
+        open={tocOpen}
+        onClose={() => setTocOpen(false)}
+        placement="right"
+        aria-label="章节目录"
+        headline={
+          <div className="m3-row" style={{ gap: 8 }}>
+            <span className="m3-title-md">章节目录</span>
+            <M3Tag tone="primary" size="xs">{openBook.chapters.length} 章</M3Tag>
           </div>
-          <div style={{ flex: 1, overflowY: 'auto' }}>
-            <M3List>
-              {openBook.chapters.map((item, itemIndex) => (
-                <M3ListItem
-                  key={`${item.index}:${item.url}`}
-                  rounded
-                  clickable
-                  active={itemIndex === index}
-                  onClick={() => {
-                    selectChapter(itemIndex)
-                    setTocOpen(false)
-                  }}
-                  endIcon={item.isVolume ? <M3Tag tone="neutral" variant="outlined" size="xs">卷</M3Tag> : undefined}
-                >
-                  <span className="m3-truncate" style={{ display: 'block' }}>{item.title}</span>
-                </M3ListItem>
-              ))}
-            </M3List>
-          </div>
-        </div>
+        }
+      >
+        <M3List>
+          {openBook.chapters.map((item, itemIndex) => (
+            <M3ListItem
+              key={`${item.index}:${item.url}`}
+              rounded
+              clickable
+              active={itemIndex === index}
+              onClick={() => {
+                selectChapter(itemIndex)
+                setTocOpen(false)
+              }}
+              endIcon={item.isVolume ? <M3Tag tone="neutral" variant="outlined" size="xs">卷</M3Tag> : undefined}
+            >
+              <span className="m3-truncate" style={{ display: 'block' }}>{item.title}</span>
+            </M3ListItem>
+          ))}
+        </M3List>
       </M3Drawer>
 
       {loginOpen && (
