@@ -309,6 +309,7 @@ export interface M3TextFieldProps {
   placeholder?: string
   helper?: string
   variant?: 'outlined' | 'filled'
+  density?: 'default' | 'compact'
   type?: 'text' | 'number' | 'password' | 'url' | 'email' | 'search' | 'tel'
   rows?: number
   autosize?: boolean
@@ -343,6 +344,7 @@ export const M3TextField = forwardRef<M3TextFieldHandle, M3TextFieldProps>(funct
     placeholder,
     helper,
     variant = 'outlined',
+    density = 'default',
     type = 'text',
     rows,
     autosize,
@@ -507,6 +509,7 @@ export const M3TextField = forwardRef<M3TextFieldHandle, M3TextFieldProps>(funct
     <TextField
       ref={hostRef as React.Ref<never>}
       variant={variant}
+      density={density}
       type={effectiveType}
       label={label}
       value={value}
@@ -557,6 +560,7 @@ export interface M3SelectProps {
   label?: string
   placeholder?: string
   variant?: 'outlined' | 'filled'
+  density?: 'default' | 'compact'
   clearable?: boolean
   disabled?: boolean
   placement?: 'auto' | 'bottom' | 'top'
@@ -574,6 +578,7 @@ export function M3Select({
   label,
   placeholder,
   variant = 'outlined',
+  density = 'default',
   clearable,
   disabled,
   placement = 'auto',
@@ -689,11 +694,21 @@ export function M3Select({
       } catch {
         // Fall through to select-scoped close fallback.
       }
-      if ('open' in menu && menu.open) {
-        menu.open = false
+      // Dispatch Escape on the combobox input inside the select's shadow root
+      // without mutating open state first, so Select keeps its internal state in sync
+      // and the event never closes an outer dialog.
+      const root = menu.getRootNode()
+      if (root instanceof ShadowRoot) {
+        const input = root.querySelector<HTMLInputElement>('input[role="combobox"]')
+        input?.dispatchEvent(
+          new KeyboardEvent('keydown', {
+            key: 'Escape',
+            bubbles: true,
+            cancelable: true,
+            composed: false,
+          }),
+        )
       }
-      // Keep synthetic Escape strictly inside the select's shadow root so it never closes an outer dialog.
-      menu.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, composed: false }))
     }
 
     const isClippedOrOffscreen = (): boolean => {
@@ -760,6 +775,8 @@ export function M3Select({
     <div ref={wrapRef} className={['m3-select-wrap', className || ''].filter(Boolean).join(' ')} style={style}>
       <Select
         variant={variant}
+        density={density}
+        popupSurface="expressive"
         label={label ?? placeholder}
         value={encodedValue}
         disabled={disabled || undefined}
@@ -858,7 +875,15 @@ export function M3Dialog({
     .filter(Boolean)
     .join(' ')
   const style = zIndex ? ({ '--z-index': zIndex } as CSSProperties) : undefined
-  const materialSize = fullscreen ? 'fullscreen' : size === 'sm' ? 'small' : size === 'xl' ? 'fullwidth' : 'medium'
+  const materialSize = fullscreen
+    ? 'fullscreen'
+    : size === 'sm'
+      ? 'small'
+      : size === 'lg'
+        ? 'large'
+        : size === 'xl'
+          ? 'fullwidth'
+          : 'medium'
 
   return (
     <Dialog
@@ -1504,6 +1529,11 @@ export interface M3CardProps {
   children: ReactNode
 }
 
+function normalizeCssLength(value: string | number | undefined): string | undefined {
+  if (value === undefined) return undefined
+  return typeof value === 'number' ? `${value}px` : value
+}
+
 export function M3Card({
   variant = 'outlined',
   clickable = false,
@@ -1512,13 +1542,38 @@ export function M3Card({
   style,
   children,
 }: M3CardProps) {
+  let hostStyle: (CSSProperties & Record<string, string | number | undefined>) | undefined
+  if (style) {
+    const {
+      padding,
+      paddingTop,
+      paddingRight,
+      paddingBottom,
+      paddingLeft,
+      paddingInline,
+      paddingBlock,
+      borderColor,
+      ...rest
+    } = style
+    hostStyle = { ...rest }
+    const normPadding = normalizeCssLength(padding)
+    if (normPadding !== undefined) hostStyle['--legado-card-padding'] = normPadding
+    if (paddingTop !== undefined) hostStyle['--legado-card-padding-top'] = normalizeCssLength(paddingTop)
+    if (paddingRight !== undefined) hostStyle['--legado-card-padding-right'] = normalizeCssLength(paddingRight)
+    if (paddingBottom !== undefined) hostStyle['--legado-card-padding-bottom'] = normalizeCssLength(paddingBottom)
+    if (paddingLeft !== undefined) hostStyle['--legado-card-padding-left'] = normalizeCssLength(paddingLeft)
+    if (paddingInline !== undefined) hostStyle['--legado-card-padding-inline'] = normalizeCssLength(paddingInline)
+    if (paddingBlock !== undefined) hostStyle['--legado-card-padding-block'] = normalizeCssLength(paddingBlock)
+    if (borderColor !== undefined) hostStyle['--legado-card-border-color'] = borderColor
+  }
+
   return (
     <Card
       variant={variant}
       clickable={clickable || undefined}
       fullWidth
       className={['m3-card', `m3-card-${variant}`, className || ''].filter(Boolean).join(' ')}
-      style={style}
+      style={hostStyle}
       onClick={onClick}
     >
       {children}

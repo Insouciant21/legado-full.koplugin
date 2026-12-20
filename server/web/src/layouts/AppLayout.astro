@@ -1,5 +1,7 @@
 ---
-import 'material/styles'
+import '@material-base-elements-css'
+import '@material-typography-css'
+import 'material/elements/preupgrade.css'
 import '../app.css'
 
 interface Props {
@@ -15,7 +17,7 @@ const { title = '阅读' } = Astro.props
     <meta charset="UTF-8" />
     <meta
       name="viewport"
-      content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover"
+      content="width=device-width, initial-scale=1.0, viewport-fit=cover"
     />
     <meta name="theme-color" content="#F0F4F9" />
     <meta name="mobile-web-app-capable" content="yes" />
@@ -36,12 +38,12 @@ const { title = '阅读' } = Astro.props
           var mode = theme === 'dark' ? 'dark' : 'light';
           document.documentElement.classList.add('theme-' + theme);
           document.documentElement.setAttribute('data-theme-mode', mode);
-          document.documentElement.setAttribute('data-theme', theme === 'paper' ? 'paper' : 'expressive');
+          document.documentElement.setAttribute('data-theme', theme === 'paper' ? 'paper' : 'legado');
           document.documentElement.style.colorScheme = mode;
         } catch (e) {
           document.documentElement.classList.add('theme-light');
           document.documentElement.setAttribute('data-theme-mode', 'light');
-          document.documentElement.setAttribute('data-theme', 'expressive');
+          document.documentElement.setAttribute('data-theme', 'legado');
           document.documentElement.style.colorScheme = 'light';
         }
       })();

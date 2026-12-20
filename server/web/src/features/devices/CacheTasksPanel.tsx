@@ -420,7 +420,7 @@ export function CacheTasksPanel({
             const indeterminate = isActiveTask && total <= 0
 
             return (
-              <M3Card key={key} variant="outlined" style={{ padding: 14 }}>
+              <M3Card key={key} variant="outlined" className="m3-cache-task-card">
                 <div className="m3-stack" style={{ gap: 10, minWidth: 0 }}>
                   <div className="m3-between" style={{ alignItems: 'flex-start', gap: 12, flexWrap: 'wrap' }}>
                     <div className="m3-stack" style={{ gap: 4, minWidth: 0, flex: '1 1 200px' }}>
@@ -477,6 +477,7 @@ export function CacheTasksPanel({
                       value={indeterminate ? undefined : pct}
                       max={100}
                       indeterminate={indeterminate}
+                      shape={isActiveTask ? 'wavy' : 'flat'}
                       style={{ width: '100%' }}
                     />
                   </div>
@@ -485,7 +486,7 @@ export function CacheTasksPanel({
                     <span
                       className="m3-body-xs"
                       style={{
-                        color: 'var(--md-sys-color-error, #b3261e)',
+                        color: 'var(--mtrl-sys-color-error)',
                         overflowWrap: 'anywhere',
                         wordBreak: 'break-word',
                       }}
