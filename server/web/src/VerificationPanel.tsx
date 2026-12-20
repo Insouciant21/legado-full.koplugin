@@ -11,6 +11,7 @@ import {
   M3Alert,
   M3Button,
   M3Dialog,
+  M3ExtendedFab,
   M3IconButton,
   M3Spinner,
   M3Tabs,
@@ -568,14 +569,15 @@ export function VerificationPanel() {
   return (
     <>
       {activeSessions.length > 0 && (
-        <M3Button
-          variant="filled"
-          icon={<Icon name="activity" size={18} />}
+        <M3ExtendedFab
+          variant="primary"
+          size="small"
+          icon={<Icon name="activity" size={20} />}
           className="legado-verification-fab"
           onClick={() => setOpen(value => !value)}
         >
           待处理 {activeSessions.length} 个
-        </M3Button>
+        </M3ExtendedFab>
       )}
       {open && selected && (
         <M3Dialog

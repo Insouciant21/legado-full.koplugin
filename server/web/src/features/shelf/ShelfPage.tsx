@@ -31,13 +31,14 @@ import {
   M3Card,
   M3Checkbox,
   M3Chip,
-  M3DropdownMenu,
   M3EmptyState,
+  M3FloatingToolbar,
   M3IconButton,
   M3Progress,
   M3Segmented,
   M3Select,
   M3Spinner,
+  M3SplitButton,
   M3Tag,
   M3TextField,
   type M3TagTone,
@@ -677,42 +678,41 @@ export default function ShelfPage({ onOpenBook, onOpenTasks, onShelfItemsChange,
         </div>
 
         <div className="m3-row-wrap" style={{ gap: 8 }}>
-          <div className="m3-row" style={{ gap: 4 }}>
-            <M3Button
-              size="sm"
-              variant="outlined"
-              tone="neutral"
-              loading={refreshRunning}
-              disabled={refreshRunning || uploading || visibleRefreshableItems.length === 0}
-              icon={<Icon name="refresh" size={15} />}
-              onClick={() => void refreshBooks(visibleItems)}
-            >
-              {refreshRunning
+          <M3SplitButton
+            size="sm"
+            variant="outlined"
+            tone="neutral"
+            loading={refreshRunning}
+            disabled={refreshRunning || uploading}
+            icon={<Icon name="refresh" size={15} />}
+            label={
+              refreshRunning
                 ? `${refreshStatus?.completed ?? 0}/${refreshStatus?.total ?? 0}`
-                : onlyFinishedRefresh ? '更新已读完' : '更新目录'}
-            </M3Button>
-
-            <M3DropdownMenu
-              trigger={
-                <M3IconButton size="sm" variant="outlined" title="更新选项" aria-label="更新选项">
-                  <Icon name="chevronDown" size={16} />
-                </M3IconButton>
+                : onlyFinishedRefresh ? '更新已读完' : '更新目录'
+            }
+            trailingLabel="更新选项"
+            groupLabel="更新目录与分组选项"
+            onClick={() => {
+              if (visibleRefreshableItems.length === 0) {
+                toast.info(t('shelf.refreshNothingSelected', '当前没有可刷新的书籍'))
+                return
               }
-              items={[
-                {
-                  key: 'only-finished',
-                  label: `${onlyFinishedRefresh ? '✓ ' : ''}仅更新已读完`,
-                  onClick: () => setOnlyFinished(!onlyFinishedRefresh),
-                },
-                {
-                  key: 'manage-groups',
-                  label: '管理分组',
-                  icon: <Icon name="folder" size={15} />,
-                  onClick: () => setManagingGroups(true),
-                },
-              ]}
-            />
-          </div>
+              void refreshBooks(visibleItems)
+            }}
+            items={[
+              {
+                key: 'only-finished',
+                label: `${onlyFinishedRefresh ? '✓ ' : ''}仅更新已读完`,
+                onClick: () => setOnlyFinished(!onlyFinishedRefresh),
+              },
+              {
+                key: 'manage-groups',
+                label: '管理分组',
+                icon: <Icon name="folder" size={15} />,
+                onClick: () => setManagingGroups(true),
+              },
+            ]}
+          />
 
           <input
             ref={fileInputRef}
@@ -1330,55 +1330,48 @@ export default function ShelfPage({ onOpenBook, onOpenTasks, onShelfItemsChange,
 
       {/* Floating Batch Toolbar */}
       {batchMode && (
-        <div className="legado-batch-affix" role="toolbar" aria-label="批量操作栏">
-          <div className="m3-between" style={{ flexWrap: 'wrap', gap: 8 }}>
-            <div className="m3-row" style={{ gap: 8 }}>
-              <M3Tag tone="primary" variant="filled">已选 {selectedKeys.size} 本</M3Tag>
-              <M3Button
-                size="xs"
-                variant="text"
-                onClick={() => {
-                  if (selectedKeys.size === visibleItems.length && visibleItems.length > 0) setSelectedKeys(new Set())
-                  else setSelectedKeys(new Set(visibleItems.map(i => `${i.sourceId}\u0000${i.bookUrl}`)))
-                }}
-              >
-                {selectedKeys.size === visibleItems.length && visibleItems.length > 0 ? '取消全选' : '全选当前'}
-              </M3Button>
-            </div>
-
-            <div className="m3-row-wrap" style={{ gap: 6 }}>
-              <M3Button
-                size="xs"
-                variant="outlined"
-                tone="neutral"
-                loading={refreshRunning}
-                disabled={selectedKeys.size === 0 || refreshRunning}
-                icon={<Icon name="refresh" size={13} />}
-                onClick={() => void refreshBooks(visibleItems.filter(item => selectedKeys.has(`${item.sourceId}\u0000${item.bookUrl}`)))}
-              >
-                更新目录
-              </M3Button>
-              <M3Button size="xs" variant="outlined" tone="neutral" disabled={selectedKeys.size === 0} icon={<Icon name="bookmark" size={13} />} onClick={() => setBatchMoving(true)}>
-                移动分组
-              </M3Button>
-              <M3Button size="xs" variant="outlined" tone="neutral" disabled={selectedKeys.size === 0} icon={<Icon name="check" size={13} />} onClick={() => void handleBatchMarkCompleted(true)}>
-                标为已读
-              </M3Button>
-              <M3Button size="xs" variant="outlined" tone="neutral" disabled={selectedKeys.size === 0} icon={<Icon name="refresh" size={13} />} onClick={() => void handleBatchMarkCompleted(false)}>
-                标为在读
-              </M3Button>
-              <M3Button size="xs" variant="outlined" tone="neutral" disabled={selectedKeys.size === 0} icon={<Icon name="sliders" size={13} />} onClick={() => void handleBatchReclean()}>
-                重洗规则
-              </M3Button>
-              <M3Button size="xs" variant="tonal" tone="danger" disabled={selectedKeys.size === 0} icon={<Icon name="trash" size={13} />} onClick={() => void handleBatchDelete()}>
-                移出书架
-              </M3Button>
-              <M3Button size="xs" variant="filled" onClick={() => { setBatchMode(false); setSelectedKeys(new Set()) }}>
-                完成
-              </M3Button>
-            </div>
-          </div>
-        </div>
+        <M3FloatingToolbar className="legado-batch-affix" aria-label="批量操作栏">
+          <M3Tag tone="primary" variant="filled">已选 {selectedKeys.size} 本</M3Tag>
+          <M3Button
+            size="xs"
+            variant="text"
+            onClick={() => {
+              if (selectedKeys.size === visibleItems.length && visibleItems.length > 0) setSelectedKeys(new Set())
+              else setSelectedKeys(new Set(visibleItems.map(i => `${i.sourceId}\u0000${i.bookUrl}`)))
+            }}
+          >
+            {selectedKeys.size === visibleItems.length && visibleItems.length > 0 ? '取消全选' : '全选当前'}
+          </M3Button>
+          <M3Button
+            size="xs"
+            variant="outlined"
+            tone="neutral"
+            loading={refreshRunning}
+            disabled={selectedKeys.size === 0 || refreshRunning}
+            icon={<Icon name="refresh" size={13} />}
+            onClick={() => void refreshBooks(visibleItems.filter(item => selectedKeys.has(`${item.sourceId}\u0000${item.bookUrl}`)))}
+          >
+            更新目录
+          </M3Button>
+          <M3Button size="xs" variant="outlined" tone="neutral" disabled={selectedKeys.size === 0} icon={<Icon name="bookmark" size={13} />} onClick={() => setBatchMoving(true)}>
+            移动分组
+          </M3Button>
+          <M3Button size="xs" variant="outlined" tone="neutral" disabled={selectedKeys.size === 0} icon={<Icon name="check" size={13} />} onClick={() => void handleBatchMarkCompleted(true)}>
+            标为已读
+          </M3Button>
+          <M3Button size="xs" variant="outlined" tone="neutral" disabled={selectedKeys.size === 0} icon={<Icon name="refresh" size={13} />} onClick={() => void handleBatchMarkCompleted(false)}>
+            标为在读
+          </M3Button>
+          <M3Button size="xs" variant="outlined" tone="neutral" disabled={selectedKeys.size === 0} icon={<Icon name="sliders" size={13} />} onClick={() => void handleBatchReclean()}>
+            重洗规则
+          </M3Button>
+          <M3Button size="xs" variant="tonal" tone="danger" disabled={selectedKeys.size === 0} icon={<Icon name="trash" size={13} />} onClick={() => void handleBatchDelete()}>
+            移出书架
+          </M3Button>
+          <M3Button size="xs" variant="filled" className="m3-batch-toolbar-done" onClick={() => { setBatchMode(false); setSelectedKeys(new Set()) }}>
+            完成
+          </M3Button>
+        </M3FloatingToolbar>
       )}
 
       {detailItem && (

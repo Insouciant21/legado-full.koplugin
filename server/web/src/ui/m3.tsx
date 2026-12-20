@@ -20,8 +20,11 @@ import {
   Chips,
   Dialog,
   Divider,
+  ExtendedFab,
   Fab,
   IconButton,
+  List,
+  ListItem,
   LoadingIndicator,
   Menu,
   MenuItem,
@@ -29,10 +32,12 @@ import {
   Select,
   SelectOption,
   Slider,
+  SplitButton,
   Switch,
   Tab,
   Tabs,
   TextField,
+  Toolbar,
 } from 'material/react'
 import { Icon } from '../icons'
 import { syncToastModalHost } from '../Toast'
@@ -292,6 +297,190 @@ export function M3Fab({
         onClick?.(event)
       }}
     />
+  )
+}
+
+export interface M3ExtendedFabProps {
+  variant?: 'primary-container' | 'secondary-container' | 'tertiary-container' | 'primary' | 'secondary' | 'tertiary' | 'surface' | 'branded'
+  size?: 'baseline' | 'small' | 'medium' | 'large'
+  icon?: ReactNode
+  disabled?: boolean
+  onClick?: MouseEventHandler<HTMLElement>
+  title?: string
+  'aria-label'?: string
+  className?: string
+  style?: CSSProperties
+  children: ReactNode
+}
+
+export function M3ExtendedFab({
+  variant = 'primary',
+  size = 'small',
+  icon,
+  disabled = false,
+  onClick,
+  title,
+  'aria-label': ariaLabel,
+  className,
+  style,
+  children,
+}: M3ExtendedFabProps) {
+  return (
+    <ExtendedFab
+      variant={variant}
+      size={size}
+      icon={renderIconHtml(icon)}
+      disabled={disabled || undefined}
+      title={title}
+      aria-label={ariaLabel ?? title}
+      className={className}
+      style={style}
+      onClick={event => {
+        if (disabled) return
+        onClick?.(event)
+      }}
+    >
+      {children}
+    </ExtendedFab>
+  )
+}
+
+export interface M3SplitButtonProps {
+  label: string
+  icon?: ReactNode
+  variant?: 'filled' | 'tonal' | 'outlined' | 'elevated'
+  tone?: M3ButtonTone
+  size?: M3ButtonSize
+  loading?: boolean
+  disabled?: boolean
+  trailingLabel?: string
+  groupLabel?: string
+  items: M3MenuItemDef[]
+  onClick?: () => void
+  className?: string
+  style?: CSSProperties
+  'aria-label'?: string
+}
+
+export function M3SplitButton({
+  label,
+  icon,
+  variant = 'outlined',
+  tone = 'primary',
+  size = 'md',
+  loading = false,
+  disabled = false,
+  trailingLabel,
+  groupLabel,
+  items,
+  onClick,
+  className,
+  style,
+  'aria-label': ariaLabel,
+}: M3SplitButtonProps) {
+  const isDisabled = disabled || loading
+  const toneStyle = buttonToneStyle(variant, tone)
+  const mergedStyle = toneStyle || style ? { ...toneStyle, ...style } : undefined
+  const leadingIconHtml = loading
+    ? renderIconHtml(<Icon name="refresh" size={15} className="spin" />)
+    : renderIconHtml(icon)
+
+  return (
+    <SplitButton
+      label={label}
+      icon={leadingIconHtml}
+      variant={variant}
+      size={mapButtonSize(size)}
+      disabled={isDisabled || undefined}
+      trailingLabel={trailingLabel}
+      groupLabel={groupLabel}
+      aria-label={ariaLabel}
+      className={['m3-split-button', className || ''].filter(Boolean).join(' ')}
+      style={mergedStyle}
+      onClick={() => {
+        if (isDisabled) return
+        onClick?.()
+      }}
+      onClose={event => {
+        event.stopPropagation()
+      }}
+      onSelect={event => {
+        event.stopPropagation()
+        const key = (event as CustomEvent<{ value: string | null }>).detail?.value
+        const matched = items.find(item => item.key === key)
+        if (matched && !matched.disabled) {
+          matched.onClick()
+        }
+      }}
+    >
+      {items.map(item => (
+        <React.Fragment key={item.key}>
+          {item.dividerBefore && <MenuItem divider />}
+          <MenuItem
+            value={item.key}
+            label={item.label}
+            icon={renderIconHtml(item.icon)}
+            disabled={item.disabled || undefined}
+            className={item.danger ? 'm3-menu-item-danger' : undefined}
+          />
+        </React.Fragment>
+      ))}
+    </SplitButton>
+  )
+}
+
+export interface M3FloatingToolbarProps {
+  color?: 'standard' | 'vibrant'
+  className?: string
+  style?: CSSProperties
+  'aria-label'?: string
+  children: ReactNode
+}
+
+export function M3FloatingToolbar({
+  color = 'standard',
+  className,
+  style,
+  'aria-label': ariaLabel,
+  children,
+}: M3FloatingToolbarProps) {
+  const toolbarRef = useRef<HTMLElement | null>(null)
+
+  useEffect(() => {
+    const el = toolbarRef.current
+    if (!el || typeof window === 'undefined') return
+    const root = document.documentElement
+    const update = () => {
+      const rect = el.getBoundingClientRect()
+      if (rect.height > 0) {
+        const clearance = Math.ceil(window.innerHeight - rect.top + 16)
+        root.style.setProperty('--legado-batch-toolbar-clearance', `${clearance}px`)
+      }
+    }
+    update()
+    const raf = window.requestAnimationFrame(update)
+    const observer = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(update) : null
+    observer?.observe(el)
+    window.addEventListener('resize', update)
+    return () => {
+      window.cancelAnimationFrame(raf)
+      observer?.disconnect()
+      window.removeEventListener('resize', update)
+      root.style.removeProperty('--legado-batch-toolbar-clearance')
+    }
+  }, [])
+
+  return (
+    <Toolbar
+      ref={toolbarRef as never}
+      variant="floating"
+      color={color}
+      aria-label={ariaLabel}
+      className={['m3-floating-toolbar', className || ''].filter(Boolean).join(' ')}
+      style={style}
+    >
+      {children}
+    </Toolbar>
   )
 }
 
@@ -1719,6 +1908,83 @@ export function M3ListItem({
       </span>
       {endIcon && <span className="m3-list-item-end">{endIcon}</span>}
     </Tag>
+  )
+}
+
+export interface M3SegmentedListItem {
+  value: string
+  headline: string
+  supportingText?: string
+  leadingIcon?: ReactNode
+  trailingText?: string
+  trailingIcon?: ReactNode
+  disabled?: boolean
+}
+
+export interface M3SegmentedListProps {
+  items: M3SegmentedListItem[]
+  value?: string
+  disabled?: boolean
+  tone?: 'surface' | 'surface-container'
+  danger?: boolean
+  onActivate?: (value: string) => void
+  className?: string
+  style?: CSSProperties
+  'aria-label'?: string
+}
+
+export function M3SegmentedList({
+  items,
+  value,
+  disabled = false,
+  tone = 'surface-container',
+  danger = false,
+  onActivate,
+  className,
+  style,
+  'aria-label': ariaLabel,
+}: M3SegmentedListProps) {
+  const listRef = useRef<(HTMLElement & { value?: string | null }) | null>(null)
+
+  return (
+    <List
+      ref={listRef as never}
+      variant="segmented"
+      tone={tone}
+      selection="single"
+      value={value ?? ''}
+      disabled={disabled || undefined}
+      aria-label={ariaLabel}
+      className={[
+        'm3-segmented-list',
+        danger ? 'm3-segmented-list-danger' : '',
+        className || '',
+      ].filter(Boolean).join(' ')}
+      style={style}
+      onActivate={event => {
+        if (disabled) return
+        const activated = (event as CustomEvent<{ value?: string }>).detail?.value
+        if (value === undefined && listRef.current) {
+          listRef.current.value = ''
+        }
+        if (typeof activated === 'string') {
+          onActivate?.(activated)
+        }
+      }}
+    >
+      {items.map(item => (
+        <ListItem
+          key={item.value}
+          value={item.value}
+          headline={item.headline}
+          supportingText={item.supportingText}
+          leadingIcon={renderIconHtml(item.leadingIcon)}
+          trailingText={item.trailingText}
+          trailingIcon={renderIconHtml(item.trailingIcon)}
+          disabled={disabled || item.disabled || undefined}
+        />
+      ))}
+    </List>
   )
 }
 
