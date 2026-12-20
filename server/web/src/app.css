@@ -1046,28 +1046,28 @@ mark.legado-highlight {
   z-index: var(--z-batch);
   width: min(920px, calc(100vw - 24px));
   max-width: calc(100vw - 24px);
-  --mtrl-toolbar-container: var(--mtrl-sys-color-surface-container-highest);
-  --mtrl-toolbar-content: var(--mtrl-sys-color-on-surface);
   --mtrl-toolbar-shape: var(--mtrl-sys-shape-corner-large-increased);
 }
 
 .legado-batch-affix::part(toolbar) {
   width: 100%;
+  --mtrl-toolbar-container: var(--mtrl-sys-color-surface-container-highest);
+  --mtrl-toolbar-content: var(--mtrl-sys-color-on-surface);
 }
 
 .legado-batch-affix::part(bar) {
   width: 100%;
   min-height: 52px;
-  padding: 10px 16px;
-  justify-content: space-between;
+  padding: 12px 16px;
+  flex-wrap: wrap;
+  justify-content: flex-start;
+  column-gap: 6px;
+  row-gap: 18px;
   box-shadow: var(--m3-elevation-4);
 }
 
-.m3-batch-toolbar-inner {
-  width: 100%;
-  min-width: 0;
-  flex-wrap: wrap;
-  gap: 8px;
+.m3-batch-toolbar-done {
+  margin-inline-start: auto;
 }
 
 @media (max-width: 839px) {
@@ -1086,7 +1086,7 @@ mark.legado-highlight {
 }
 
 :root:has(.legado-batch-affix) .legado-verification-fab {
-  bottom: max(124px, calc(116px + var(--safe-bottom)));
+  bottom: var(--legado-batch-toolbar-clearance, max(124px, calc(116px + var(--safe-bottom))));
 }
 
 @media (max-width: 839px) {
@@ -1095,7 +1095,7 @@ mark.legado-highlight {
   }
 
   :root:has(.legado-batch-affix) .legado-verification-fab {
-    bottom: calc(256px + var(--safe-bottom));
+    bottom: var(--legado-batch-toolbar-clearance, calc(280px + var(--safe-bottom)));
   }
 }
 
@@ -2554,6 +2554,25 @@ dialog.m3-drawer-dialog::backdrop {
 .m3-segmented-list::part(list) {
   overflow: visible;
   padding-block: 4px;
+}
+
+.m3-segmented-list::part(item) {
+  height: auto;
+}
+
+.m3-segmented-list::part(headline) {
+  white-space: normal;
+  overflow: visible;
+  text-overflow: clip;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.m3-segmented-list::part(supporting) {
+  display: block;
+  -webkit-line-clamp: unset;
+  overflow: visible;
+  overflow-wrap: anywhere;
 }
 
 .m3-segmented-list-danger {

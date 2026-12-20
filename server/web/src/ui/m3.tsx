@@ -444,8 +444,35 @@ export function M3FloatingToolbar({
   'aria-label': ariaLabel,
   children,
 }: M3FloatingToolbarProps) {
+  const toolbarRef = useRef<HTMLElement | null>(null)
+
+  useEffect(() => {
+    const el = toolbarRef.current
+    if (!el || typeof window === 'undefined') return
+    const root = document.documentElement
+    const update = () => {
+      const rect = el.getBoundingClientRect()
+      if (rect.height > 0) {
+        const clearance = Math.ceil(window.innerHeight - rect.top + 16)
+        root.style.setProperty('--legado-batch-toolbar-clearance', `${clearance}px`)
+      }
+    }
+    update()
+    const raf = window.requestAnimationFrame(update)
+    const observer = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(update) : null
+    observer?.observe(el)
+    window.addEventListener('resize', update)
+    return () => {
+      window.cancelAnimationFrame(raf)
+      observer?.disconnect()
+      window.removeEventListener('resize', update)
+      root.style.removeProperty('--legado-batch-toolbar-clearance')
+    }
+  }, [])
+
   return (
     <Toolbar
+      ref={toolbarRef as never}
       variant="floating"
       color={color}
       aria-label={ariaLabel}
