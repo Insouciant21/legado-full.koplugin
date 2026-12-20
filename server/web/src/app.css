@@ -482,6 +482,8 @@ m-button.m3-automation-problem-btn {
 .m3-alert-body {
   flex: 1;
   min-width: 0;
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 
 .m3-alert-title {
@@ -492,6 +494,13 @@ m-button.m3-automation-problem-btn {
 
 .m3-alert-action {
   flex-shrink: 0;
+}
+
+.m3-alert-action m-button[variant="outlined"],
+.m3-alert-action m-button[variant="text"] {
+  --mtrl-sys-color-on-surface-variant: var(--legado-alert-color);
+  --mtrl-sys-color-primary: var(--legado-alert-color);
+  --mtrl-sys-color-outline-variant: color-mix(in srgb, var(--legado-alert-color) 45%, transparent);
 }
 
 /* M3 Dialog Responsive Structure (material@3.20.2 auto-exposes dialog/content/header-*) */
