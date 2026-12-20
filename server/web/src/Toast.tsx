@@ -80,6 +80,7 @@ let activeHost: MaterialSnackbarElement | null = null
 let portalContainer: HTMLDivElement | null = null
 let boundModalDialog: HTMLDialogElement | null = null
 let onBoundModalClose: (() => void) | null = null
+let snackbarTimerFocused = false
 
 function emitChange(): void {
   for (const listener of listeners) {
@@ -117,24 +118,18 @@ function isComposedDescendant(node: Node | null, ancestor: Node | null): boolean
   return false
 }
 
-function blurDeepActiveInside(ancestor: Node | null): void {
+function releaseSnackbarFocusBeforeMove(ancestor: Node | null): void {
   if (!ancestor || typeof document === 'undefined') return
   const active = deepActiveElement(document)
-  if (!active || !isComposedDescendant(active, ancestor)) return
   const el = activeHost?.component?.element
-  let sawFocusOut = false
-  const markFocusOut = () => {
-    sawFocusOut = true
-  }
-  el?.addEventListener('focusout', markFocusOut)
-  try {
+  if (active && isComposedDescendant(active, ancestor)) {
     active.blur()
-  } finally {
-    el?.removeEventListener('focusout', markFocusOut)
   }
-  // Guarantee `withDismissTimer` releases `focused = true` even if a browser
-  // (e.g. Firefox during dialog teardown) suppresses synchronous `focusout`.
-  if (el && !sawFocusOut) {
+  // Guarantee `withDismissTimer` releases `focused = true` even if Firefox
+  // dropped focus silently when an enclosing modal was detached (`open=false`
+  // or unmount) before `syncToastModalHost` ran.
+  if (el && snackbarTimerFocused) {
+    snackbarTimerFocused = false
     el.dispatchEvent(new FocusEvent('focusout', { bubbles: false, relatedTarget: null }))
   }
 }
@@ -268,7 +263,7 @@ function mountPortalInActiveLayer(excludingHost?: Node | null): HTMLDivElement {
   if (container.parentNode !== targetParent) {
     // Release focus inside the snackbar before moving it across layers so
     // Firefox fires `focusout` and never leaves `withDismissTimer` paused.
-    blurDeepActiveInside(container)
+    releaseSnackbarFocusBeforeMove(container)
     targetParent.appendChild(container)
   }
   if (boundModalDialog !== modal) {
@@ -481,6 +476,7 @@ function applyToneAndGuards(
   document.addEventListener('focusin', onDocFocusIn, true)
 
   const onFocusIn = (event: FocusEvent) => {
+    snackbarTimerFocused = true
     focusStateRef.hadFocus = true
     if (focusStateRef.lastOutsideFocus && focusStateRef.lastOutsideFocus.isConnected) {
       focusStateRef.returnTarget = focusStateRef.lastOutsideFocus
@@ -497,6 +493,9 @@ function applyToneAndGuards(
   }
   const onFocusOut = (event: FocusEvent) => {
     const next = event.relatedTarget
+    if (!(next instanceof Node && el.contains(next))) {
+      snackbarTimerFocused = false
+    }
     if (next instanceof Node && !isComposedDescendant(next, host)) {
       focusStateRef.hadFocus = false
       focusStateRef.returnTarget = null
@@ -513,6 +512,7 @@ function applyToneAndGuards(
     document.removeEventListener('focusin', onDocFocusIn, true)
     el.removeEventListener('focusin', onFocusIn)
     el.removeEventListener('focusout', onFocusOut)
+    snackbarTimerFocused = false
     focusStateRef.hadFocus = false
     focusStateRef.lastOutsideFocus = null
     focusStateRef.returnTarget = null

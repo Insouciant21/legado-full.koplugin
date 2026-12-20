@@ -1238,6 +1238,9 @@ export function M3Dialog({
       return
     }
     if (previous) {
+      // Evacuate any active snackbar portal before React removes `<m-dialog>`
+      // (covering `open={false}` where ref cleanup runs before layout cleanup).
+      syncToastModalHost(previous)
       if (!previous.isConnected) {
         pendingTeardownHosts.delete(previous)
       }
@@ -1691,21 +1694,39 @@ export function M3ChipSet({
   const selectedSignature = selectedEncoded.join('\u0000')
 
   // Sync controlled selection after MutationObserver adds dynamically appended
-  // `<m-chip>` children (upstream `addChip` initializes newly added chips unselected).
+  // `<m-chip>` children (upstream `addChip` initializes newly added chips unselected),
+  // and keep scrollable `.mtrl-chips__container` out of Firefox's Tab order so the
+  // chip set occupies a single Tab stop per MD3 Chips accessibility guidelines.
   useIsomorphicLayoutEffect(() => {
     const host = chipsRef.current
     if (!host) return
     let cancelled = false
+    const syncScrollContainerTabIndex = () => {
+      if (!scrollable) return
+      const container = host.shadowRoot?.querySelector<HTMLElement>('.mtrl-chips__container')
+      if (container && container.getAttribute('tabindex') !== '-1') {
+        container.setAttribute('tabindex', '-1')
+      }
+    }
     const syncValue = () => {
       if (cancelled || !host.isConnected) return
       host.value = controlledValue
+      syncScrollContainerTabIndex()
     }
     syncValue()
     queueMicrotask(syncValue)
+    let observer: MutationObserver | null = null
+    if (scrollable && host.shadowRoot && typeof MutationObserver !== 'undefined') {
+      observer = new MutationObserver(() => {
+        syncScrollContainerTabIndex()
+      })
+      observer.observe(host.shadowRoot, { childList: true, subtree: true })
+    }
     return () => {
       cancelled = true
+      observer?.disconnect()
     }
-  }, [itemKeysSignature, selectedSignature, isMulti, selection])
+  }, [itemKeysSignature, selectedSignature, isMulti, selection, scrollable])
 
   return (
     <Chips
