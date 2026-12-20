@@ -299,6 +299,15 @@ m-dialog {
 .m3-automation-tag {
   max-width: 100%;
   min-width: 0;
+  flex-shrink: 1;
+  overflow: hidden;
+}
+
+.m3-automation-tag > .m3-tag-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .m3-automation-problem-btn {
@@ -707,8 +716,8 @@ m-navigation-bar.m3-mobile-nav-bar {
   flex-wrap: nowrap;
   scrollbar-width: none;
   -webkit-overflow-scrolling: touch;
-  padding-block: 4px;
-  margin-block: -4px;
+  padding-block: 8px;
+  margin-block: -8px;
 }
 
 .m3-scroll-row::-webkit-scrollbar {
@@ -720,6 +729,11 @@ m-navigation-bar.m3-mobile-nav-bar {
   flex: 0 0 auto;
 }
 
+.m3-scroll-row > button.m3-chip-rich::after,
+.m3-scroll-row > .m3-chip-rich-group > button.m3-chip-rich-main::after {
+  inset-block: -9px;
+}
+
 .m3-scroll-row .m3-chip-rich-label {
   white-space: nowrap;
 }
@@ -728,7 +742,7 @@ m-navigation-bar.m3-mobile-nav-bar {
 .m3-shelf-filter-bar {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 14px;
   min-width: 0;
 }
 
@@ -2020,7 +2034,7 @@ button.m3-chip-rich-main::after {
 .m3-chip-rich-close::after {
   content: "";
   position: absolute;
-  inset: -6px -4px;
+  inset: -8px -4px -8px 0;
 }
 
 .m3-chip-rich-close:hover:not(:disabled) {
@@ -2466,7 +2480,7 @@ dialog.m3-drawer-dialog::backdrop {
   pointer-events: auto;
   display: flex;
   align-items: flex-start;
-  gap: 10px;
+  gap: 14px;
   width: fit-content;
   max-width: min(528px, calc(100vw - 32px));
   padding: 12px 12px 12px 16px;

@@ -89,8 +89,8 @@ export function AutomationCenter({
             </M3Tag>
           )}
           {kindleBadge && (
-            <M3Tag tone={kindleBadge.tone} className="m3-automation-tag">
-              <span className="m3-truncate" title={kindleBadge.text}>{kindleBadge.text}</span>
+            <M3Tag tone={kindleBadge.tone} className="m3-automation-tag" title={kindleBadge.text}>
+              {kindleBadge.text}
             </M3Tag>
           )}
         </div>

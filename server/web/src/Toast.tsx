@@ -42,7 +42,7 @@ const TOAST_SHADOW_CSS = `
   pointer-events: auto;
   display: flex;
   align-items: flex-start;
-  gap: 10px;
+  gap: 14px;
   width: fit-content;
   max-width: min(528px, calc(100vw - 32px));
   padding: 12px 12px 12px 16px;
