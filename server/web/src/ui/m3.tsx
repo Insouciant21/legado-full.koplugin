@@ -1069,6 +1069,8 @@ const openDialogTokens = new Set<symbol>()
 const pendingTeardownHosts = new Set<HTMLElement>()
 let pendingPreOpenOverflow: BodyOverflowSnapshot | null = null
 let savedBodyOverflow: BodyOverflowSnapshot | null = null
+let initialLockOwnerToken: symbol | null = null
+let didOverlapOrChainDialog = false
 let scrollLockRafId: number | null = null
 
 function readBodyOverflow(): BodyOverflowSnapshot {
@@ -1117,10 +1119,35 @@ function hasExternalOpenDialogElement(): boolean {
 function releaseBodyOverflowOwnership(): void {
   savedBodyOverflow = null
   pendingPreOpenOverflow = null
+  initialLockOwnerToken = null
+  didOverlapOrChainDialog = false
   if (typeof window !== 'undefined' && scrollLockRafId !== null) {
     window.cancelAnimationFrame(scrollLockRafId)
     scrollLockRafId = null
   }
+}
+
+function shouldRestoreSavedBodyOverflow(snapshot: BodyOverflowSnapshot): boolean {
+  if (hasExternalOpenDialogElement()) return false
+  const current = readBodyOverflow()
+  // Upstream material only assigns `body.style.overflow = ...` with normal
+  // priority, so any `!important` value currently on `body` was written
+  // externally (e.g. a capture-phase `close` listener) and must be preserved.
+  if (current.priority === 'important') {
+    return false
+  }
+  if (!didOverlapOrChainDialog && pendingTeardownHosts.size === 0) {
+    // A single standalone `<m-dialog>` already restored `snapshot.value` via
+    // upstream `releaseBackground()`, except it strips `!important` priority.
+    // Only write back when restoring that stripped `!important`; any other
+    // value was set externally after upstream released its lock.
+    return snapshot.priority === 'important' && current.value === snapshot.value
+  }
+  // When dialogs were chained/nested or a Suspense-hidden host is still
+  // connected, upstream writes either its poisoned `"hidden"` or
+  // `snapshot.value` (with normal priority). Any other value means external
+  // code already took over.
+  return current.value === 'hidden' || current.value === snapshot.value
 }
 
 function capturePreOpenBodyOverflowIfIdle(): void {
@@ -1128,6 +1155,17 @@ function capturePreOpenBodyOverflowIfIdle(): void {
   pruneDisconnectedDialogHosts()
   if (savedBodyOverflow === null && openDialogTokens.size === 0 && pendingTeardownHosts.size === 0) {
     pendingPreOpenOverflow = readBodyOverflow()
+  }
+}
+
+function registerDialogLockOwner(token: symbol): void {
+  if (savedBodyOverflow === null) {
+    savedBodyOverflow = pendingPreOpenOverflow ?? readBodyOverflow()
+    pendingPreOpenOverflow = null
+    initialLockOwnerToken = token
+    didOverlapOrChainDialog = false
+  } else if (initialLockOwnerToken !== null && initialLockOwnerToken !== token) {
+    didOverlapOrChainDialog = true
   }
 }
 
@@ -1143,7 +1181,7 @@ function applyDialogBodyScrollLock(finalizeIfIdle: boolean): void {
     return
   }
   if (savedBodyOverflow !== null) {
-    if (!hasExternalOpenDialogElement()) {
+    if (shouldRestoreSavedBodyOverflow(savedBodyOverflow)) {
       writeBodyOverflow(savedBodyOverflow)
     }
     if (finalizeIfIdle && pendingTeardownHosts.size === 0) {
@@ -1246,10 +1284,7 @@ export function M3Dialog({
       }
       return
     }
-    if (savedBodyOverflow === null) {
-      savedBodyOverflow = pendingPreOpenOverflow ?? readBodyOverflow()
-      pendingPreOpenOverflow = null
-    }
+    registerDialogLockOwner(token)
     openDialogTokens.add(token)
     scheduleDialogBodyScrollLockReconcile()
     return () => {
@@ -1303,6 +1338,7 @@ export function M3Dialog({
           if (dialogHostRef.current) {
             pendingTeardownHosts.add(dialogHostRef.current)
           }
+          registerDialogLockOwner(dialogTokenRef.current)
           openDialogTokens.add(dialogTokenRef.current)
           scheduleDialogBodyScrollLockReconcile()
         }
