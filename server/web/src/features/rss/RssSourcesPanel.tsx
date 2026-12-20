@@ -18,7 +18,7 @@ import {
   M3Alert,
   M3Button,
   M3Checkbox,
-  M3Chip,
+  M3ChipSet,
   M3DropdownMenu,
   M3EmptyState,
   M3Select,
@@ -343,13 +343,17 @@ export default function RssSourcesPanel({ selectedId, onSelectId }: Props) {
                 </M3Button>
               </div>
             </div>
-            <div className="m3-row-wrap m3-gap-1-5">
-              <M3Chip variant="assist" disabled={busyBatch} onClick={() => void handleBatchAction('enable')}>启用</M3Chip>
-              <M3Chip variant="assist" disabled={busyBatch} onClick={() => void handleBatchAction('disable')}>禁用</M3Chip>
-              <M3Chip variant="assist" disabled={busyBatch} onClick={() => void handleBatchAction('set_group')}>设分组</M3Chip>
-              <M3Chip variant="assist" disabled={busyBatch} onClick={() => void handleBatchAction('top')}>置顶</M3Chip>
-              <M3Chip variant="assist" disabled={busyBatch} onClick={() => void handleBatchAction('delete')}>删除</M3Chip>
-            </div>
+            <M3ChipSet
+              selection="none"
+              aria-label="订阅源批量操作"
+              items={[
+                { key: 'enable', label: '启用', variant: 'assist', disabled: busyBatch, onClick: () => void handleBatchAction('enable') },
+                { key: 'disable', label: '禁用', variant: 'assist', disabled: busyBatch, onClick: () => void handleBatchAction('disable') },
+                { key: 'set_group', label: '设分组', variant: 'assist', disabled: busyBatch, onClick: () => void handleBatchAction('set_group') },
+                { key: 'top', label: '置顶', variant: 'assist', disabled: busyBatch, onClick: () => void handleBatchAction('top') },
+                { key: 'delete', label: '删除', variant: 'assist', disabled: busyBatch, onClick: () => void handleBatchAction('delete') },
+              ]}
+            />
           </div>
         )}
 

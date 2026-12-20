@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { api, SourceCheckResult } from '../../api'
 import { Icon } from '../../icons'
-import { M3Alert, M3Button, M3Checkbox, M3Chip, M3Dialog, M3Tag, M3TextField } from '../../ui/m3'
+import { M3Alert, M3Button, M3Checkbox, M3ChipSet, M3Dialog, M3Tag, M3TextField } from '../../ui/m3'
 
 const STEP_LABELS: Record<string, string> = {
   domain: '域名可达',
@@ -122,14 +122,18 @@ export function SourceDebugModal({
           />
         </div>
 
-        <div className="m3-row-wrap m3-gap-1-5">
-          <M3Chip selectable selected={checkSearch} onClick={() => setCheckSearch(v => !v)}>搜索</M3Chip>
-          <M3Chip selectable selected={checkDiscovery} onClick={() => setCheckDiscovery(v => !v)}>发现</M3Chip>
-          <M3Chip selectable selected={checkInfo} onClick={() => setCheckInfo(v => !v)}>详情</M3Chip>
-          <M3Chip selectable selected={checkCategory} onClick={() => setCheckCategory(v => !v)}>目录</M3Chip>
-          <M3Chip selectable selected={checkContent} onClick={() => setCheckContent(v => !v)}>正文</M3Chip>
-          <M3Chip selectable selected={checkDomain} onClick={() => setCheckDomain(v => !v)}>域名</M3Chip>
-        </div>
+        <M3ChipSet
+          selection="multiple"
+          aria-label="调试检查项"
+          items={[
+            { key: 'search', label: '搜索', variant: 'filter', selected: checkSearch, onClick: () => setCheckSearch(v => !v) },
+            { key: 'discovery', label: '发现', variant: 'filter', selected: checkDiscovery, onClick: () => setCheckDiscovery(v => !v) },
+            { key: 'info', label: '详情', variant: 'filter', selected: checkInfo, onClick: () => setCheckInfo(v => !v) },
+            { key: 'category', label: '目录', variant: 'filter', selected: checkCategory, onClick: () => setCheckCategory(v => !v) },
+            { key: 'content', label: '正文', variant: 'filter', selected: checkContent, onClick: () => setCheckContent(v => !v) },
+            { key: 'domain', label: '域名', variant: 'filter', selected: checkDomain, onClick: () => setCheckDomain(v => !v) },
+          ]}
+        />
 
         {error && <M3Alert tone="error">{error}</M3Alert>}
 

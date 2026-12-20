@@ -7,7 +7,7 @@ import { toast } from '../../Toast'
 import {
   M3Button,
   M3Card,
-  M3Chip,
+  M3ChipSet,
   M3EmptyState,
   M3Progress,
   M3Spinner,
@@ -381,15 +381,16 @@ export function CacheTasksPanel({
     <div className="m3-stack">
       <div className="m3-between m3-wrap m3-gap-2">
         <div className="m3-row-wrap m3-gap-1-5">
-          <M3Chip variant="filter" selected={filter === 'all'} onClick={() => setFilter('all')}>
-            全部 ({tasks.length})
-          </M3Chip>
-          <M3Chip variant="filter" selected={filter === 'active'} onClick={() => setFilter('active')}>
-            进行中 ({activeCount})
-          </M3Chip>
-          <M3Chip variant="filter" selected={filter === 'issues'} onClick={() => setFilter('issues')}>
-            异常/暂停 ({issueCount})
-          </M3Chip>
+          <M3ChipSet
+            selection="single"
+            selectionRequired
+            aria-label="筛选缓存任务"
+            items={[
+              { key: 'all', label: `全部 (${tasks.length})`, variant: 'filter', selected: filter === 'all', onClick: () => setFilter('all') },
+              { key: 'active', label: `进行中 (${activeCount})`, variant: 'filter', selected: filter === 'active', onClick: () => setFilter('active') },
+              { key: 'issues', label: `异常/暂停 (${issueCount})`, variant: 'filter', selected: filter === 'issues', onClick: () => setFilter('issues') },
+            ]}
+          />
           {isOfflineSnapshot && (
             <M3Tag tone="warning" size="xs">离线快照（只读）</M3Tag>
           )}

@@ -5,7 +5,7 @@ import { toast } from '../../Toast'
 import {
   M3Button,
   M3Card,
-  M3Chip,
+  M3ChipSet,
   M3Dialog,
   M3EmptyState,
   M3IconButton,
@@ -193,21 +193,27 @@ export function RssStarsModal({ onClose, onChanged }: Props) {
             icon={<Icon name="search" size={16} />}
           />
 
-          <div className="m3-row-wrap m3-gap-1-5">
-            <M3Chip variant="filter" selected={activeGroup === ''} onClick={() => setActiveGroup('')}>
-              全部分组
-            </M3Chip>
-            {groups.map(group => (
-              <M3Chip
-                key={group.name}
-                variant="filter"
-                selected={activeGroup === group.name}
-                onClick={() => setActiveGroup(group.name)}
-              >
-                {group.name} ({group.sourceCount})
-              </M3Chip>
-            ))}
-          </div>
+          <M3ChipSet
+            selection="single"
+            selectionRequired
+            aria-label="收藏分组筛选"
+            items={[
+              {
+                key: '__all__',
+                label: '全部分组',
+                variant: 'filter',
+                selected: activeGroup === '',
+                onClick: () => setActiveGroup(''),
+              },
+              ...groups.map(group => ({
+                key: group.name,
+                label: `${group.name} (${group.sourceCount})`,
+                variant: 'filter' as const,
+                selected: activeGroup === group.name,
+                onClick: () => setActiveGroup(group.name),
+              })),
+            ]}
+          />
 
           {activeGroup && (
             <div className="m3-row">

@@ -1273,7 +1273,11 @@ export function M3Dialog({
     }
     openDialogTokens.add(token)
     scheduleDialogBodyScrollLockReconcile()
+    syncToastModalHost()
     return () => {
+      // Evacuate any active snackbar portal before React detaches `<m-dialog>`
+      // so `<m-snackbar>` never loses `isConnected` and never tears down.
+      syncToastModalHost(host)
       openDialogTokens.delete(token)
       scheduleDialogBodyScrollLockReconcile()
     }
@@ -1352,6 +1356,7 @@ export function M3Dialog({
         } else {
           scheduleDialogBodyScrollLockReconcile()
         }
+        syncToastModalHost(closingHost)
         onCloseRef.current()
         window.requestAnimationFrame(() => syncToastModalHost())
       }}
@@ -1387,11 +1392,21 @@ export function M3Drawer({
   style,
   children,
 }: M3DrawerProps) {
+  const sideSheetRef = useRef<HTMLElement | null>(null)
   const triggerFocusRef = useRef<HTMLElement | null>(null)
   const openRef = useRef(open)
   openRef.current = open
   const onCloseRef = useRef(onClose)
   onCloseRef.current = onClose
+
+  useIsomorphicLayoutEffect(() => {
+    if (!open) return undefined
+    syncToastModalHost()
+    const host = sideSheetRef.current
+    return () => {
+      syncToastModalHost(host)
+    }
+  }, [open])
 
   useEffect(() => {
     if (open) {
@@ -1421,6 +1436,9 @@ export function M3Drawer({
 
   return (
     <SideSheet
+      ref={node => {
+        sideSheetRef.current = node as HTMLElement | null
+      }}
       open={open}
       modal
       position={placement === 'left' ? 'start' : 'end'}
@@ -1432,6 +1450,7 @@ export function M3Drawer({
       style={style}
       onClose={event => {
         event.stopPropagation()
+        syncToastModalHost(sideSheetRef.current)
         if (openRef.current) onCloseRef.current()
       }}
     >
@@ -1562,6 +1581,207 @@ export function M3Segmented<T extends string = string>({
   )
 }
 
+function flattenChipLabel(node: ReactNode): string {
+  if (node === null || node === undefined || typeof node === 'boolean') return ''
+  if (typeof node === 'string' || typeof node === 'number') return String(node)
+  if (Array.isArray(node)) return node.map(flattenChipLabel).join('')
+  if (React.isValidElement<{ children?: ReactNode }>(node)) {
+    return flattenChipLabel(node.props.children)
+  }
+  return ''
+}
+
+function findChipDataValueFromEvent(event: React.MouseEvent<HTMLElement>): { value: string; disabled: boolean; isRemove: boolean } | null {
+  const path = event.nativeEvent.composedPath()
+  let isRemove = false
+  for (let i = 0; i < path.length; i += 1) {
+    const node = path[i]
+    if (!(node instanceof HTMLElement)) continue
+    if (node.classList.contains('mtrl-chip__remove')) {
+      isRemove = true
+    }
+    if (node.classList.contains('mtrl-chip')) {
+      const value = node.getAttribute('data-value')
+      if (value !== null) {
+        return { value, disabled: node.classList.contains('mtrl-chip--disabled'), isRemove }
+      }
+    }
+  }
+  return null
+}
+
+export interface M3ChipSetItem {
+  key: string
+  label: ReactNode
+  variant?: 'assist' | 'filter' | 'input' | 'suggestion'
+  selected?: boolean
+  selectable?: boolean
+  deletable?: boolean
+  elevated?: boolean
+  disabled?: boolean
+  icon?: ReactNode
+  endIcon?: ReactNode
+  title?: string
+  onClick?: () => void
+  onDelete?: () => void
+}
+
+export interface M3ChipSetProps {
+  items: M3ChipSetItem[]
+  selection?: 'single' | 'multiple' | 'none'
+  selectionRequired?: boolean
+  scrollable?: boolean
+  'aria-label'?: string
+  className?: string
+  style?: CSSProperties
+}
+
+export function M3ChipSet({
+  items,
+  selection = 'single',
+  selectionRequired = false,
+  scrollable = false,
+  'aria-label': ariaLabel,
+  className,
+  style,
+}: M3ChipSetProps) {
+  const chipsRef = useRef<(HTMLElement & { value?: string | string[] }) | null>(null)
+  const seenKeys = new Map<string, number>()
+  const encodedItems = items.map(item => {
+    const base = `k_${encodeURIComponent(item.key)}`
+    const count = seenKeys.get(base) ?? 0
+    seenKeys.set(base, count + 1)
+    const internalValue = count === 0 ? base : `${base}~${count}`
+    return {
+      ...item,
+      internalValue,
+      effectiveVariant: item.deletable ? 'input' as const : (item.variant ?? 'filter'),
+      effectiveSelectable: item.deletable
+        ? (item.selectable ?? false)
+        : (item.selectable ?? ((item.variant ?? 'filter') === 'filter')),
+    }
+  })
+
+  const isMulti = selection === 'multiple'
+  const selectedEncoded = encodedItems
+    .filter(item => item.effectiveSelectable && item.selected)
+    .map(item => item.internalValue)
+
+  const latestRef = useRef({ encodedItems, selectedEncoded, isMulti })
+  latestRef.current = { encodedItems, selectedEncoded, isMulti }
+
+  const controlledValue = selection === 'none'
+    ? ''
+    : isMulti
+      ? selectedEncoded
+      : (selectedEncoded[0] ?? '')
+
+  const itemKeysSignature = encodedItems.map(item => item.internalValue).join('\u0000')
+  const selectedSignature = selectedEncoded.join('\u0000')
+
+  // Sync controlled selection after MutationObserver adds dynamically appended
+  // `<m-chip>` children (upstream `addChip` initializes newly added chips unselected).
+  useIsomorphicLayoutEffect(() => {
+    const host = chipsRef.current
+    if (!host) return
+    let cancelled = false
+    const syncValue = () => {
+      if (cancelled || !host.isConnected) return
+      host.value = controlledValue
+    }
+    syncValue()
+    queueMicrotask(syncValue)
+    return () => {
+      cancelled = true
+    }
+  }, [itemKeysSignature, selectedSignature, isMulti, selection])
+
+  return (
+    <Chips
+      ref={node => {
+        chipsRef.current = node as (HTMLElement & { value?: string | string[] }) | null
+      }}
+      selection={isMulti ? 'multiple' : 'single'}
+      selectionRequired={selectionRequired || undefined}
+      scrollable={scrollable || undefined}
+      aria-label={ariaLabel}
+      value={controlledValue as string}
+      className={['m3-chips-set', className || ''].filter(Boolean).join(' ')}
+      style={style}
+      onChange={event => {
+        const { encodedItems: currentItems, selectedEncoded: prevSelected, isMulti: multi } = latestRef.current
+        const raw = (event as CustomEvent<{ value: string | string[] | null }>).detail?.value
+        if (multi) {
+          const nextArr = Array.isArray(raw) ? raw : (raw ? [raw] : [])
+          const prevSet = new Set(prevSelected)
+          const nextSet = new Set(nextArr)
+          let changedKey: string | undefined
+          for (const key of nextSet) {
+            if (!prevSet.has(key)) {
+              changedKey = key
+              break
+            }
+          }
+          if (!changedKey) {
+            for (const key of prevSet) {
+              if (!nextSet.has(key)) {
+                changedKey = key
+                break
+              }
+            }
+          }
+          if (changedKey) {
+            const target = currentItems.find(item => item.internalValue === changedKey)
+            if (target && !target.disabled) target.onClick?.()
+          }
+        } else {
+          const nextKey = Array.isArray(raw) ? (raw[0] ?? null) : raw
+          const prevKey = prevSelected[0] ?? null
+          const targetKey = nextKey ?? prevKey
+          if (targetKey) {
+            const target = currentItems.find(item => item.internalValue === targetKey)
+            if (target && !target.disabled) target.onClick?.()
+          }
+        }
+      }}
+      onClick={event => {
+        const hit = findChipDataValueFromEvent(event)
+        if (!hit || hit.disabled || hit.isRemove) return
+        const target = latestRef.current.encodedItems.find(item => item.internalValue === hit.value)
+        if (!target || target.disabled) return
+        // Non-selectable chips (assist, suggestion, or non-selectable input) do
+        // not emit `change`, so dispatch their action from the composed click.
+        if (!target.effectiveSelectable || target.effectiveVariant === 'assist' || target.effectiveVariant === 'suggestion') {
+          target.onClick?.()
+        }
+      }}
+      onRemove={event => {
+        const chipValue = (event as CustomEvent<{ chipValue?: string }>).detail?.chipValue
+        if (!chipValue) return
+        const target = latestRef.current.encodedItems.find(item => item.internalValue === chipValue)
+        if (target && !target.disabled) target.onDelete?.()
+      }}
+    >
+      {encodedItems.map(item => (
+        <Chip
+          key={item.key}
+          value={item.internalValue}
+          label={flattenChipLabel(item.label)}
+          variant={item.effectiveVariant}
+          selectable={item.effectiveVariant === 'input' ? (item.effectiveSelectable ? 'true' : 'false') : undefined}
+          removeLabel={item.effectiveVariant === 'input' ? '删除' : undefined}
+          icon={renderIconHtml(item.icon)}
+          trailingIcon={renderIconHtml(item.endIcon)}
+          selected={Boolean(item.effectiveSelectable && item.selected)}
+          elevated={item.elevated || undefined}
+          disabled={item.disabled || undefined}
+          title={item.title}
+        />
+      ))}
+    </Chips>
+  )
+}
+
 export interface M3ChipProps {
   variant?: 'assist' | 'filter' | 'input' | 'suggestion'
   selected?: boolean
@@ -1595,112 +1815,29 @@ export function M3Chip({
   title,
   children,
 }: M3ChipProps) {
-  const label = typeof children === 'string' || typeof children === 'number' ? String(children) : ''
-  const isInteractive = selectable ?? (variant === 'filter')
-
-  // Render an accessible M3e chip for rich children, action chips (assist/suggestion),
-  // non-selectable chips, and deletable chips so clicks and deletes each fire reliably once
-  // without nesting interactive elements.
-  if (deletable) {
-    const hasMainAction = Boolean(onClick || isInteractive)
-    return (
-      <span
-        className={[
-          'm3-chip-rich',
-          'm3-chip-rich-group',
-          `m3-chip-rich-${variant}`,
-          selected ? 'm3-chip-rich-selected' : '',
-          elevated ? 'm3-chip-rich-elevated' : '',
-          disabled ? 'm3-chip-rich-disabled' : '',
-          className || '',
-        ].filter(Boolean).join(' ')}
-        style={style}
-        title={title}
-      >
-        {hasMainAction ? (
-          <button
-            type="button"
-            disabled={disabled}
-            aria-pressed={isInteractive ? selected : undefined}
-            className="m3-chip-rich-main"
-            onClick={() => {
-              if (!disabled) onClick?.()
-            }}
-          >
-            {icon && <span className="m3-slot-icon">{icon}</span>}
-            <span className="m3-chip-rich-label">{children}</span>
-            {endIcon && <span className="m3-slot-icon">{endIcon}</span>}
-          </button>
-        ) : (
-          <span className="m3-chip-rich-main m3-chip-rich-static">
-            {icon && <span className="m3-slot-icon">{icon}</span>}
-            <span className="m3-chip-rich-label">{children}</span>
-            {endIcon && <span className="m3-slot-icon">{endIcon}</span>}
-          </span>
-        )}
-        <button
-          type="button"
-          disabled={disabled}
-          aria-label="删除"
-          className="m3-chip-rich-close"
-          onClick={() => {
-            if (!disabled) onDelete?.()
-          }}
-        >
-          <Icon name="close" size={14} />
-        </button>
-      </span>
-    )
-  }
-
-  if ((typeof children !== 'string' && typeof children !== 'number') || !isInteractive) {
-    return (
-      <button
-        type="button"
-        disabled={disabled}
-        title={title}
-        aria-pressed={isInteractive ? selected : undefined}
-        className={[
-          'm3-chip-rich',
-          `m3-chip-rich-${variant}`,
-          selected ? 'm3-chip-rich-selected' : '',
-          elevated ? 'm3-chip-rich-elevated' : '',
-          className || '',
-        ].filter(Boolean).join(' ')}
-        style={style}
-        onClick={() => {
-          if (!disabled) onClick?.()
-        }}
-      >
-        {icon && <span className="m3-slot-icon">{icon}</span>}
-        <span className="m3-chip-rich-label">{children}</span>
-        {endIcon && <span className="m3-slot-icon">{endIcon}</span>}
-      </button>
-    )
-  }
-
   return (
-    <Chips
+    <M3ChipSet
       selection="single"
-      value={selected ? 'item' : ''}
       className={['m3-chips-single', className || ''].filter(Boolean).join(' ')}
       style={style}
-      title={title}
-      onChange={() => {
-        if (!disabled) onClick?.()
-      }}
-    >
-      <Chip
-        value="item"
-        label={label}
-        variant={variant}
-        icon={renderIconHtml(icon)}
-        trailingIcon={renderIconHtml(endIcon)}
-        selected={Boolean(selected)}
-        elevated={elevated || undefined}
-        disabled={disabled || undefined}
-      />
-    </Chips>
+      items={[
+        {
+          key: 'item',
+          label: children,
+          variant,
+          selected,
+          selectable,
+          deletable,
+          elevated,
+          disabled,
+          icon,
+          endIcon,
+          title,
+          onClick,
+          onDelete,
+        },
+      ]}
+    />
   )
 }
 

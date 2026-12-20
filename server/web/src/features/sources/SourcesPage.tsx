@@ -11,7 +11,7 @@ import {
   M3Alert,
   M3Button,
   M3Checkbox,
-  M3Chip,
+  M3ChipSet,
   M3DropdownMenu,
   M3FloatingToolbar,
   M3List,
@@ -368,22 +368,43 @@ export default function SourcesPage({
             onChange={setQuery}
           />
 
-          <div className="m3-row-wrap m3-gap-1-5">
-            <M3Chip selectable selected={statusFilter === 'all'} onClick={() => setStatusFilter('all')}>
-              全部 ({counts.all})
-            </M3Chip>
-            <M3Chip selectable selected={statusFilter === 'enabled'} onClick={() => setStatusFilter('enabled')}>
-              启用 ({counts.enabled})
-            </M3Chip>
-            <M3Chip selectable selected={statusFilter === 'disabled'} onClick={() => setStatusFilter('disabled')}>
-              停用 ({counts.disabled})
-            </M3Chip>
-            {counts.login > 0 && (
-              <M3Chip selectable selected={statusFilter === 'login'} onClick={() => setStatusFilter('login')}>
-                登录 ({counts.login})
-              </M3Chip>
-            )}
-          </div>
+          <M3ChipSet
+            selection="single"
+            selectionRequired
+            aria-label="按状态筛选书源"
+            items={[
+              {
+                key: 'all',
+                label: `全部 (${counts.all})`,
+                variant: 'filter',
+                selected: statusFilter === 'all',
+                onClick: () => setStatusFilter('all'),
+              },
+              {
+                key: 'enabled',
+                label: `启用 (${counts.enabled})`,
+                variant: 'filter',
+                selected: statusFilter === 'enabled',
+                onClick: () => setStatusFilter('enabled'),
+              },
+              {
+                key: 'disabled',
+                label: `停用 (${counts.disabled})`,
+                variant: 'filter',
+                selected: statusFilter === 'disabled',
+                onClick: () => setStatusFilter('disabled'),
+              },
+              ...(counts.login > 0
+                ? [{
+                    key: 'login',
+                    label: `登录 (${counts.login})`,
+                    variant: 'filter' as const,
+                    selected: statusFilter === 'login',
+                    onClick: () => setStatusFilter('login'),
+                  }]
+                : []),
+            ]}
+          />
 
           {allGroups.length > 0 && (
             <M3Select
