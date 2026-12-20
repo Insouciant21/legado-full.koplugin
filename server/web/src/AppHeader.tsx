@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react'
-import { useEffect } from 'react'
+import { useEffect, useState } from 'react'
 import {
   AppBar,
   NavigationBar,
@@ -14,7 +14,18 @@ import { useKindleAutoStatus } from './kindleRealtimeStore'
 import { Logo } from './Logo'
 import type { ReaderSettings } from './readerSettings'
 import { renderIconHtml } from './ui/iconHtml'
-import { M3DropdownMenu, M3IconButton } from './ui/m3'
+import { M3Button, M3DropdownMenu, M3IconButton } from './ui/m3'
+
+const NAV_RAIL_EXPANDED_KEY = 'legado_nav_rail_expanded'
+
+function readRailExpanded(): boolean {
+  if (typeof window === 'undefined') return false
+  try {
+    return window.localStorage.getItem(NAV_RAIL_EXPANDED_KEY) === '1'
+  } catch {
+    return false
+  }
+}
 
 export type { AppPage } from './appRoutes'
 
@@ -61,6 +72,16 @@ export function AppHeader({
 }: AppHeaderProps) {
   const { t } = useTranslation()
   const devicesAutoStatus = useKindleAutoStatus(true)
+  const [railExpanded, setRailExpanded] = useState<boolean>(readRailExpanded)
+
+  const handleRailExpandedChange = (next: boolean) => {
+    setRailExpanded(next)
+    try {
+      window.localStorage.setItem(NAV_RAIL_EXPANDED_KEY, next ? '1' : '0')
+    } catch {
+      // ignore storage quota/privacy mode failures
+    }
+  }
 
   useEffect(() => {
     const publishActive = devicesAutoStatus &&
@@ -127,25 +148,47 @@ export function AppHeader({
   return (
     <div className="m3-app-shell">
       {/* Material 3 Expressive Navigation Rail (Desktop >= 840px) */}
-      <aside className="m3-desktop-rail" aria-label={t('header.mainNav')}>
+      <aside
+        className="m3-desktop-rail"
+        data-expanded={railExpanded ? 'true' : 'false'}
+        aria-label={t('header.mainNav')}
+      >
         <NavigationRail
           value={page}
-          noToggle
+          expanded={railExpanded}
           collapsedWidth={88}
+          expandedWidth={220}
+          expandLabel={t('header.expandNav', '展开导航')}
+          collapseLabel={t('header.collapseNav', '收起导航')}
           className="m3-nav-rail"
           header={
             <div className="m3-rail-header">
-              <M3IconButton
-                variant="standard"
-                title={t('login.brand')}
-                aria-label={t('login.brand')}
-                onClick={() => onNavigate('library')}
-              >
-                <Logo size={26} />
-              </M3IconButton>
+              {railExpanded ? (
+                <button
+                  type="button"
+                  className="m3-rail-brand-btn"
+                  title={t('login.brand')}
+                  aria-label={t('login.brand')}
+                  onClick={() => onNavigate('library')}
+                >
+                  <Logo size={26} />
+                  <span className="m3-title-md m3-truncate">{t('login.brand', '阅读')}</span>
+                </button>
+              ) : (
+                <M3IconButton
+                  variant="standard"
+                  title={t('login.brand')}
+                  aria-label={t('login.brand')}
+                  onClick={() => onNavigate('library')}
+                >
+                  <Logo size={26} />
+                </M3IconButton>
+              )}
             </div>
           }
           onChange={handleNavChange}
+          onExpand={() => handleRailExpandedChange(true)}
+          onCollapse={() => handleRailExpandedChange(false)}
         >
           {APP_NAVIGATION.map(item => (
             <NavigationRailItem
@@ -159,31 +202,72 @@ export function AppHeader({
         </NavigationRail>
 
         <div className="m3-rail-footer">
-          <M3IconButton
-            variant="standard"
-            title={`切换主题（当前：${t(currentThemeMeta.key, currentThemeMeta.name)}）`}
-            aria-label={t(currentThemeMeta.key, currentThemeMeta.name)}
-            onClick={cycleTheme}
-          >
-            <Icon name={currentThemeMeta.icon} size={19} />
-          </M3IconButton>
-          <M3IconButton
-            variant="standard"
-            title={t('header.webdav', '备份导入')}
-            aria-label={t('header.webdav', '备份导入')}
-            onClick={onOpenConfigImport}
-          >
-            <Icon name="importFile" size={19} />
-          </M3IconButton>
-          <M3IconButton
-            variant="standard"
-            tone="danger"
-            title={t('header.logout', '退出登录')}
-            aria-label={t('header.logout', '退出登录')}
-            onClick={handleLogout}
-          >
-            <Icon name="logOut" size={19} />
-          </M3IconButton>
+          {railExpanded ? (
+            <>
+              <M3Button
+                variant="text"
+                tone="neutral"
+                size="sm"
+                fullWidth
+                className="m3-rail-footer-btn"
+                icon={<Icon name={currentThemeMeta.icon} size={18} />}
+                title={`切换主题（当前：${t(currentThemeMeta.key, currentThemeMeta.name)}）`}
+                onClick={cycleTheme}
+              >
+                {t(currentThemeMeta.key, currentThemeMeta.name)}
+              </M3Button>
+              <M3Button
+                variant="text"
+                tone="neutral"
+                size="sm"
+                fullWidth
+                className="m3-rail-footer-btn"
+                icon={<Icon name="importFile" size={18} />}
+                onClick={onOpenConfigImport}
+              >
+                {t('header.webdav', '备份导入')}
+              </M3Button>
+              <M3Button
+                variant="text"
+                tone="danger"
+                size="sm"
+                fullWidth
+                className="m3-rail-footer-btn"
+                icon={<Icon name="logOut" size={18} />}
+                onClick={handleLogout}
+              >
+                {t('header.logout', '退出登录')}
+              </M3Button>
+            </>
+          ) : (
+            <>
+              <M3IconButton
+                variant="standard"
+                title={`切换主题（当前：${t(currentThemeMeta.key, currentThemeMeta.name)}）`}
+                aria-label={t(currentThemeMeta.key, currentThemeMeta.name)}
+                onClick={cycleTheme}
+              >
+                <Icon name={currentThemeMeta.icon} size={19} />
+              </M3IconButton>
+              <M3IconButton
+                variant="standard"
+                title={t('header.webdav', '备份导入')}
+                aria-label={t('header.webdav', '备份导入')}
+                onClick={onOpenConfigImport}
+              >
+                <Icon name="importFile" size={19} />
+              </M3IconButton>
+              <M3IconButton
+                variant="standard"
+                tone="danger"
+                title={t('header.logout', '退出登录')}
+                aria-label={t('header.logout', '退出登录')}
+                onClick={handleLogout}
+              >
+                <Icon name="logOut" size={19} />
+              </M3IconButton>
+            </>
+          )}
         </div>
       </aside>
 

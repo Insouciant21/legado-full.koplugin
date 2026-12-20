@@ -558,19 +558,62 @@ m-dialog {
   position: relative;
 }
 
+.m3-nav-rail::part(navigation-rail) {
+  padding-block: 16px 12px;
+}
+
+.m3-nav-rail::part(header) {
+  margin-block-end: 20px;
+}
+
 .m3-rail-header {
   display: flex;
-  justify-content: center;
-  padding: 12px 0 8px;
+  align-items: center;
+  min-width: 0;
+}
+
+.m3-rail-brand-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+  padding: 6px 10px;
+  margin-inline-start: -2px;
+  border: none;
+  border-radius: var(--mtrl-sys-shape-corner-full);
+  background: transparent;
+  color: var(--mtrl-sys-color-on-surface);
+  cursor: pointer;
+  max-width: 176px;
+}
+
+.m3-rail-brand-btn:hover {
+  background-color: color-mix(in srgb, var(--mtrl-sys-color-on-surface) 8%, transparent);
+}
+
+.m3-rail-brand-btn:focus-visible {
+  outline: 3px solid var(--mtrl-sys-color-secondary);
+  outline-offset: 2px;
 }
 
 .m3-rail-footer {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 4px;
-  padding: 8px 0 14px;
+  gap: 14px;
+  padding: 10px 0 14px;
   flex-shrink: 0;
+}
+
+.m3-desktop-rail[data-expanded='true'] .m3-rail-footer {
+  align-items: stretch;
+  gap: 14px;
+  padding: 10px 16px 14px;
+}
+
+.m3-rail-footer-btn::part(button) {
+  justify-content: flex-start;
+  padding-inline: 16px;
 }
 
 m-app-bar::part(top-app-bar),
@@ -616,6 +659,8 @@ m-navigation-bar.m3-mobile-nav-bar {
   max-width: 1260px;
   margin: 0 auto;
   min-width: 0;
+  container-type: inline-size;
+  container-name: workspace;
 }
 
 @media (min-width: 840px) {
@@ -627,13 +672,14 @@ m-navigation-bar.m3-mobile-nav-bar {
   .m3-desktop-rail {
     display: flex;
     flex-direction: column;
-    align-items: center;
+    align-items: stretch;
     background-color: var(--mtrl-sys-color-surface);
-    width: 88px;
+    width: auto;
     position: sticky;
     top: 0;
     height: 100dvh;
     flex-shrink: 0;
+    overflow: hidden;
     z-index: var(--z-rail);
   }
 
@@ -834,28 +880,28 @@ m-navigation-bar.m3-mobile-nav-bar {
   flex-shrink: 0;
 }
 
-/* Responsive Grids */
+/* Responsive Grids (container-aware so expanding the desktop rail keeps cards generous) */
 .m3-grid-books {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 12px;
 }
 
-@media (min-width: 600px) {
+@container workspace (min-width: 580px) {
   .m3-grid-books {
     grid-template-columns: repeat(3, minmax(0, 1fr));
     gap: 14px;
   }
 }
 
-@media (min-width: 960px) {
+@container workspace (min-width: 820px) {
   .m3-grid-books {
     grid-template-columns: repeat(4, minmax(0, 1fr));
     gap: 16px;
   }
 }
 
-@media (min-width: 1240px) {
+@container workspace (min-width: 1060px) {
   .m3-grid-books {
     grid-template-columns: repeat(5, minmax(0, 1fr));
   }
@@ -1473,10 +1519,13 @@ mark.legado-highlight {
   }
 }
 
+.m3-sources-editor-pane {
+  min-width: 0;
+  container-type: inline-size;
+  container-name: editor-pane;
+}
+
 @media (min-width: 840px) {
-  .m3-explore-layout {
-    grid-template-columns: minmax(270px, 320px) minmax(0, 1fr);
-  }
   .m3-explore-layout[data-list-collapsed='true'] {
     grid-template-columns: minmax(0, 1fr);
   }
@@ -1485,6 +1534,14 @@ mark.legado-highlight {
   }
   .m3-explore-books-grid {
     grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+  }
+  @container workspace (min-width: 720px) {
+    .m3-explore-layout:not([data-list-collapsed='true']) {
+      grid-template-columns: minmax(270px, 320px) minmax(0, 1fr);
+    }
+    .m3-sources-layout:not([data-list-collapsed='true']) {
+      grid-template-columns: minmax(280px, 340px) minmax(0, 1fr);
+    }
   }
 }
 
@@ -1501,9 +1558,6 @@ mark.legado-highlight {
 }
 
 @media (min-width: 840px) {
-  .m3-sources-layout {
-    grid-template-columns: minmax(290px, 350px) minmax(0, 1fr);
-  }
   .m3-sources-layout[data-list-collapsed='true'] {
     grid-template-columns: minmax(0, 1fr);
   }
@@ -1516,6 +1570,9 @@ mark.legado-highlight {
   .m3-desktop-only {
     display: block;
   }
+}
+
+@container editor-pane (min-width: 480px) {
   .m3-source-field-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
@@ -1538,9 +1595,6 @@ mark.legado-highlight {
   }
   .legado-cover-frame img {
     transition: none;
-  }
-  dialog.m3-drawer-dialog[data-placement] {
-    animation: none;
   }
 }
 
@@ -1826,56 +1880,9 @@ mark.legado-highlight {
   min-width: 0;
 }
 
-.m3-textarea-field {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  width: 100%;
-  min-width: 0;
-}
-
-.m3-textarea-label {
-  font-size: 0.78rem;
-  font-weight: 500;
-  color: var(--ink-secondary);
-  padding-inline: 2px;
-}
-
-.m3-textarea-control {
-  width: 100%;
-  box-sizing: border-box;
-  padding: 12px 14px;
-  border-radius: var(--mtrl-sys-shape-corner-large);
-  border: 1px solid var(--mtrl-sys-color-outline-variant);
-  background-color: var(--mtrl-sys-color-surface-container-lowest);
-  color: var(--ink);
-  font-family: var(--font-sans);
-  font-size: 0.9rem;
-  line-height: 1.5;
+.m3-text-field-multiline::part(input) {
+  line-height: 24px;
   resize: vertical;
-  outline: none;
-  transition: border-color 140ms ease, box-shadow 140ms ease;
-}
-
-.m3-textarea-filled .m3-textarea-control {
-  background-color: var(--mtrl-sys-color-surface-container-high);
-  border-color: transparent;
-}
-
-.m3-textarea-control:focus {
-  border-color: var(--mtrl-sys-color-primary);
-  box-shadow: inset 0 0 0 1px var(--mtrl-sys-color-primary);
-}
-
-.m3-textarea-control:disabled {
-  opacity: 0.55;
-  cursor: not-allowed;
-}
-
-.m3-textarea-helper {
-  font-size: 0.75rem;
-  color: var(--ink-secondary);
-  padding-inline: 4px;
 }
 
 .m3-select-wrap {
@@ -1954,7 +1961,7 @@ button.m3-chip-rich::after {
 .m3-chip-rich:focus-visible,
 .m3-chip-rich-main:focus-visible,
 .m3-chip-rich-close:focus-visible {
-  outline: 2px solid var(--mtrl-sys-color-secondary);
+  outline: 3px solid var(--mtrl-sys-color-secondary);
   outline-offset: 2px;
 }
 
@@ -2020,9 +2027,9 @@ button.m3-chip-rich-main::after {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 24px;
-  height: 24px;
-  margin-inline-end: 4px;
+  width: 30px;
+  height: 28px;
+  margin-inline-end: 2px;
   padding: 0;
   border: none;
   border-radius: var(--mtrl-sys-shape-corner-full);
@@ -2034,7 +2041,7 @@ button.m3-chip-rich-main::after {
 .m3-chip-rich-close::after {
   content: "";
   position: absolute;
-  inset: -8px -4px -8px 0;
+  inset: -10px -4px -10px 0;
 }
 
 .m3-chip-rich-close:hover:not(:disabled) {
@@ -2388,66 +2395,20 @@ button.m3-chip-rich-main::after {
   word-break: break-word;
 }
 
-/* Native modal drawer (arbitrary React children + top-layer + ESC/scrim close) */
-dialog.m3-drawer-dialog {
-  position: fixed;
-  inset: 0;
+/* Native MD3e SideSheet adapter (modal top-layer + arbitrary React children) */
+.m3-side-sheet::part(container) {
   width: min(88vw, 380px);
   max-width: 88vw;
-  height: 100dvh;
-  max-height: 100dvh;
-  margin: 0;
-  padding: 0;
-  border: none;
-  background-color: var(--mtrl-sys-color-surface-container-low);
-  color: var(--ink);
-  box-shadow: var(--m3-elevation-4);
-  overflow: hidden;
-  display: flex;
-  flex-direction: column;
 }
 
-dialog.m3-drawer-dialog[data-placement='right'] {
-  margin-left: auto;
-  border-radius: var(--mtrl-sys-shape-corner-large) 0 0 var(--mtrl-sys-shape-corner-large);
-  animation: m3-drawer-in-right 240ms var(--m3-spring-spatial-default);
+.m3-side-sheet::part(header) {
+  padding: 12px 16px;
+  min-height: 60px;
+  border-bottom: 1px solid var(--line);
 }
 
-dialog.m3-drawer-dialog[data-placement='left'] {
-  margin-right: auto;
-  border-radius: 0 var(--mtrl-sys-shape-corner-large) var(--mtrl-sys-shape-corner-large) 0;
-  animation: m3-drawer-in-left 240ms var(--m3-spring-spatial-default);
-}
-
-dialog.m3-drawer-dialog::backdrop {
-  background-color: color-mix(in srgb, var(--mtrl-sys-color-scrim, #000000) 36%, transparent);
-}
-
-.m3-drawer-surface {
-  display: flex;
-  flex-direction: column;
-  width: 100%;
-  height: 100%;
-  min-height: 0;
-  overflow: hidden;
-}
-
-@keyframes m3-drawer-in-right {
-  from {
-    transform: translateX(100%);
-  }
-  to {
-    transform: translateX(0);
-  }
-}
-
-@keyframes m3-drawer-in-left {
-  from {
-    transform: translateX(-100%);
-  }
-  to {
-    transform: translateX(0);
-  }
+.m3-side-sheet::part(content) {
+  padding: 10px 12px 16px;
 }
 
 /* Self-contained top-layer popover Toast (keeps document CSS even above modal dialogs) */
