@@ -1070,6 +1070,14 @@ mark.legado-highlight {
   margin-inline-start: auto;
 }
 
+.m3-main-viewport:has(.legado-batch-affix) {
+  padding-bottom: max(calc(88px + var(--safe-bottom)), var(--legado-batch-toolbar-clearance, calc(280px + var(--safe-bottom))));
+}
+
+:root:has(.legado-verification-fab) .m3-main-viewport:has(.legado-batch-affix) {
+  padding-bottom: calc(var(--legado-batch-toolbar-clearance, calc(280px + var(--safe-bottom))) + 72px);
+}
+
 @media (max-width: 839px) {
   .legado-batch-affix {
     bottom: calc(88px + var(--safe-bottom));
