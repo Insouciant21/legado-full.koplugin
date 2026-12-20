@@ -1098,6 +1098,31 @@ function pruneDisconnectedDialogHosts(): void {
   }
 }
 
+function hasExternalOpenDialogElement(): boolean {
+  if (typeof document === 'undefined') return false
+  const hosts = document.querySelectorAll('m-dialog')
+  for (let i = 0; i < hosts.length; i += 1) {
+    const host = hosts[i] as HTMLElement & { component?: { isOpen?: () => boolean } }
+    if (pendingTeardownHosts.has(host)) continue
+    if (typeof host.component?.isOpen === 'function') {
+      if (host.component.isOpen()) return true
+      continue
+    }
+    const inner = host.shadowRoot?.querySelector('dialog')
+    if (inner ? inner.open : host.hasAttribute('open')) return true
+  }
+  return false
+}
+
+function releaseBodyOverflowOwnership(): void {
+  savedBodyOverflow = null
+  pendingPreOpenOverflow = null
+  if (typeof window !== 'undefined' && scrollLockRafId !== null) {
+    window.cancelAnimationFrame(scrollLockRafId)
+    scrollLockRafId = null
+  }
+}
+
 function capturePreOpenBodyOverflowIfIdle(): void {
   if (typeof document === 'undefined' || !document.body) return
   pruneDisconnectedDialogHosts()
@@ -1118,10 +1143,11 @@ function applyDialogBodyScrollLock(finalizeIfIdle: boolean): void {
     return
   }
   if (savedBodyOverflow !== null) {
-    writeBodyOverflow(savedBodyOverflow)
+    if (!hasExternalOpenDialogElement()) {
+      writeBodyOverflow(savedBodyOverflow)
+    }
     if (finalizeIfIdle && pendingTeardownHosts.size === 0) {
-      savedBodyOverflow = null
-      pendingPreOpenOverflow = null
+      releaseBodyOverflowOwnership()
     }
   }
 }
@@ -1129,6 +1155,8 @@ function applyDialogBodyScrollLock(finalizeIfIdle: boolean): void {
 function scheduleDialogBodyScrollLockReconcile(): void {
   if (openDialogTokens.size > 0) {
     applyDialogBodyScrollLock(false)
+  } else if (savedBodyOverflow === null && pendingTeardownHosts.size === 0) {
+    return
   }
   // material's `<m-dialog>` defers `#teardown()` (and `releaseBackground()`) to
   // `queueMicrotask` inside `disconnectedCallback()`. Run a 2-hop microtask
@@ -1288,6 +1316,16 @@ export function M3Dialog({
         }
         if (dialogTokenRef.current) {
           openDialogTokens.delete(dialogTokenRef.current)
+        }
+        pruneDisconnectedDialogHosts()
+        if (openDialogTokens.size === 0 && pendingTeardownHosts.size === 0) {
+          // Native `close` runs synchronously after upstream `releaseBackground()`
+          // and leaves `wasOpen === false` so `disconnectedCallback` will not touch
+          // `body.style.overflow` again. Restore & release ownership synchronously
+          // before invoking `onClose` or subsequent `close` listeners / microtasks
+          // so any immediate external scroll-lock takeover is never overwritten.
+          applyDialogBodyScrollLock(true)
+        } else {
           scheduleDialogBodyScrollLockReconcile()
         }
         onCloseRef.current()
