@@ -150,7 +150,7 @@ function SourceChoiceList({
                   {badge}
                 </div>
                 {statusText && (
-                  <span className="m3-body-xs m3-truncate" style={{ opacity: 0.8 }}>
+                  <span className="m3-body-xs m3-truncate" style={{ opacity: isSelected ? 1 : 0.8 }}>
                     {statusText}
                   </span>
                 )}

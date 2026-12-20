@@ -88,7 +88,11 @@ export function AutomationCenter({
               目录刷新 {refreshStatus?.completed ?? 0}/{refreshStatus?.total ?? 0}
             </M3Tag>
           )}
-          {kindleBadge && <M3Tag tone={kindleBadge.tone}>{kindleBadge.text}</M3Tag>}
+          {kindleBadge && (
+            <M3Tag tone={kindleBadge.tone} className="m3-automation-tag">
+              <span className="m3-truncate" title={kindleBadge.text}>{kindleBadge.text}</span>
+            </M3Tag>
+          )}
         </div>
 
         {(hasCacheListItems || kindleBadge) && (
@@ -114,9 +118,11 @@ export function AutomationCenter({
               size="xs"
               variant="outlined"
               tone="neutral"
+              className="m3-automation-problem-btn"
+              title={item.name}
               onClick={() => onOpenBook(item)}
             >
-              {item.name}
+              <span className="m3-truncate">{item.name}</span>
             </M3Button>
           ))}
           {problemItems.length > 4 && (

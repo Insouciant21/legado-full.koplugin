@@ -75,6 +75,7 @@ const TOAST_SHADOW_CSS = `
   scrollbar-width: thin;
 }
 .m3-snackbar-close {
+  position: relative;
   flex-shrink: 0;
   display: inline-flex;
   align-items: center;
@@ -91,9 +92,22 @@ const TOAST_SHADOW_CSS = `
   opacity: 0.82;
   padding: 0;
 }
+.m3-snackbar-close::after {
+  content: "";
+  position: absolute;
+  width: 48px;
+  height: 48px;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+}
 .m3-snackbar-close:hover {
   opacity: 1;
   background-color: color-mix(in srgb, currentColor 12%, transparent);
+}
+.m3-snackbar-close:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: 2px;
 }
 `
 
