@@ -108,7 +108,7 @@ export function AutomationCenter({
       </div>
 
       {problemItems.length > 0 && (
-        <div className="m3-row-wrap" style={{ gap: 6 }}>
+        <div className="m3-row-wrap" style={{ rowGap: 18, columnGap: 6 }}>
           <M3Tag tone="error" icon={<Icon name="alert" size={12} />}>
             {problemItems.length} 本异常
           </M3Tag>

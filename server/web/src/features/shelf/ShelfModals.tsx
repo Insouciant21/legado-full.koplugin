@@ -31,6 +31,7 @@ import {
   M3List,
   M3ListItem,
   M3Progress,
+  M3SegmentedList,
   M3Select,
   M3Spinner,
   M3Tag,
@@ -858,32 +859,41 @@ export function ClearCacheScopeModal({
         </M3Button>
       }
     >
-      <M3List>
-        <ManageActionItem
-          icon="cloudDownload"
-          danger
-          disabled={busy}
-          busy={busyScope === 'server'}
-          title={t('shelf.clearCacheServer', '清除服务器缓存')}
-          onClick={() => onPick('server')}
-        />
-        <ManageActionItem
-          icon="download"
-          danger
-          disabled={busy}
-          busy={busyScope === 'browser'}
-          title={t('shelf.clearCacheBrowser', '清除浏览器缓存')}
-          onClick={() => onPick('browser')}
-        />
-        <ManageActionItem
-          icon="trash"
-          danger
-          disabled={busy}
-          busy={busyScope === 'both'}
-          title={t('shelf.clearCacheBoth', '全部清除')}
-          onClick={() => onPick('both')}
-        />
-      </M3List>
+      <M3SegmentedList
+        danger
+        tone="surface-container"
+        disabled={busy}
+        value={busyScope ?? ''}
+        aria-label={t('shelf.clearCacheTitle', '清除缓存')}
+        onActivate={value => {
+          if (value === 'server' || value === 'browser' || value === 'both') {
+            onPick(value)
+          }
+        }}
+        items={[
+          {
+            value: 'server',
+            headline: t('shelf.clearCacheServer', '清除服务器缓存'),
+            leadingIcon: <Icon name="cloudDownload" size={18} />,
+            trailingText: busyScope === 'server' ? t('common.processing', '处理中…') : undefined,
+            trailingIcon: busyScope === 'server' ? undefined : <Icon name="chevronRight" size={16} />,
+          },
+          {
+            value: 'browser',
+            headline: t('shelf.clearCacheBrowser', '清除浏览器缓存'),
+            leadingIcon: <Icon name="download" size={18} />,
+            trailingText: busyScope === 'browser' ? t('common.processing', '处理中…') : undefined,
+            trailingIcon: busyScope === 'browser' ? undefined : <Icon name="chevronRight" size={16} />,
+          },
+          {
+            value: 'both',
+            headline: t('shelf.clearCacheBoth', '全部清除'),
+            leadingIcon: <Icon name="trash" size={18} />,
+            trailingText: busyScope === 'both' ? t('common.processing', '处理中…') : undefined,
+            trailingIcon: busyScope === 'both' ? undefined : <Icon name="chevronRight" size={16} />,
+          },
+        ]}
+      />
     </M3Dialog>
   )
 }
@@ -1103,29 +1113,31 @@ export function BatchMoveGroupModal({
         </M3Button>
       }
     >
-      <M3List>
-        <M3ListItem
-          rounded
-          clickable={!busy}
-          description={t('shelf.clearGroupBelonging', '清除当前分组归属')}
-          style={busy ? { opacity: 0.55, pointerEvents: 'none' } : undefined}
-          onClick={() => { if (!busy) void handleSelect(null) }}
-        >
-          {t('search.scopeUngrouped', '未分组')}
-        </M3ListItem>
-        {groups.map(g => (
-          <M3ListItem
-            key={g.id}
-            rounded
-            clickable={!busy}
-            style={busy ? { opacity: 0.55, pointerEvents: 'none' } : undefined}
-            onClick={() => { if (!busy) void handleSelect(g.name) }}
-            endIcon={<M3Tag tone="neutral" size="xs">{g.bookCount} 本</M3Tag>}
-          >
-            {g.name}
-          </M3ListItem>
-        ))}
-      </M3List>
+      <M3SegmentedList
+        tone="surface-container"
+        disabled={busy}
+        aria-label={t('shelf.batchMoveToGroup', '移动到分组')}
+        onActivate={value => {
+          if (busy) return
+          if (value === '__ungrouped__') {
+            void handleSelect(null)
+          } else if (value.startsWith('group:')) {
+            void handleSelect(value.slice('group:'.length))
+          }
+        }}
+        items={[
+          {
+            value: '__ungrouped__',
+            headline: t('search.scopeUngrouped', '未分组'),
+            supportingText: t('shelf.clearGroupBelonging', '清除当前分组归属'),
+          },
+          ...groups.map(g => ({
+            value: `group:${g.name}`,
+            headline: g.name,
+            trailingText: `${g.bookCount} 本`,
+          })),
+        ]}
+      />
     </M3Dialog>
   )
 }

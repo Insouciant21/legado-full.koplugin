@@ -13,6 +13,7 @@ import {
   M3Checkbox,
   M3Chip,
   M3DropdownMenu,
+  M3FloatingToolbar,
   M3List,
   M3ListItem,
   M3Select,
@@ -477,8 +478,8 @@ export default function SourcesPage({
       </div>
 
       {isBatchMode && (
-        <div className="legado-batch-affix" role="toolbar" aria-label="书源批量操作工具栏">
-          <div className="m3-between" style={{ flexWrap: 'wrap', gap: 8 }}>
+        <M3FloatingToolbar className="legado-batch-affix" aria-label="书源批量操作工具栏">
+          <div className="m3-between m3-batch-toolbar-inner">
             <div className="m3-row-wrap" style={{ gap: 4 }}>
               <M3Tag tone="primary" variant="filled">已选 {selectedIds.size} / {filteredSources.length}</M3Tag>
               <M3Button size="xs" variant="text" onClick={handleSelectAll}>全选</M3Button>
@@ -503,7 +504,7 @@ export default function SourcesPage({
               </M3Button>
             </div>
           </div>
-        </div>
+        </M3FloatingToolbar>
       )}
 
       {showHealthModal && (
