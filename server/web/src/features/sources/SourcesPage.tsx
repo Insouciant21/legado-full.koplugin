@@ -13,6 +13,8 @@ import {
   M3Checkbox,
   M3Chip,
   M3DropdownMenu,
+  M3List,
+  M3ListItem,
   M3Select,
   M3Switch,
   M3Tag,
@@ -403,45 +405,47 @@ export default function SourcesPage({
           {notice && <M3Alert tone="error">{notice}</M3Alert>}
 
           <div className="m3-sources-list-scroll">
-            <mdui-list>
+            <M3List>
               {filteredSources.map(source => {
                 const isChecked = selectedIds.has(source.id)
                 const isCurrent = !isCreating && selected?.id === source.id
                 const isToggling = togglingIds.has(source.id)
                 return (
-                  <mdui-list-item
+                  <M3ListItem
                     key={source.id}
                     rounded
-                    active={isChecked || isCurrent || undefined}
-                    headline={source.name}
-                    headline-line={1}
+                    clickable
+                    active={isChecked || isCurrent}
                     description={source.group || source.url}
-                    description-line={1}
                     onClick={() => (isBatchMode ? toggleSelect(source.id) : handleSelectSource(source))}
-                  >
-                    {isBatchMode && (
-                      <span slot="icon" onClick={e => e.stopPropagation()}>
-                        <M3Checkbox checked={isChecked} onChange={() => toggleSelect(source.id)} />
-                      </span>
-                    )}
-                    <span
-                      slot="end-icon"
-                      className="m3-row"
-                      style={{ gap: 6, alignItems: 'center' }}
-                      onClick={e => e.stopPropagation()}
-                    >
-                      {source.hasLogin && <M3Tag tone="primary" size="xs">登录</M3Tag>}
-                      {!isBatchMode && (
-                        <span className="m3-source-inline-switch">
-                          <M3Switch
-                            checked={source.enabled}
-                            disabled={isToggling}
-                            onChange={next => void handleInlineToggle(source, next)}
-                          />
+                    icon={
+                      isBatchMode ? (
+                        <span onClick={e => e.stopPropagation()}>
+                          <M3Checkbox checked={isChecked} onChange={() => toggleSelect(source.id)} />
                         </span>
-                      )}
-                    </span>
-                  </mdui-list-item>
+                      ) : undefined
+                    }
+                    endIcon={
+                      <span
+                        className="m3-row"
+                        style={{ gap: 6, alignItems: 'center' }}
+                        onClick={e => e.stopPropagation()}
+                      >
+                        {source.hasLogin && <M3Tag tone="primary" size="xs">登录</M3Tag>}
+                        {!isBatchMode && (
+                          <span className="m3-source-inline-switch">
+                            <M3Switch
+                              checked={source.enabled}
+                              disabled={isToggling}
+                              onChange={next => void handleInlineToggle(source, next)}
+                            />
+                          </span>
+                        )}
+                      </span>
+                    }
+                  >
+                    <span className="m3-truncate" style={{ display: 'block' }}>{source.name}</span>
+                  </M3ListItem>
                 )
               })}
               {filteredSources.length === 0 && (
@@ -449,7 +453,7 @@ export default function SourcesPage({
                   无匹配书源
                 </div>
               )}
-            </mdui-list>
+            </M3List>
           </div>
         </div>
 

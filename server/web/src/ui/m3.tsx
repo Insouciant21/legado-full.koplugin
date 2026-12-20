@@ -1,5 +1,6 @@
 import React, {
   forwardRef,
+  useCallback,
   useEffect,
   useImperativeHandle,
   useRef,
@@ -9,17 +10,33 @@ import React, {
   type MouseEventHandler,
   type ReactNode,
 } from 'react'
-import type { Checkbox as MduiCheckboxEl } from 'mdui/components/checkbox.js'
-import type { Chip as MduiChipEl } from 'mdui/components/chip.js'
-import type { Dialog as MduiDialogEl } from 'mdui/components/dialog.js'
-import type { Dropdown as MduiDropdownEl } from 'mdui/components/dropdown.js'
-import type { NavigationDrawer as MduiDrawerEl } from 'mdui/components/navigation-drawer.js'
-import type { SegmentedButtonGroup as MduiSegmentedGroupEl } from 'mdui/components/segmented-button-group.js'
-import type { Select as MduiSelectEl } from 'mdui/components/select.js'
-import type { Slider as MduiSliderEl } from 'mdui/components/slider.js'
-import type { Switch as MduiSwitchEl } from 'mdui/components/switch.js'
-import type { Tabs as MduiTabsEl } from 'mdui/components/tabs.js'
-import type { TextField as MduiTextFieldEl } from 'mdui/components/text-field.js'
+import {
+  Button,
+  ButtonGroup,
+  ButtonGroupItem,
+  Card,
+  Checkbox,
+  Chip,
+  Chips,
+  Dialog,
+  Divider,
+  Fab,
+  IconButton,
+  LoadingIndicator,
+  Menu,
+  MenuItem,
+  NavigationDrawer,
+  Progress,
+  Select,
+  SelectOption,
+  Slider,
+  Switch,
+  Tab,
+  Tabs,
+  TextField,
+} from 'material/react'
+import { Icon } from '../icons'
+import { renderIconHtml } from './iconHtml'
 
 export type M3ButtonVariant = 'filled' | 'tonal' | 'outlined' | 'text' | 'elevated'
 export type M3ButtonTone = 'primary' | 'danger' | 'neutral'
@@ -50,34 +67,40 @@ function buttonToneStyle(variant: M3ButtonVariant, tone: M3ButtonTone): CSSPrope
   if (tone === 'danger') {
     if (variant === 'filled') {
       return {
-        '--mdui-color-primary': 'var(--mdui-color-error)',
-        '--mdui-color-on-primary': 'var(--mdui-color-on-error)',
+        '--mtrl-sys-color-primary': 'var(--mtrl-sys-color-error)',
+        '--mtrl-sys-color-on-primary': 'var(--mtrl-sys-color-on-error)',
       } as CSSProperties
     }
     if (variant === 'tonal') {
       return {
-        '--mdui-color-secondary-container': 'var(--mdui-color-error-container)',
-        '--mdui-color-on-secondary-container': 'var(--mdui-color-on-error-container)',
+        '--mtrl-sys-color-secondary-container': 'var(--mtrl-sys-color-error-container)',
+        '--mtrl-sys-color-on-secondary-container': 'var(--mtrl-sys-color-on-error-container)',
       } as CSSProperties
     }
     return {
-      '--mdui-color-primary': 'var(--mdui-color-error)',
+      '--mtrl-sys-color-primary': 'var(--mtrl-sys-color-error)',
     } as CSSProperties
   }
   if (tone === 'neutral') {
     if (variant === 'outlined' || variant === 'text') {
       return {
-        '--mdui-color-primary': 'var(--mdui-color-on-surface)',
+        '--mtrl-sys-color-primary': 'var(--mtrl-sys-color-on-surface)',
       } as CSSProperties
     }
     if (variant === 'tonal') {
       return {
-        '--mdui-color-secondary-container': 'var(--mdui-color-surface-container-high)',
-        '--mdui-color-on-secondary-container': 'var(--mdui-color-on-surface)',
+        '--mtrl-sys-color-secondary-container': 'var(--mtrl-sys-color-surface-container-high)',
+        '--mtrl-sys-color-on-secondary-container': 'var(--mtrl-sys-color-on-surface)',
       } as CSSProperties
     }
   }
   return undefined
+}
+
+function mapButtonSize(size: M3ButtonSize): 'xs' | 's' | 'm' {
+  if (size === 'xs') return 'xs'
+  if (size === 'sm') return 's'
+  return 's'
 }
 
 export function M3Button({
@@ -101,33 +124,63 @@ export function M3Button({
   children,
 }: M3ButtonProps) {
   const toneStyle = buttonToneStyle(variant, tone)
-  const mergedStyle = toneStyle || style ? { ...toneStyle, ...style } : undefined
-  const classes = ['m3-btn', size !== 'md' ? `m3-btn-${size}` : '', className || ''].filter(Boolean).join(' ')
+  const mergedStyle: CSSProperties = {
+    ...(fullWidth ? { width: '100%' } : null),
+    ...toneStyle,
+    ...style,
+  }
+  const classes = ['m3-btn', size !== 'md' ? `m3-btn-${size}` : '', fullWidth ? 'm3-btn-full' : '', className || '']
+    .filter(Boolean)
+    .join(' ')
   const isDisabled = disabled || loading
+  const iconHtml = renderIconHtml(icon)
+
+  if (href && !isDisabled) {
+    return (
+      <a
+        href={href}
+        target={target}
+        rel={target === '_blank' ? 'noopener noreferrer' : undefined}
+        className={['m3-btn-link', `m3-btn-link-${variant}`, `m3-btn-link-${tone}`, size !== 'md' ? `m3-btn-${size}` : '', fullWidth ? 'm3-btn-full' : '', className || '']
+          .filter(Boolean)
+          .join(' ')}
+        style={mergedStyle}
+        title={title}
+        aria-label={ariaLabel}
+        slot={slot}
+        onClick={onClick}
+      >
+        {icon && <span className="m3-slot-icon">{icon}</span>}
+        {children}
+        {endIcon && <span className="m3-slot-icon">{endIcon}</span>}
+      </a>
+    )
+  }
+
+  const handleClick: MouseEventHandler<HTMLElement> = event => {
+    if (isDisabled) return
+    onClick?.(event)
+  }
 
   return (
-    <mdui-button
+    <Button
       variant={variant}
+      size={mapButtonSize(size)}
+      shape="round"
       type={type}
-      href={href}
-      target={target}
       loading={loading || undefined}
       disabled={isDisabled || undefined}
-      full-width={fullWidth || undefined}
+      icon={iconHtml}
       className={classes}
       style={mergedStyle}
       title={title}
       aria-label={ariaLabel}
       slot={slot}
-      onClick={event => {
-        if (isDisabled) return
-        onClick?.(event)
-      }}
+      onClick={handleClick}
     >
-      {icon && <span slot="icon" className="m3-slot-icon">{icon}</span>}
       {children}
-      {endIcon && <span slot="end-icon" className="m3-slot-icon">{endIcon}</span>}
-    </mdui-button>
+      {endIcon && <span className="m3-slot-icon m3-btn-end-icon">{endIcon}</span>}
+    </Button>
   )
 }
 
@@ -165,22 +218,28 @@ export function M3IconButton({
   let toneStyle: CSSProperties | undefined
   if (tone === 'danger') {
     toneStyle = variant === 'filled'
-      ? ({ '--mdui-color-primary': 'var(--mdui-color-error)', '--mdui-color-on-primary': 'var(--mdui-color-on-error)' } as CSSProperties)
+      ? ({ '--mtrl-sys-color-primary': 'var(--mtrl-sys-color-error)', '--mtrl-sys-color-on-primary': 'var(--mtrl-sys-color-on-error)' } as CSSProperties)
       : variant === 'tonal'
-        ? ({ '--mdui-color-secondary-container': 'var(--mdui-color-error-container)', '--mdui-color-on-secondary-container': 'var(--mdui-color-on-error-container)' } as CSSProperties)
-        : ({ color: 'rgb(var(--mdui-color-error))' } as CSSProperties)
+        ? ({ '--mtrl-sys-color-secondary-container': 'var(--mtrl-sys-color-error-container)', '--mtrl-sys-color-on-secondary-container': 'var(--mtrl-sys-color-on-error-container)' } as CSSProperties)
+        : ({ color: 'var(--mtrl-sys-color-error)' } as CSSProperties)
   } else if (tone === 'primary' && variant === 'standard') {
-    toneStyle = { color: 'rgb(var(--mdui-color-primary))' }
+    toneStyle = { color: 'var(--mtrl-sys-color-primary)' }
   }
   const mergedStyle = toneStyle || style ? { ...toneStyle, ...style } : undefined
   const classes = ['m3-icon-btn', size === 'sm' ? 'm3-icon-btn-sm' : '', className || ''].filter(Boolean).join(' ')
   const isDisabled = disabled || loading
+  const iconHtml = loading
+    ? renderIconHtml(<LoadingIndicator size={size === 'sm' ? 16 : 18} aria-label="Loading" />)
+    : renderIconHtml(children)
 
   return (
-    <mdui-button-icon
+    <IconButton
       variant={variant}
+      size={size === 'sm' ? 'xs' : 's'}
+      shape="round"
+      icon={iconHtml}
+      toggle={selected ? true : undefined}
       selected={selected || undefined}
-      loading={loading || undefined}
       disabled={isDisabled || undefined}
       title={title}
       aria-label={ariaLabel ?? title}
@@ -191,9 +250,48 @@ export function M3IconButton({
         if (isDisabled) return
         onClick?.(event)
       }}
-    >
-      <span className="m3-slot-icon">{children}</span>
-    </mdui-button-icon>
+    />
+  )
+}
+
+export interface M3FabProps {
+  variant?: 'primary' | 'secondary' | 'tertiary' | 'surface'
+  size?: 'small' | 'default' | 'large'
+  icon: ReactNode
+  disabled?: boolean
+  onClick?: MouseEventHandler<HTMLElement>
+  title?: string
+  'aria-label'?: string
+  className?: string
+  style?: CSSProperties
+}
+
+export function M3Fab({
+  variant = 'primary',
+  size = 'default',
+  icon,
+  disabled = false,
+  onClick,
+  title,
+  'aria-label': ariaLabel,
+  className,
+  style,
+}: M3FabProps) {
+  return (
+    <Fab
+      variant={variant}
+      size={size}
+      icon={renderIconHtml(icon)}
+      disabled={disabled || undefined}
+      title={title}
+      aria-label={ariaLabel ?? title}
+      className={className}
+      style={style}
+      onClick={event => {
+        if (disabled) return
+        onClick?.(event)
+      }}
+    />
   )
 }
 
@@ -201,7 +299,7 @@ export interface M3TextFieldHandle {
   focus: () => void
   blur: () => void
   select: () => void
-  element: MduiTextFieldEl | null
+  element: HTMLElement | null
 }
 
 export interface M3TextFieldProps {
@@ -272,82 +370,165 @@ export const M3TextField = forwardRef<M3TextFieldHandle, M3TextFieldProps>(funct
   },
   forwardedRef,
 ) {
-  const elRef = useRef<MduiTextFieldEl | null>(null)
-  const onChangeRef = useRef(onChange)
-  onChangeRef.current = onChange
+  const hostRef = useRef<HTMLElement | null>(null)
+  const textareaRef = useRef<HTMLTextAreaElement | null>(null)
+  const [showPassword, setShowPassword] = useState(false)
+  const isMultiline = Boolean(rows || autosize || minRows || maxRows)
 
   useImperativeHandle(forwardedRef, () => ({
-    focus: () => elRef.current?.focus(),
-    blur: () => elRef.current?.blur(),
-    select: () => elRef.current?.select(),
+    focus: () => {
+      if (isMultiline) {
+        textareaRef.current?.focus()
+        return
+      }
+      const el = hostRef.current as (HTMLElement & { focus?: () => void }) | null
+      const inner = el?.shadowRoot?.querySelector('input, textarea') as HTMLElement | null
+      if (inner) inner.focus()
+      else el?.focus?.()
+    },
+    blur: () => {
+      if (isMultiline) {
+        textareaRef.current?.blur()
+        return
+      }
+      const el = hostRef.current as (HTMLElement & { blur?: () => void }) | null
+      const inner = el?.shadowRoot?.querySelector('input, textarea') as HTMLElement | null
+      if (inner) inner.blur()
+      else el?.blur?.()
+    },
+    select: () => {
+      if (isMultiline) {
+        textareaRef.current?.select()
+        return
+      }
+      const el = hostRef.current as (HTMLElement & { select?: () => void }) | null
+      if (typeof el?.select === 'function') {
+        el.select()
+        return
+      }
+      const inner = el?.shadowRoot?.querySelector('input, textarea') as HTMLInputElement | HTMLTextAreaElement | null
+      inner?.select?.()
+    },
     get element() {
-      return elRef.current
+      return isMultiline ? textareaRef.current : hostRef.current
     },
   }))
 
   useEffect(() => {
-    const el = elRef.current
-    if (!el) return
-    if (el.value !== value) {
-      el.value = value
-    }
-  }, [value])
-
-  useEffect(() => {
-    const el = elRef.current
-    if (!el) return
-    const handleInput = () => {
-      onChangeRef.current?.(el.value)
-    }
-    const handleClear = () => {
-      onChangeRef.current?.('')
-    }
-    el.addEventListener('input', handleInput)
-    el.addEventListener('clear', handleClear)
-    return () => {
-      el.removeEventListener('input', handleInput)
-      el.removeEventListener('clear', handleClear)
-    }
-  }, [])
-
-  useEffect(() => {
     if (!autoFocus) return
-    const timer = window.setTimeout(() => elRef.current?.focus(), 60)
+    const timer = window.setTimeout(() => {
+      if (isMultiline) {
+        textareaRef.current?.focus()
+        return
+      }
+      const el = hostRef.current
+      const inner = el?.shadowRoot?.querySelector('input, textarea') as HTMLElement | null
+      if (inner) inner.focus()
+      else el?.focus()
+    }, 60)
     return () => window.clearTimeout(timer)
-  }, [autoFocus])
+  }, [autoFocus, isMultiline])
+
+  // Keep numeric min/max/step synced to the underlying input inside shadow DOM.
+  useEffect(() => {
+    if (isMultiline) return
+    const el = hostRef.current
+    const inner = el?.shadowRoot?.querySelector('input') as HTMLInputElement | null
+    if (!inner) return
+    if (min !== undefined) inner.min = String(min)
+    else inner.removeAttribute('min')
+    if (max !== undefined) inner.max = String(max)
+    else inner.removeAttribute('max')
+    if (step !== undefined) inner.step = String(step)
+    else inner.removeAttribute('step')
+  }, [isMultiline, min, max, step, type])
+
+  // Auto-resize textarea when autosize is enabled.
+  useEffect(() => {
+    if (!isMultiline || !autosize || !textareaRef.current) return
+    const ta = textareaRef.current
+    ta.style.height = 'auto'
+    const lineHeight = 22
+    const minH = (minRows ?? rows ?? 2) * lineHeight + 20
+    const maxH = maxRows ? maxRows * lineHeight + 20 : Infinity
+    const nextH = Math.max(minH, Math.min(maxH, ta.scrollHeight))
+    ta.style.height = `${nextH}px`
+  }, [isMultiline, autosize, value, minRows, maxRows, rows])
+
+  if (isMultiline) {
+    return (
+      <div className={['m3-textarea-field', `m3-textarea-${variant}`, className || ''].filter(Boolean).join(' ')} style={style}>
+        {label && <label className="m3-textarea-label">{label}</label>}
+        <textarea
+          ref={textareaRef}
+          className="m3-textarea-control"
+          name={name}
+          value={value}
+          rows={rows ?? minRows ?? 3}
+          placeholder={placeholder}
+          disabled={disabled}
+          required={required}
+          readOnly={readonly}
+          autoComplete={autoComplete}
+          spellCheck={spellCheck}
+          aria-label={ariaLabel ?? label ?? placeholder}
+          onChange={e => onChange?.(e.target.value)}
+          onKeyDown={onKeyDown}
+        />
+        {helper && <div className="m3-textarea-helper">{helper}</div>}
+      </div>
+    )
+  }
+
+  const effectiveType = type === 'password' && togglePassword && showPassword ? 'text' : type
+  const showPasswordToggle = Boolean(type === 'password' && togglePassword)
+  const showClear = Boolean(clearable && !showPasswordToggle && value.length > 0 && !disabled && !readonly)
+  const trailingNode = showPasswordToggle
+    ? <Icon name={showPassword ? 'eyeOff' : 'eye'} size={18} />
+    : showClear
+      ? <Icon name="close" size={18} />
+      : endIcon
+  const trailingLabel = showPasswordToggle
+    ? (showPassword ? '隐藏密码' : '显示密码')
+    : showClear
+      ? '清空'
+      : undefined
+
+  const handleTrailing = () => {
+    if (showPasswordToggle) {
+      setShowPassword(prev => !prev)
+    } else if (showClear) {
+      onChange?.('')
+    }
+  }
 
   return (
-    <mdui-text-field
-      ref={elRef as unknown as React.Ref<HTMLElement>}
+    <TextField
+      ref={hostRef as React.Ref<never>}
       variant={variant}
-      type={type}
-      name={name}
+      type={effectiveType}
       label={label}
+      value={value}
       placeholder={placeholder}
-      helper={helper}
-      rows={rows}
-      autosize={autosize || undefined}
-      min-rows={minRows}
-      max-rows={maxRows}
-      clearable={clearable || undefined}
-      toggle-password={togglePassword || undefined}
+      supportingText={helper}
+      leadingIcon={renderIconHtml(icon)}
+      trailingIcon={renderIconHtml(trailingNode)}
+      trailingIconLabel={trailingLabel}
       disabled={disabled || undefined}
       required={required || undefined}
       readonly={readonly || undefined}
-      min={min}
-      max={max}
-      step={step}
-      enterkeyhint={enterKeyHint}
       autocomplete={autoComplete}
-      spellcheck={spellCheck}
+      enterkeyhint={enterKeyHint}
       aria-label={ariaLabel ?? label ?? placeholder}
-      className={className}
+      className={['m3-text-field', className || ''].filter(Boolean).join(' ')}
       style={style}
+      onInput={event => {
+        const next = (event as CustomEvent<{ value: string }>).detail?.value ?? ''
+        onChange?.(next)
+      }}
+      onTrailing={handleTrailing}
       onKeyDown={onKeyDown}
-    >
-      {icon && <span slot="icon" className="m3-slot-icon">{icon}</span>}
-      {endIcon && <span slot="end-icon" className="m3-slot-icon">{endIcon}</span>}
-    </mdui-text-field>
+    />
   )
 })
 
@@ -388,367 +569,67 @@ export function M3Select({
   style,
   'aria-label': ariaLabel,
 }: M3SelectProps) {
-  const elRef = useRef<MduiSelectEl | null>(null)
-  const onChangeRef = useRef(onChange)
-  onChangeRef.current = onChange
-  const placementPropRef = useRef(placement)
-  placementPropRef.current = placement
-  const [resolvedPlacement, setResolvedPlacement] = useState<'bottom' | 'top'>('bottom')
   const hasEmptyOption = options.some(opt => opt.value === '')
   const encodeValue = (v: string) => (v === '' && hasEmptyOption ? M3_SELECT_EMPTY_SENTINEL : v)
-  const decodeValue = (v: string) => (v === M3_SELECT_EMPTY_SENTINEL ? '' : v)
-
-  const stateRef = useRef({ value, hasEmptyOption, clearable: Boolean(clearable) })
-  stateRef.current = { value, hasEmptyOption, clearable: Boolean(clearable) }
-
+  const decodeValue = (v: string | null) => {
+    if (v === null || v === M3_SELECT_EMPTY_SENTINEL) return ''
+    return v
+  }
   const encodedValue = encodeValue(value)
-
-  useEffect(() => {
-    const el = elRef.current
-    if (!el) return
-    if (el.value !== encodedValue) {
-      el.value = encodedValue
-    }
-  }, [encodedValue, options])
-
-  useEffect(() => {
-    const el = elRef.current as (MduiSelectEl & { updateComplete?: Promise<boolean> }) | null
-    if (!el) return
-
-    type MduiDropdownEl = HTMLElement & {
-      open?: boolean
-      updateComplete?: Promise<boolean>
-      updatePositioner?: () => void
-    }
-
-    let isMenuOpen = false
-    let listenersAttached = false
-    let relayoutRaf = 0
-    let attachedScrollTargets: EventTarget[] = []
-    let activeClipContainers: HTMLElement[] = []
-
-    const getMenu = () => el.shadowRoot?.querySelector('mdui-menu') as HTMLElement | null
-    const getDropdown = () =>
-      el.shadowRoot?.querySelector('mdui-dropdown') as MduiDropdownEl | null
-
-    const blurActiveInsideSelect = () => {
-      const shadowActive = el.shadowRoot?.activeElement as HTMLElement | null
-      if (shadowActive && typeof shadowActive.blur === 'function') {
-        shadowActive.blur()
-      }
-      const active = document.activeElement as HTMLElement | null
-      if (
-        active &&
-        (active === el ||
-          el.contains(active) ||
-          (active.assignedSlot != null && el.contains(active.assignedSlot))) &&
-        typeof active.blur === 'function'
-      ) {
-        active.blur()
-      }
-    }
-
-    const closeDropdown = (blurTrigger = false) => {
-      if (blurTrigger) {
-        blurActiveInsideSelect()
-      }
-      const dropdown = getDropdown()
-      if (dropdown?.open) {
-        dropdown.open = false
-      }
-    }
-
-    const collectScrollAncestors = () => {
-      const targets: EventTarget[] = []
-      const clipContainers: HTMLElement[] = []
-      const seenTargets = new Set<EventTarget>()
-      const visitedNodes = new Set<Node>([el])
-      const queue: Node[] = []
-
-      const enqueue = (node: Node | null | undefined) => {
-        if (node && !visitedNodes.has(node)) {
-          visitedNodes.add(node)
-          queue.push(node)
-        }
-      }
-
-      const addTarget = (target: EventTarget | null | undefined) => {
-        if (target && !seenTargets.has(target)) {
-          seenTargets.add(target)
-          targets.push(target)
-        }
-      }
-
-      if (el.assignedSlot) enqueue(el.assignedSlot)
-      enqueue(el.parentNode)
-
-      while (queue.length > 0) {
-        const node = queue.shift()!
-        if (
-          node instanceof HTMLElement &&
-          node !== document.documentElement &&
-          node !== document.body
-        ) {
-          const { overflowY, overflowX } = window.getComputedStyle(node)
-          const hasScrollableOverflow =
-            /(auto|scroll|overlay)/.test(overflowY) || /(auto|scroll|overlay)/.test(overflowX)
-          if (hasScrollableOverflow) {
-            addTarget(node)
-            clipContainers.push(node)
-          }
-          if (node.assignedSlot) enqueue(node.assignedSlot)
-        }
-        if (node instanceof ShadowRoot) {
-          addTarget(node)
-          enqueue(node.host)
-        } else {
-          enqueue(node.parentNode)
-        }
-      }
-
-      return { targets, clipContainers }
-    }
-
-    const syncMenuConstraints = () => {
-      const rect = el.getBoundingClientRect()
-      const viewportH = window.innerHeight || document.documentElement.clientHeight || 800
-      const viewportW = window.innerWidth || document.documentElement.clientWidth || 1200
-      const margin = 12
-      const spaceBelow = Math.max(0, viewportH - rect.bottom - margin)
-      const spaceAbove = Math.max(0, rect.top - margin)
-      const requested = placementPropRef.current
-
-      // Always keep select menus anchored directly above or below the trigger; never let
-      // mdui-dropdown's "auto" fallback jump sideways to right/left when lists are long.
-      const nextPlacement: 'bottom' | 'top' =
-        requested === 'bottom' || requested === 'top'
-          ? requested
-          : spaceBelow >= 220 || spaceBelow >= spaceAbove
-            ? 'bottom'
-            : 'top'
-
-      const available = nextPlacement === 'bottom' ? spaceBelow : spaceAbove
-      const maxMenuHeight = Math.max(0, Math.min(360, Math.floor(available)))
-      const outOfViewport =
-        rect.width === 0 && rect.height === 0
-          ? false
-          : rect.bottom <= 0 || rect.top >= viewportH || rect.right <= 0 || rect.left >= viewportW
-
-      el.style.setProperty('--m3-select-menu-max-height', `${maxMenuHeight}px`)
-      el.style.setProperty('--m3-select-menu-padding-y', available < 48 ? '0px' : '0.5rem')
-      if (el.placement !== nextPlacement) {
-        el.placement = nextPlacement
-      }
-      setResolvedPlacement(prev => (prev === nextPlacement ? prev : nextPlacement))
-
-      return { available, outOfViewport, rect }
-    }
-
-    const isClippedByScrollContainers = (rect: DOMRect) => {
-      if (rect.width === 0 && rect.height === 0) return false
-      return activeClipContainers.some(container => {
-        if (!container.isConnected) return false
-        const cRect = container.getBoundingClientRect()
-        if (cRect.width === 0 && cRect.height === 0) return false
-        const { overflowY, overflowX } = window.getComputedStyle(container)
-        const clipsY =
-          /(auto|scroll|overlay)/.test(overflowY) &&
-          (rect.bottom <= cRect.top || rect.top >= cRect.bottom)
-        const clipsX =
-          /(auto|scroll|overlay)/.test(overflowX) &&
-          (rect.right <= cRect.left || rect.left >= cRect.right)
-        return clipsY || clipsX
-      })
-    }
-
-    const schedulePositionSync = () => {
-      if (relayoutRaf) {
-        window.cancelAnimationFrame(relayoutRaf)
-      }
-      relayoutRaf = window.requestAnimationFrame(() => {
-        relayoutRaf = 0
-        void (async () => {
-          if (!isMenuOpen || !el.isConnected) return
-          const dropdown = getDropdown()
-          if (!dropdown?.open) return
-          await el.updateComplete
-          await dropdown.updateComplete
-          if (!isMenuOpen || !el.isConnected || !dropdown.open) return
-          dropdown.updatePositioner?.()
-        })()
-      })
-    }
-
-    const scrollSelectedIntoView = () => {
-      if (!isMenuOpen || !el.isConnected) return
-      const dropdown = getDropdown()
-      if (dropdown && !dropdown.open) return
-      const menu = getMenu()
-      if (!menu || menu.scrollHeight <= menu.clientHeight) return
-      const selectedItem = Array.from(el.querySelectorAll('mdui-menu-item')).find(
-        item => item.hasAttribute('selected'),
-      ) as HTMLElement | undefined
-      if (!selectedItem) return
-
-      const menuRect = menu.getBoundingClientRect()
-      const itemRect = selectedItem.getBoundingClientRect()
-      if (menuRect.height <= 0 || itemRect.height <= 0) return
-
-      const edgePad = 4
-      if (itemRect.top < menuRect.top + edgePad || itemRect.bottom > menuRect.bottom - edgePad) {
-        const itemCenter = itemRect.top + itemRect.height / 2
-        const menuCenter = menuRect.top + menuRect.height / 2
-        const maxScroll = Math.max(0, menu.scrollHeight - menu.clientHeight)
-        menu.scrollTop = Math.max(
-          0,
-          Math.min(maxScroll, menu.scrollTop + (itemCenter - menuCenter)),
-        )
-      }
-    }
-
-    const handleOpenLayoutChange = (event: Event) => {
-      if (!isMenuOpen || !el.isConnected) return
-      if (event.type === 'scroll') {
-        const menu = getMenu()
-        const target = event.target
-        if (menu && (target === menu || (target instanceof Node && menu.contains(target)))) {
-          return
-        }
-      }
-
-      const { available, outOfViewport, rect } = syncMenuConstraints()
-      if (outOfViewport || isClippedByScrollContainers(rect) || available < 16) {
-        isMenuOpen = false
-        detachOpenListeners()
-        closeDropdown(true)
-        return
-      }
-      schedulePositionSync()
-    }
-
-    const attachOpenListeners = () => {
-      if (listenersAttached) return
-      listenersAttached = true
-      const { targets, clipContainers } = collectScrollAncestors()
-      activeClipContainers = clipContainers
-      attachedScrollTargets = targets
-      window.addEventListener('resize', handleOpenLayoutChange)
-      window.addEventListener('scroll', handleOpenLayoutChange, { capture: true, passive: true })
-      for (const target of attachedScrollTargets) {
-        target.addEventListener('scroll', handleOpenLayoutChange, { capture: true, passive: true })
-      }
-    }
-
-    const detachOpenListeners = () => {
-      if (relayoutRaf) {
-        window.cancelAnimationFrame(relayoutRaf)
-        relayoutRaf = 0
-      }
-      if (!listenersAttached) return
-      listenersAttached = false
-      window.removeEventListener('resize', handleOpenLayoutChange)
-      window.removeEventListener('scroll', handleOpenLayoutChange, { capture: true })
-      for (const target of attachedScrollTargets) {
-        target.removeEventListener('scroll', handleOpenLayoutChange, { capture: true })
-      }
-      attachedScrollTargets = []
-      activeClipContainers = []
-    }
-
-    const handleOpen = (event: Event) => {
-      const { available, outOfViewport } = syncMenuConstraints()
-      if (outOfViewport || available < 16) {
-        event.preventDefault()
-        isMenuOpen = false
-        detachOpenListeners()
-        queueMicrotask(() => closeDropdown(true))
-        return
-      }
-      isMenuOpen = true
-      attachOpenListeners()
-      schedulePositionSync()
-    }
-
-    const handleClose = () => {
-      isMenuOpen = false
-      detachOpenListeners()
-    }
-
-    const handlePreOpenSync = () => {
-      syncMenuConstraints()
-    }
-
-    const handleChange = () => {
-      const raw = Array.isArray(el.value) ? (el.value[0] ?? '') : (el.value ?? '')
-      const { value: curVal, hasEmptyOption: hasEmpty, clearable: isClearable } = stateRef.current
-      // mdui-menu 单选模式下再次点击已选项会反选为空串：非 clearable 时保持当前值，有空值选项时回到哨兵值
-      if (raw === '' && !isClearable) {
-        if (hasEmpty) {
-          if (el.value !== M3_SELECT_EMPTY_SENTINEL) el.value = M3_SELECT_EMPTY_SENTINEL
-          if (curVal !== '') onChangeRef.current?.('')
-          return
-        }
-        if (curVal !== '') {
-          el.value = curVal
-          return
-        }
-      }
-      const next = decodeValue(raw)
-      if (next !== curVal) {
-        onChangeRef.current?.(next)
-      }
-    }
-
-    syncMenuConstraints()
-    el.addEventListener('pointerdown', handlePreOpenSync, { capture: true })
-    el.addEventListener('click', handlePreOpenSync, { capture: true })
-    el.addEventListener('keydown', handlePreOpenSync, { capture: true })
-    el.addEventListener('focus', handlePreOpenSync)
-    el.addEventListener('open', handleOpen)
-    el.addEventListener('opened', scrollSelectedIntoView)
-    el.addEventListener('close', handleClose)
-    el.addEventListener('closed', handleClose)
-    el.addEventListener('change', handleChange)
-    return () => {
-      isMenuOpen = false
-      detachOpenListeners()
-      el.removeEventListener('pointerdown', handlePreOpenSync, { capture: true })
-      el.removeEventListener('click', handlePreOpenSync, { capture: true })
-      el.removeEventListener('keydown', handlePreOpenSync, { capture: true })
-      el.removeEventListener('focus', handlePreOpenSync)
-      el.removeEventListener('open', handleOpen)
-      el.removeEventListener('opened', scrollSelectedIntoView)
-      el.removeEventListener('close', handleClose)
-      el.removeEventListener('closed', handleClose)
-      el.removeEventListener('change', handleChange)
-    }
-  }, [])
-
-  const effectivePlacement = placement === 'auto' ? resolvedPlacement : placement
+  const mappedPlacement = placement === 'top' ? 'top-start' : 'bottom-start'
 
   return (
-    <mdui-select
-      ref={elRef as unknown as React.Ref<HTMLElement>}
-      variant={variant}
-      label={label}
-      placeholder={placeholder}
-      value={encodedValue}
-      clearable={clearable || undefined}
-      disabled={disabled || undefined}
-      placement={effectivePlacement}
-      aria-label={ariaLabel ?? label ?? placeholder}
-      className={className}
-      style={style}
-    >
-      {options.map(opt => {
-        const itemVal = opt.value === '' ? M3_SELECT_EMPTY_SENTINEL : opt.value
-        return (
-          <mdui-menu-item key={itemVal} value={itemVal} disabled={opt.disabled || undefined}>
-            {opt.label}
-          </mdui-menu-item>
-        )
-      })}
-    </mdui-select>
+    <div className={['m3-select-wrap', className || ''].filter(Boolean).join(' ')} style={style}>
+      <Select
+        variant={variant}
+        label={label ?? placeholder}
+        value={encodedValue}
+        disabled={disabled || undefined}
+        placement={mappedPlacement}
+        selectedIndicator="check"
+        aria-label={ariaLabel ?? label ?? placeholder}
+        style={{ width: '100%' }}
+        onChange={event => {
+          const raw = (event as CustomEvent<{ value: string | null }>).detail?.value ?? null
+          if (raw === null && !clearable) {
+            if (hasEmptyOption) {
+              onChange?.('')
+            }
+            return
+          }
+          const next = decodeValue(raw)
+          if (next !== value) {
+            onChange?.(next)
+          }
+        }}
+      >
+        {options.map(opt => {
+          const itemVal = opt.value === '' ? M3_SELECT_EMPTY_SENTINEL : opt.value
+          return (
+            <SelectOption
+              key={itemVal}
+              value={itemVal}
+              label={opt.label}
+              disabled={opt.disabled || undefined}
+            />
+          )
+        })}
+      </Select>
+      {clearable && value !== '' && !disabled && (
+        <button
+          type="button"
+          className="m3-select-clear-btn"
+          aria-label="清空"
+          title="清空"
+          onClick={event => {
+            event.stopPropagation()
+            onChange?.('')
+          }}
+        >
+          <Icon name="close" size={14} />
+        </button>
+      )}
+    </div>
   )
 }
 
@@ -781,51 +662,38 @@ export function M3Dialog({
   className,
   children,
 }: M3DialogProps) {
-  const elRef = useRef<MduiDialogEl | null>(null)
   const onCloseRef = useRef(onClose)
   onCloseRef.current = onClose
 
-  useEffect(() => {
-    if (!open) return
-    const el = elRef.current
-    if (!el) return
-    const frame = window.requestAnimationFrame(() => {
-      if (elRef.current) elRef.current.open = true
-    })
-    const handleClose = (event: Event) => {
-      if (event.target !== el) return
-      onCloseRef.current()
-    }
-    el.addEventListener('close', handleClose)
-    return () => {
-      window.cancelAnimationFrame(frame)
-      el.removeEventListener('close', handleClose)
-    }
-  }, [open])
-
   if (!open) return null
 
-  const classes = ['m3-dialog', `m3-dialog-${size}`, className || ''].filter(Boolean).join(' ')
+  const classes = ['m3-dialog', `m3-dialog-${size}`, fullscreen ? 'm3-dialog-fullscreen' : '', className || '']
+    .filter(Boolean)
+    .join(' ')
   const style = zIndex ? ({ '--z-index': zIndex } as CSSProperties) : undefined
+  const materialSize = fullscreen ? 'fullscreen' : size === 'sm' ? 'small' : size === 'xl' ? 'fullwidth' : 'medium'
 
   return (
-    <mdui-dialog
-      ref={elRef as unknown as React.Ref<HTMLElement>}
+    <Dialog
+      open={open}
+      size={materialSize}
       fullscreen={fullscreen || undefined}
-      close-on-esc={closeOnEsc || undefined}
-      close-on-overlay-click={closeOnOverlayClick || undefined}
+      subtitle={typeof description === 'string' ? description : undefined}
+      noCloseOnEscape={!closeOnEsc || undefined}
+      noCloseOnScrimClick={!closeOnOverlayClick || undefined}
+      headline={headline}
+      actions={actions ? <div className="m3-dialog-actions">{actions}</div> : undefined}
       className={classes}
       style={style}
+      onClose={() => onCloseRef.current()}
     >
-      {headline && <span slot="headline">{headline}</span>}
-      {description && <span slot="description">{description}</span>}
-      <div className="m3-dialog-body">{children}</div>
-      {actions && (
-        <div slot="action" className="m3-dialog-actions">
-          {actions}
-        </div>
-      )}
-    </mdui-dialog>
+      <div className="m3-dialog-body">
+        {description && typeof description !== 'string' && (
+          <div className="m3-body-sm m3-muted" style={{ marginBottom: 12 }}>{description}</div>
+        )}
+        {children}
+      </div>
+    </Dialog>
   )
 }
 
@@ -846,42 +714,22 @@ export function M3Drawer({
   style,
   children,
 }: M3DrawerProps) {
-  const elRef = useRef<MduiDrawerEl | null>(null)
   const onCloseRef = useRef(onClose)
   onCloseRef.current = onClose
-
-  useEffect(() => {
-    if (!open) return
-    const el = elRef.current
-    if (!el) return
-    const frame = window.requestAnimationFrame(() => {
-      if (elRef.current) elRef.current.open = true
-    })
-    const handleClose = (event: Event) => {
-      if (event.target !== el) return
-      onCloseRef.current()
-    }
-    el.addEventListener('close', handleClose)
-    return () => {
-      window.cancelAnimationFrame(frame)
-      el.removeEventListener('close', handleClose)
-    }
-  }, [open])
 
   if (!open) return null
 
   return (
-    <mdui-navigation-drawer
-      ref={elRef as unknown as React.Ref<HTMLElement>}
+    <NavigationDrawer
+      open={open}
       modal
-      close-on-esc
-      close-on-overlay-click
-      placement={placement}
+      position={placement}
       className={['m3-drawer', className || ''].filter(Boolean).join(' ')}
       style={style}
+      onClose={() => onCloseRef.current()}
     >
       {children}
-    </mdui-navigation-drawer>
+    </NavigationDrawer>
   )
 }
 
@@ -911,48 +759,33 @@ export function M3Tabs({
   className,
   children,
 }: M3TabsProps) {
-  const elRef = useRef<MduiTabsEl | null>(null)
   const onChangeRef = useRef(onChange)
   onChangeRef.current = onChange
 
-  useEffect(() => {
-    const el = elRef.current
-    if (!el) return
-    if (el.value !== value) {
-      el.value = value
-    }
-  }, [value])
-
-  useEffect(() => {
-    const el = elRef.current
-    if (!el) return
-    const handleChange = () => {
-      if (el.value) onChangeRef.current?.(el.value)
-    }
-    el.addEventListener('change', handleChange)
-    return () => el.removeEventListener('change', handleChange)
-  }, [])
-
   return (
-    <mdui-tabs
-      ref={elRef as unknown as React.Ref<HTMLElement>}
-      variant={variant}
-      placement="top-start"
-      value={value}
-      full-width={fullWidth || undefined}
-      className={['m3-tabs', className || ''].filter(Boolean).join(' ')}
-    >
-      {tabs.map(tab => (
-        <mdui-tab key={tab.value} value={tab.value} inline>
-          {tab.icon && <span slot="icon" className="m3-slot-icon">{tab.icon}</span>}
-          <span>{tab.label}</span>
-          {typeof tab.badge === 'number' && tab.badge > 0 && (
-            <mdui-badge slot="badge">{tab.badge > 99 ? '99+' : tab.badge}</mdui-badge>
-          )}
-        </mdui-tab>
-      ))}
+    <div className={['m3-tabs-wrap', className || ''].filter(Boolean).join(' ')}>
+      <Tabs
+        variant={variant}
+        value={value}
+        scrollable={!fullWidth || undefined}
+        className="m3-tabs"
+        onChange={event => {
+          const next = (event as CustomEvent<{ value: string | null }>).detail?.value
+          if (next) onChangeRef.current?.(next)
+        }}
+      >
+        {tabs.map(tab => (
+          <Tab
+            key={tab.value}
+            value={tab.value}
+            label={tab.label}
+            icon={renderIconHtml(tab.icon)}
+            badge={typeof tab.badge === 'number' && tab.badge > 0 ? (tab.badge > 99 ? '99+' : String(tab.badge)) : undefined}
+          />
+        ))}
+      </Tabs>
       {children}
-    </mdui-tabs>
+    </div>
   )
 }
 
@@ -967,62 +800,56 @@ export interface M3SegmentedProps<T extends string = string> {
   value: T
   onChange: (value: T) => void
   options: M3SegmentedOption<T>[]
+  size?: 'xs' | 's' | 'm'
   fullWidth?: boolean
   className?: string
   'aria-label'?: string
 }
 
+/**
+ * Material 3 Expressive Connected Button Group (replaces deprecated SegmentedButton).
+ */
 export function M3Segmented<T extends string = string>({
   value,
   onChange,
   options,
+  size = 's',
   fullWidth = false,
   className,
   'aria-label': ariaLabel,
 }: M3SegmentedProps<T>) {
-  const elRef = useRef<MduiSegmentedGroupEl | null>(null)
   const onChangeRef = useRef(onChange)
   onChangeRef.current = onChange
 
-  useEffect(() => {
-    const el = elRef.current
-    if (!el) return
-    if (el.value !== value) {
-      el.value = value
-    }
-  }, [value])
-
-  useEffect(() => {
-    const el = elRef.current
-    if (!el) return
-    const handleChange = () => {
-      const next = Array.isArray(el.value) ? el.value[0] : el.value
-      if (next) onChangeRef.current(next as T)
-    }
-    el.addEventListener('change', handleChange)
-    return () => el.removeEventListener('change', handleChange)
-  }, [])
-
   return (
-    <mdui-segmented-button-group
-      ref={elRef as unknown as React.Ref<HTMLElement>}
-      selects="single"
+    <ButtonGroup
+      kind="connected"
+      variant="tonal"
+      selection="single"
+      size={size}
+      shape="round"
+      required
+      equalWidth={fullWidth || undefined}
       value={value}
-      full-width={fullWidth || undefined}
       aria-label={ariaLabel}
-      className={className}
+      className={['m3-connected-group', fullWidth ? 'm3-connected-group-full' : '', className || ''].filter(Boolean).join(' ')}
+      onChange={event => {
+        const raw = (event as CustomEvent<{ value: string | string[] | null }>).detail?.value
+        const next = Array.isArray(raw) ? raw[0] : raw
+        if (next && next !== value) onChangeRef.current(next as T)
+      }}
     >
       {options.map(opt => (
-        <mdui-segmented-button
+        <ButtonGroupItem
           key={opt.value}
           value={opt.value}
+          label={opt.label}
+          icon={renderIconHtml(opt.icon)}
           disabled={opt.disabled || undefined}
-        >
-          {opt.icon && <span slot="icon" className="m3-slot-icon">{opt.icon}</span>}
-          {opt.label}
-        </mdui-segmented-button>
+          selected={opt.value === value || undefined}
+        />
       ))}
-    </mdui-segmented-button-group>
+    </ButtonGroup>
   )
 }
 
@@ -1059,49 +886,82 @@ export function M3Chip({
   title,
   children,
 }: M3ChipProps) {
-  const elRef = useRef<MduiChipEl | null>(null)
-  const onDeleteRef = useRef(onDelete)
-  onDeleteRef.current = onDelete
+  const label = typeof children === 'string' || typeof children === 'number' ? String(children) : ''
+  const isInteractive = selectable ?? (variant === 'filter')
 
-  useEffect(() => {
-    const el = elRef.current
-    if (!el) return
-    if (el.selected !== selected) {
-      el.selected = selected
-    }
-  }, [selected])
-
-  useEffect(() => {
-    const el = elRef.current
-    if (!el) return
-    const handleDelete = (event: Event) => {
-      event.stopPropagation()
-      onDeleteRef.current?.()
-    }
-    el.addEventListener('delete', handleDelete)
-    return () => el.removeEventListener('delete', handleDelete)
-  }, [])
+  if (typeof children !== 'string' && typeof children !== 'number') {
+    return (
+      <button
+        type="button"
+        disabled={disabled}
+        title={title}
+        className={[
+          'm3-chip-rich',
+          `m3-chip-rich-${variant}`,
+          selected ? 'm3-chip-rich-selected' : '',
+          elevated ? 'm3-chip-rich-elevated' : '',
+          className || '',
+        ].filter(Boolean).join(' ')}
+        style={style}
+        onClick={() => {
+          if (!disabled) onClick?.()
+        }}
+      >
+        {icon && <span className="m3-slot-icon">{icon}</span>}
+        <span className="m3-chip-rich-label">{children}</span>
+        {endIcon && <span className="m3-slot-icon">{endIcon}</span>}
+        {deletable && (
+          <span
+            role="button"
+            tabIndex={disabled ? -1 : 0}
+            aria-label="删除"
+            className="m3-chip-rich-close"
+            onClick={e => {
+              e.stopPropagation()
+              if (!disabled) onDelete?.()
+            }}
+            onKeyDown={e => {
+              if (e.key === 'Enter' || e.key === ' ') {
+                e.preventDefault()
+                e.stopPropagation()
+                if (!disabled) onDelete?.()
+              }
+            }}
+          >
+            <Icon name="close" size={14} />
+          </span>
+        )}
+      </button>
+    )
+  }
 
   return (
-    <mdui-chip
-      ref={elRef as unknown as React.Ref<HTMLElement>}
-      variant={variant}
-      selectable={selectable ? true : undefined}
-      selected={selected || undefined}
-      deletable={deletable || undefined}
-      elevated={elevated || undefined}
-      disabled={disabled || undefined}
-      title={title}
-      className={className}
+    <Chips
+      selection={isInteractive ? 'single' : 'none'}
+      value={selected ? 'item' : undefined}
+      className={['m3-chips-single', className || ''].filter(Boolean).join(' ')}
       style={style}
-      onClick={() => {
+      title={title}
+      onChange={() => {
         if (!disabled) onClick?.()
       }}
+      onRemove={() => {
+        if (!disabled) onDelete?.()
+      }}
     >
-      {icon && <span slot="icon" className="m3-slot-icon">{icon}</span>}
-      {children}
-      {endIcon && <span slot="end-icon" className="m3-slot-icon">{endIcon}</span>}
-    </mdui-chip>
+      <Chip
+        value="item"
+        label={label}
+        variant={deletable ? 'input' : variant}
+        icon={renderIconHtml(icon)}
+        trailingIcon={renderIconHtml(endIcon)}
+        removeLabel={deletable ? '删除' : undefined}
+        selectable={isInteractive ? undefined : 'false'}
+        selected={selected || undefined}
+        elevated={elevated || undefined}
+        disabled={disabled || undefined}
+      />
+    </Chips>
   )
 }
 
@@ -1114,31 +974,16 @@ export interface M3SwitchProps {
 }
 
 export function M3Switch({ checked, onChange, disabled, label, className }: M3SwitchProps) {
-  const elRef = useRef<MduiSwitchEl | null>(null)
-  const onChangeRef = useRef(onChange)
-  onChangeRef.current = onChange
-
-  useEffect(() => {
-    const el = elRef.current
-    if (!el) return
-    if (el.checked !== checked) el.checked = checked
-  }, [checked])
-
-  useEffect(() => {
-    const el = elRef.current
-    if (!el) return
-    const handleChange = () => onChangeRef.current(el.checked)
-    el.addEventListener('change', handleChange)
-    return () => el.removeEventListener('change', handleChange)
-  }, [])
-
   const control = (
-    <mdui-switch
-      ref={elRef as unknown as React.Ref<HTMLElement>}
-      checked={checked || undefined}
+    <Switch
+      checked={checked}
       disabled={disabled || undefined}
       aria-label={label}
       className={className}
+      onChange={event => {
+        const next = (event as CustomEvent<{ checked: boolean }>).detail?.checked ?? !checked
+        onChange(Boolean(next))
+      }}
     />
   )
 
@@ -1172,38 +1017,35 @@ export function M3Checkbox({
   className,
   onClick,
 }: M3CheckboxProps) {
-  const elRef = useRef<MduiCheckboxEl | null>(null)
-  const onChangeRef = useRef(onChange)
-  onChangeRef.current = onChange
+  const labelText = typeof label === 'string' || typeof label === 'number' ? String(label) : undefined
 
-  useEffect(() => {
-    const el = elRef.current
-    if (!el) return
-    if (el.checked !== checked) el.checked = checked
-    if (el.indeterminate !== indeterminate) el.indeterminate = indeterminate
-  }, [checked, indeterminate])
-
-  useEffect(() => {
-    const el = elRef.current
-    if (!el) return
-    const handleChange = () => onChangeRef.current(el.checked)
-    el.addEventListener('change', handleChange)
-    return () => el.removeEventListener('change', handleChange)
-  }, [])
-
-  return (
-    <mdui-checkbox
-      ref={elRef as unknown as React.Ref<HTMLElement>}
-      checked={checked || undefined}
+  const checkbox = (
+    <Checkbox
+      checked={checked}
       indeterminate={indeterminate || undefined}
       disabled={disabled || undefined}
-      aria-label={ariaLabel}
+      aria-label={ariaLabel ?? labelText}
       className={className}
       onClick={onClick}
+      onChange={event => {
+        const next = (event as CustomEvent<{ checked: boolean }>).detail?.checked ?? !checked
+        onChange(Boolean(next))
+      }}
     >
-      {label}
-    </mdui-checkbox>
+      {labelText}
+    </Checkbox>
   )
+
+  if (label && labelText === undefined) {
+    return (
+      <label className="m3-control-label" onClick={onClick}>
+        {checkbox}
+        <span>{label}</span>
+      </label>
+    )
+  }
+
+  return checkbox
 }
 
 export interface M3SliderProps {
@@ -1229,37 +1071,29 @@ export function M3Slider({
   'aria-label': ariaLabel,
   className,
 }: M3SliderProps) {
-  const elRef = useRef<MduiSliderEl | null>(null)
-  const onChangeRef = useRef(onChange)
-  onChangeRef.current = onChange
-
-  useEffect(() => {
-    const el = elRef.current
-    if (!el) return
-    if (el.value !== value) el.value = value
-  }, [value])
-
-  useEffect(() => {
-    const el = elRef.current
-    if (!el) return
-    const handleInput = () => {
-      onChangeRef.current(Number(el.value))
-    }
-    el.addEventListener('input', handleInput)
-    return () => el.removeEventListener('input', handleInput)
-  }, [])
-
   return (
-    <mdui-slider
-      ref={elRef as unknown as React.Ref<HTMLElement>}
+    <Slider
       value={value}
       min={min}
       max={max}
       step={step}
+      ticks={step > 0 && (max - min) / step <= 16 ? true : undefined}
+      showValue={!nolabel || undefined}
       disabled={disabled || undefined}
-      nolabel={nolabel || undefined}
       aria-label={ariaLabel}
       className={className}
+      onInput={event => {
+        const next = (event as CustomEvent<{ value: number }>).detail?.value
+        if (typeof next === 'number' && Number.isFinite(next)) {
+          onChange(next)
+        }
+      }}
+      onChange={event => {
+        const next = (event as CustomEvent<{ value: number }>).detail?.value
+        if (typeof next === 'number' && Number.isFinite(next)) {
+          onChange(next)
+        }
+      }}
     />
   )
 }
@@ -1287,37 +1121,56 @@ export function M3DropdownMenu({
   placement = 'bottom-end',
   className,
 }: M3DropdownMenuProps) {
-  const ref = useRef<MduiDropdownEl | null>(null)
+  const triggerRef = useRef<HTMLSpanElement | null>(null)
+  const [open, setOpen] = useState(false)
+  const [anchorEl, setAnchorEl] = useState<HTMLElement | null>(null)
+
+  const toggle = useCallback((event: React.MouseEvent<HTMLElement>) => {
+    event.stopPropagation()
+    setAnchorEl(triggerRef.current)
+    setOpen(prev => !prev)
+  }, [])
 
   return (
-    <mdui-dropdown
-      ref={ref as unknown as React.Ref<HTMLElement>}
-      placement={placement}
-      className={className}
-    >
-      <span slot="trigger" style={{ display: 'inline-flex' }}>
+    <span className={['m3-dropdown-root', className || ''].filter(Boolean).join(' ')}>
+      <span
+        ref={triggerRef}
+        className="m3-dropdown-trigger"
+        onClick={toggle}
+      >
         {trigger}
       </span>
-      <mdui-menu dense>
+      <Menu
+        open={open}
+        anchor={anchorEl ?? undefined}
+        position={placement === 'auto' ? 'bottom-end' : placement}
+        variant="vertical"
+        color="standard"
+        dense
+        onClose={() => setOpen(false)}
+        onSelect={event => {
+          const key = (event as CustomEvent<{ value: string }>).detail?.value
+          const matched = items.find(item => item.key === key)
+          setOpen(false)
+          if (matched && !matched.disabled) {
+            matched.onClick()
+          }
+        }}
+      >
         {items.map(item => (
           <React.Fragment key={item.key}>
-            {item.dividerBefore && <mdui-divider />}
-            <mdui-menu-item
+            {item.dividerBefore && <MenuItem divider />}
+            <MenuItem
+              value={item.key}
+              label={item.label}
+              icon={renderIconHtml(item.icon)}
               disabled={item.disabled || undefined}
-              style={item.danger ? { color: 'rgb(var(--mdui-color-error))' } : undefined}
-              onClick={event => {
-                event.stopPropagation()
-                if (ref.current) ref.current.open = false
-                if (!item.disabled) item.onClick()
-              }}
-            >
-              {item.icon && <span slot="icon" className="m3-slot-icon">{item.icon}</span>}
-              {item.label}
-            </mdui-menu-item>
+              className={item.danger ? 'm3-menu-item-danger' : undefined}
+            />
           </React.Fragment>
         ))}
-      </mdui-menu>
-    </mdui-dropdown>
+      </Menu>
+    </span>
   )
 }
 
@@ -1408,15 +1261,143 @@ export function M3Card({
   children,
 }: M3CardProps) {
   return (
-    <mdui-card
+    <Card
       variant={variant}
       clickable={clickable || undefined}
-      className={['m3-card', className || ''].filter(Boolean).join(' ')}
+      fullWidth
+      className={['m3-card', `m3-card-${variant}`, className || ''].filter(Boolean).join(' ')}
       style={style}
       onClick={onClick}
     >
       {children}
-    </mdui-card>
+    </Card>
+  )
+}
+
+export function M3Divider({
+  orientation = 'horizontal',
+  className,
+  style,
+}: {
+  orientation?: 'horizontal' | 'vertical'
+  className?: string
+  style?: CSSProperties
+}) {
+  return <Divider orientation={orientation} className={className} style={style} />
+}
+
+export function M3Avatar({
+  children,
+  size = 40,
+  className,
+  style,
+}: {
+  children: ReactNode
+  size?: number
+  className?: string
+  style?: CSSProperties
+}) {
+  return (
+    <span
+      className={['m3-avatar', className || ''].filter(Boolean).join(' ')}
+      style={{ width: size, height: size, fontSize: Math.max(12, Math.round(size * 0.4)), ...style }}
+    >
+      {children}
+    </span>
+  )
+}
+
+export function M3List({
+  className,
+  style,
+  children,
+}: {
+  className?: string
+  style?: CSSProperties
+  children: ReactNode
+}) {
+  return (
+    <div role="list" className={['m3-list', className || ''].filter(Boolean).join(' ')} style={style}>
+      {children}
+    </div>
+  )
+}
+
+export function M3ListItem({
+  active = false,
+  clickable = false,
+  rounded = false,
+  icon,
+  endIcon,
+  description,
+  onClick,
+  className,
+  style,
+  children,
+}: {
+  active?: boolean
+  clickable?: boolean
+  rounded?: boolean
+  icon?: ReactNode
+  endIcon?: ReactNode
+  description?: ReactNode
+  onClick?: MouseEventHandler<HTMLElement>
+  className?: string
+  style?: CSSProperties
+  children: ReactNode
+}) {
+  const Tag = clickable || onClick ? 'button' : 'div'
+  return (
+    <Tag
+      role="listitem"
+      type={Tag === 'button' ? 'button' : undefined}
+      className={[
+        'm3-list-item',
+        active ? 'm3-list-item-active' : '',
+        rounded ? 'm3-list-item-rounded' : '',
+        clickable || onClick ? 'm3-list-item-clickable' : '',
+        className || '',
+      ].filter(Boolean).join(' ')}
+      style={style}
+      onClick={onClick}
+    >
+      {icon && <span className="m3-list-item-icon">{icon}</span>}
+      <span className="m3-list-item-content">
+        <span className="m3-list-item-headline">{children}</span>
+        {description && <span className="m3-list-item-desc">{description}</span>}
+      </span>
+      {endIcon && <span className="m3-list-item-end">{endIcon}</span>}
+    </Tag>
+  )
+}
+
+export function M3Collapse({
+  summary,
+  defaultOpen = false,
+  className,
+  style,
+  children,
+}: {
+  summary: ReactNode
+  defaultOpen?: boolean
+  className?: string
+  style?: CSSProperties
+  children: ReactNode
+}) {
+  return (
+    <details
+      open={defaultOpen || undefined}
+      className={['m3-collapse', className || ''].filter(Boolean).join(' ')}
+      style={style}
+    >
+      <summary className="m3-collapse-summary">
+        <span className="m3-collapse-label">{summary}</span>
+        <span className="m3-collapse-chevron" aria-hidden="true">
+          <Icon name="chevronDown" size={18} />
+        </span>
+      </summary>
+      <div className="m3-collapse-body">{children}</div>
+    </details>
   )
 }
 
@@ -1424,6 +1405,7 @@ export function M3Progress({
   value,
   max = 100,
   indeterminate = false,
+  shape = 'wavy',
   className,
   style,
   'aria-label': ariaLabel,
@@ -1431,14 +1413,19 @@ export function M3Progress({
   value?: number
   max?: number
   indeterminate?: boolean
+  shape?: 'flat' | 'wavy'
   className?: string
   style?: CSSProperties
   'aria-label'?: string
 }) {
   return (
-    <mdui-linear-progress
+    <Progress
+      variant="linear"
+      shape={shape}
+      thickness="thin"
       value={indeterminate ? undefined : value}
       max={indeterminate ? undefined : max}
+      indeterminate={indeterminate || undefined}
       aria-label={ariaLabel}
       className={className}
       style={{ width: '100%', ...style }}
@@ -1449,17 +1436,21 @@ export function M3Progress({
 export function M3Spinner({
   size = 24,
   label = 'Loading',
+  contained = false,
   className,
 }: {
   size?: number
   label?: string
+  contained?: boolean
   className?: string
 }) {
   return (
-    <mdui-circular-progress
+    <LoadingIndicator
+      size={size}
+      contained={contained || undefined}
       aria-label={label}
-      className={className}
-      style={{ width: size, height: size, flexShrink: 0 }}
+      className={['m3-loading-indicator', className || ''].filter(Boolean).join(' ')}
+      style={{ flexShrink: 0 }}
     />
   )
 }

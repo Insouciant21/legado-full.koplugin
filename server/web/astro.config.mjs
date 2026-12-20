@@ -137,6 +137,9 @@ export default defineConfig({
     }),
   ],
   vite: {
+    ssr: {
+      noExternal: ['material'],
+    },
     plugins: [pwaActivateReloadPlugin()],
     server: {
       proxy: {

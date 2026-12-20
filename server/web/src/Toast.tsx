@@ -1,40 +1,46 @@
-import { snackbar } from 'mdui/functions/snackbar.js'
-import type { Snackbar } from 'mdui/components/snackbar.js'
+import 'material/styles/snackbar'
+import { createSnackbar, type SnackbarComponent } from 'material'
 
 export type ToastType = 'success' | 'info' | 'error' | 'warning'
 
-const activeSnackbars = new Map<string, Snackbar>()
+const activeSnackbars = new Map<string, SnackbarComponent>()
 let seq = 0
 
 export const toast = {
   show(message: string, type: ToastType = 'info', duration = 3000) {
     const id = `toast-${++seq}`
-    const el = snackbar({
+    const snackbar = createSnackbar({
       message,
-      placement: 'bottom',
-      closeable: true,
-      autoCloseDelay: duration > 0 ? duration : 0,
-      queue: 'legado-global',
-      onClosed: () => {
+      position: 'center',
+      dismissible: true,
+      compactClose: true,
+      duration: duration > 0 ? duration : 0,
+      queueBehavior: 'queue',
+      layer: 'top',
+      closeLabel: '关闭',
+      onClose: () => {
         activeSnackbars.delete(id)
+        snackbar.destroy()
       },
     })
-    el.style.setProperty('--z-index', '3200')
+    const el = snackbar.element
+    el.classList.add('m3-snackbar', `m3-snackbar-${type}`)
     if (type === 'error') {
-      el.style.setProperty('--mdui-color-inverse-surface', 'var(--mdui-color-error-container)')
-      el.style.setProperty('--mdui-color-inverse-on-surface', 'var(--mdui-color-on-error-container)')
-      el.style.setProperty('--mdui-color-inverse-primary', 'var(--mdui-color-error)')
+      el.style.setProperty('--mtrl-sys-color-inverse-surface', 'var(--mtrl-sys-color-error-container)')
+      el.style.setProperty('--mtrl-sys-color-inverse-on-surface', 'var(--mtrl-sys-color-on-error-container)')
+      el.style.setProperty('--mtrl-sys-color-inverse-primary', 'var(--mtrl-sys-color-error)')
     } else if (type === 'warning') {
-      el.style.setProperty('--mdui-color-inverse-surface', 'var(--mdui-color-warning-container)')
-      el.style.setProperty('--mdui-color-inverse-on-surface', 'var(--mdui-color-on-warning-container)')
+      el.style.setProperty('--mtrl-sys-color-inverse-surface', 'var(--mtrl-sys-color-warning-container)')
+      el.style.setProperty('--mtrl-sys-color-inverse-on-surface', 'var(--mtrl-sys-color-on-warning-container)')
     }
-    activeSnackbars.set(id, el)
+    activeSnackbars.set(id, snackbar)
+    snackbar.show()
     return id
   },
   dismiss(id: string) {
-    const el = activeSnackbars.get(id)
-    if (el) {
-      el.open = false
+    const snackbar = activeSnackbars.get(id)
+    if (snackbar) {
+      snackbar.hide()
       activeSnackbars.delete(id)
     }
   },

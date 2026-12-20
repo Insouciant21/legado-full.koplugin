@@ -471,9 +471,9 @@ export function SourceSwitchModal({
                 style={{
                   padding: '10px 14px',
                   borderColor: isCurrent
-                    ? 'rgb(var(--mdui-color-primary))'
+                    ? 'var(--mtrl-sys-color-primary)'
                     : isError
-                      ? 'rgb(var(--mdui-color-error))'
+                      ? 'var(--mtrl-sys-color-error)'
                       : undefined,
                 }}
               >
@@ -487,13 +487,13 @@ export function SourceSwitchModal({
                     {metaText && (
                       <span
                         className="m3-body-xs m3-truncate"
-                        style={{ color: isError ? 'rgb(var(--mdui-color-error))' : 'var(--ink-secondary)' }}
+                        style={{ color: isError ? 'var(--mtrl-sys-color-error)' : 'var(--ink-secondary)' }}
                       >
                         {metaText}
                       </span>
                     )}
                     {c.matchedChapterTitle && !isCurrent && (
-                      <span className="m3-body-xs m3-truncate" style={{ color: 'rgb(var(--mdui-color-primary))' }}>
+                      <span className="m3-body-xs m3-truncate" style={{ color: 'var(--mtrl-sys-color-primary)' }}>
                         第 {(c.matchedChapterIndex ?? 0) + 1} 章 · {c.matchedChapterTitle}
                       </span>
                     )}

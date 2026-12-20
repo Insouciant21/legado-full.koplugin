@@ -1,5 +1,5 @@
 ---
-import 'mdui/mdui.css'
+import 'material/styles'
 import '../app.css'
 
 interface Props {
@@ -33,10 +33,16 @@ const { title = '阅读' } = Astro.props
           var raw = localStorage.getItem('legado-reader-settings-v2') || localStorage.getItem('legado-reader-settings-v1');
           var parsed = JSON.parse(raw || '{}');
           var theme = parsed && (parsed.theme === 'paper' || parsed.theme === 'dark') ? parsed.theme : 'light';
+          var mode = theme === 'dark' ? 'dark' : 'light';
           document.documentElement.classList.add('theme-' + theme);
-          document.documentElement.classList.add(theme === 'dark' ? 'mdui-theme-dark' : 'mdui-theme-light');
+          document.documentElement.setAttribute('data-theme-mode', mode);
+          document.documentElement.setAttribute('data-theme', theme === 'paper' ? 'paper' : 'expressive');
+          document.documentElement.style.colorScheme = mode;
         } catch (e) {
-          document.documentElement.classList.add('theme-light', 'mdui-theme-light');
+          document.documentElement.classList.add('theme-light');
+          document.documentElement.setAttribute('data-theme-mode', 'light');
+          document.documentElement.setAttribute('data-theme', 'expressive');
+          document.documentElement.style.colorScheme = 'light';
         }
       })();
     </script>

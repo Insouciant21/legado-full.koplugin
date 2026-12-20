@@ -331,7 +331,7 @@ export default function RssSourcesPanel({ selectedId, onSelectId }: Props) {
         </div>
 
         {isBatchMode && (
-          <div className="m3-stack" style={{ gap: 8, padding: 10, borderRadius: 12, background: 'rgb(var(--mdui-color-surface-container-low))' }}>
+          <div className="m3-stack" style={{ gap: 8, padding: 10, borderRadius: 12, background: 'var(--mtrl-sys-color-surface-container-low)' }}>
             <div className="m3-between">
               <span className="m3-body-xs">已选 {selectedIds.size} 条</span>
               <div className="m3-row" style={{ gap: 4 }}>

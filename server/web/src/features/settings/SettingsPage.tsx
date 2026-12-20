@@ -1,4 +1,4 @@
-import { lazy, Suspense } from 'react'
+import { lazy, Suspense, useEffect, useState } from 'react'
 import type { DeviceTaskTab, SettingsTab } from '../../appRoutes'
 import type { BookshelfItem, SourceSummary } from '../../api'
 import type { ReaderTheme } from '../../readerSettings'
@@ -40,6 +40,28 @@ export default function SettingsPage({
   onSelectRssSourceId,
   taskCount = 0,
 }: Props) {
+  const [isCompact, setIsCompact] = useState(() =>
+    typeof window !== 'undefined' ? window.matchMedia('(max-width: 839px)').matches : false,
+  )
+  const [isTiny, setIsTiny] = useState(() =>
+    typeof window !== 'undefined' ? window.matchMedia('(max-width: 419px)').matches : false,
+  )
+
+  useEffect(() => {
+    const mq = window.matchMedia('(max-width: 839px)')
+    const mqTiny = window.matchMedia('(max-width: 419px)')
+    const onChange = () => {
+      setIsCompact(mq.matches)
+      setIsTiny(mqTiny.matches)
+    }
+    mq.addEventListener('change', onChange)
+    mqTiny.addEventListener('change', onChange)
+    return () => {
+      mq.removeEventListener('change', onChange)
+      mqTiny.removeEventListener('change', onChange)
+    }
+  }, [])
+
   const loadingFallback = (
     <div className="m3-empty-state" style={{ minHeight: 280 }}>
       <div className="m3-row" style={{ gap: 10 }}>
@@ -66,11 +88,13 @@ export default function SettingsPage({
           <M3Segmented<SettingsTab>
             value={tab}
             onChange={onTabChange}
+            size={isCompact ? 'xs' : 's'}
+            fullWidth={isCompact}
             aria-label="设置分区"
             options={[
-              { value: 'sources', label: '书源管理', icon: <Icon name="source" size={16} /> },
-              { value: 'rss', label: '订阅源管理', icon: <Icon name="rss" size={16} /> },
-              { value: 'devices', label: '设备与任务', icon: <Icon name="device" size={16} /> },
+              { value: 'sources', label: isTiny ? '书源' : '书源管理', icon: isCompact ? undefined : <Icon name="source" size={16} /> },
+              { value: 'rss', label: isTiny ? '订阅源' : '订阅源管理', icon: isCompact ? undefined : <Icon name="rss" size={16} /> },
+              { value: 'devices', label: isTiny ? '设备' : '设备与任务', icon: isCompact ? undefined : <Icon name="device" size={16} /> },
             ]}
           />
         </div>

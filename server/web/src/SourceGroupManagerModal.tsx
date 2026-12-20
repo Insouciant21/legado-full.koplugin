@@ -5,11 +5,15 @@ import { i18n } from './i18n'
 import { Icon } from './icons'
 import { toast } from './Toast'
 import {
+  M3Avatar,
   M3Button,
   M3Card,
   M3Checkbox,
   M3Dialog,
+  M3Divider,
   M3IconButton,
+  M3List,
+  M3ListItem,
   M3Select,
   M3Tag,
   M3TextField,
@@ -236,7 +240,7 @@ export function SourceGroupManagerModal({ mode = 'book', groups, onChanged, onCl
                 <M3Card key={group.name} variant="outlined" style={{ padding: '8px 12px' }}>
                   {editingGroup === group.name ? (
                     <div className="m3-row">
-                      <mdui-avatar>{groupInitial(group.name)}</mdui-avatar>
+                      <M3Avatar>{groupInitial(group.name)}</M3Avatar>
                       <M3TextField
                         style={{ flex: 1 }}
                         value={editingName}
@@ -257,9 +261,9 @@ export function SourceGroupManagerModal({ mode = 'book', groups, onChanged, onCl
                   ) : (
                     <div className="m3-between">
                       <div className="m3-row" style={{ gap: 10 }}>
-                        <mdui-avatar style={{ width: 32, height: 32, fontSize: '0.85rem' }}>
+                        <M3Avatar size={32} style={{ fontSize: '0.85rem' }}>
                           {groupInitial(group.name)}
-                        </mdui-avatar>
+                        </M3Avatar>
                         <span className="m3-title-sm m3-truncate">{group.name}</span>
                         <M3Tag tone="neutral" size="xs">{group.sourceCount} 个</M3Tag>
                         <M3Tag tone="success" size="xs">启用 {group.enabledCount}</M3Tag>
@@ -285,7 +289,7 @@ export function SourceGroupManagerModal({ mode = 'book', groups, onChanged, onCl
           )}
         </div>
 
-        <mdui-divider />
+        <M3Divider />
 
         <div className="m3-stack" style={{ gap: 10 }}>
           <div className="m3-row" style={{ gap: 6 }}>
@@ -344,28 +348,32 @@ export function SourceGroupManagerModal({ mode = 'book', groups, onChanged, onCl
           </div>
 
           <div style={{ maxHeight: 280, overflowY: 'auto' }}>
-            <mdui-list>
+            <M3List>
               {visibleSources.map(source => {
                 const checked = selectedIds.has(source.id)
                 return (
-                  <mdui-list-item
+                  <M3ListItem
                     key={source.id}
                     rounded
-                    active={checked || undefined}
-                    headline={source.name}
-                    headline-line={1}
+                    clickable
+                    active={checked}
                     onClick={() => toggleSelect(source.id)}
+                    icon={
+                      <span onClick={e => e.stopPropagation()}>
+                        <M3Checkbox checked={checked} onChange={() => toggleSelect(source.id)} />
+                      </span>
+                    }
+                    endIcon={
+                      <span className="m3-row" style={{ gap: 6 }}>
+                        {!source.enabled && <M3Tag tone="neutral" size="xs">已停用</M3Tag>}
+                        <M3Tag tone={source.group ? 'primary' : 'warning'} size="xs">
+                          {source.group || '未分组'}
+                        </M3Tag>
+                      </span>
+                    }
                   >
-                    <span slot="icon" onClick={e => e.stopPropagation()}>
-                      <M3Checkbox checked={checked} onChange={() => toggleSelect(source.id)} />
-                    </span>
-                    <span slot="end-icon" className="m3-row" style={{ gap: 6 }}>
-                      {!source.enabled && <M3Tag tone="neutral" size="xs">已停用</M3Tag>}
-                      <M3Tag tone={source.group ? 'primary' : 'warning'} size="xs">
-                        {source.group || '未分组'}
-                      </M3Tag>
-                    </span>
-                  </mdui-list-item>
+                    <span className="m3-truncate" style={{ display: 'block' }}>{source.name}</span>
+                  </M3ListItem>
                 )
               })}
               {visibleSources.length === 0 && (
@@ -373,7 +381,7 @@ export function SourceGroupManagerModal({ mode = 'book', groups, onChanged, onCl
                   没有匹配的书源
                 </div>
               )}
-            </mdui-list>
+            </M3List>
           </div>
         </div>
       </div>

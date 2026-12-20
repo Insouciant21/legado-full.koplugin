@@ -40,8 +40,8 @@ export function Login({ onLogin }: LoginProps) {
                 width: 64,
                 height: 64,
                 borderRadius: 20,
-                backgroundColor: 'rgb(var(--mdui-color-primary-container))',
-                color: 'rgb(var(--mdui-color-on-primary-container))',
+                backgroundColor: 'var(--mtrl-sys-color-primary-container)',
+                color: 'var(--mtrl-sys-color-on-primary-container)',
                 display: 'grid',
                 placeItems: 'center',
               }}

@@ -245,12 +245,12 @@ export function RssDebugModal({ sourceId, sourceName, initialKey = '', onClose }
             </summary>
             <div className="m3-stack" style={{ gap: 8, marginTop: 8 }}>
               {lastListSrc && (
-                <pre className="m3-body-xs m3-mono" style={{ maxHeight: 140, overflow: 'auto', padding: 8, borderRadius: 8, background: 'rgb(var(--mdui-color-surface-container-low))', whiteSpace: 'pre-wrap', wordBreak: 'break-all' }}>
+                <pre className="m3-body-xs m3-mono" style={{ maxHeight: 140, overflow: 'auto', padding: 8, borderRadius: 8, background: 'var(--mtrl-sys-color-surface-container-low)', whiteSpace: 'pre-wrap', wordBreak: 'break-all' }}>
                   {lastListSrc.slice(0, 3000)}
                 </pre>
               )}
               {lastContentSrc && (
-                <pre className="m3-body-xs m3-mono" style={{ maxHeight: 140, overflow: 'auto', padding: 8, borderRadius: 8, background: 'rgb(var(--mdui-color-surface-container-low))', whiteSpace: 'pre-wrap', wordBreak: 'break-all' }}>
+                <pre className="m3-body-xs m3-mono" style={{ maxHeight: 140, overflow: 'auto', padding: 8, borderRadius: 8, background: 'var(--mtrl-sys-color-surface-container-low)', whiteSpace: 'pre-wrap', wordBreak: 'break-all' }}>
                   {lastContentSrc.slice(0, 3000)}
                 </pre>
               )}

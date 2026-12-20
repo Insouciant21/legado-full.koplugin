@@ -28,6 +28,8 @@ import {
   M3DropdownMenu,
   M3EmptyState,
   M3IconButton,
+  M3List,
+  M3ListItem,
   M3Select,
   M3Spinner,
   M3Tag,
@@ -773,43 +775,43 @@ export default function ExplorePage({
                 暂无支持发现的书源
               </div>
             ) : (
-              <mdui-list>
+              <M3List>
                 {filteredSources.map(source => {
                   const isCurrent = activeSourceId === source.id
                   const typeTag = sourceTypeLabel(source.bookSourceType)
                   return (
-                    <mdui-list-item
+                    <M3ListItem
                       key={source.id}
                       rounded
-                      active={isCurrent || undefined}
-                      headline={source.name}
-                      headline-line={1}
+                      clickable
+                      active={isCurrent}
                       description={source.group || source.url}
-                      description-line={1}
                       onClick={() => handleSelectSource(source)}
+                      endIcon={
+                        <span
+                          className="m3-row"
+                          style={{ gap: 4, alignItems: 'center' }}
+                          onClick={e => e.stopPropagation()}
+                        >
+                          {typeTag && <M3Tag tone="neutral" size="xs">{typeTag}</M3Tag>}
+                          {source.hasLogin && <M3Tag tone="primary" size="xs">登录</M3Tag>}
+                          <M3DropdownMenu
+                            placement="bottom-end"
+                            trigger={
+                              <M3IconButton size="sm" title="书源操作">
+                                <Icon name="more" size={16} />
+                              </M3IconButton>
+                            }
+                            items={buildSourceMenuItems(source)}
+                          />
+                        </span>
+                      }
                     >
-                      <span
-                        slot="end-icon"
-                        className="m3-row"
-                        style={{ gap: 4, alignItems: 'center' }}
-                        onClick={e => e.stopPropagation()}
-                      >
-                        {typeTag && <M3Tag tone="neutral" size="xs">{typeTag}</M3Tag>}
-                        {source.hasLogin && <M3Tag tone="primary" size="xs">登录</M3Tag>}
-                        <M3DropdownMenu
-                          placement="bottom-end"
-                          trigger={
-                            <M3IconButton size="sm" title="书源操作">
-                              <Icon name="more" size={16} />
-                            </M3IconButton>
-                          }
-                          items={buildSourceMenuItems(source)}
-                        />
-                      </span>
-                    </mdui-list-item>
+                      <span className="m3-truncate" style={{ display: 'block' }}>{source.name}</span>
+                    </M3ListItem>
                   )
                 })}
-              </mdui-list>
+              </M3List>
             )}
           </div>
         </div>

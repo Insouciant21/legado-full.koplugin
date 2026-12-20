@@ -15,6 +15,8 @@ import {
   M3Drawer,
   M3DropdownMenu,
   M3IconButton,
+  M3List,
+  M3ListItem,
   M3Progress,
   M3Spinner,
   M3Tag,
@@ -232,7 +234,7 @@ export function TextReaderScreen({ openBook, startIndex, onClose, onBookChange, 
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key !== 'Escape' || loginOpen || tocOpen || event.defaultPrevented) return
-      if (event.target instanceof Element && event.target.closest('mdui-dialog, [role="dialog"]')) return
+      if (event.target instanceof Element && event.target.closest('m-dialog, dialog, [role="dialog"]')) return
       closeReader()
     }
     window.addEventListener('keydown', handleKeyDown, true)
@@ -362,27 +364,23 @@ export function TextReaderScreen({ openBook, startIndex, onClose, onBookChange, 
             </M3IconButton>
           </div>
           <div style={{ flex: 1, overflowY: 'auto' }}>
-            <mdui-list>
+            <M3List>
               {openBook.chapters.map((item, itemIndex) => (
-                <mdui-list-item
+                <M3ListItem
                   key={`${item.index}:${item.url}`}
                   rounded
-                  active={itemIndex === index || undefined}
-                  headline={item.title}
-                  headline-line={1}
+                  clickable
+                  active={itemIndex === index}
                   onClick={() => {
                     selectChapter(itemIndex)
                     setTocOpen(false)
                   }}
+                  endIcon={item.isVolume ? <M3Tag tone="neutral" variant="outlined" size="xs">卷</M3Tag> : undefined}
                 >
-                  {item.isVolume && (
-                    <span slot="end-icon">
-                      <M3Tag tone="neutral" variant="outlined" size="xs">卷</M3Tag>
-                    </span>
-                  )}
-                </mdui-list-item>
+                  <span className="m3-truncate" style={{ display: 'block' }}>{item.title}</span>
+                </M3ListItem>
               ))}
-            </mdui-list>
+            </M3List>
           </div>
         </div>
       </M3Drawer>
