@@ -1552,6 +1552,7 @@ export function M3Card({
       paddingBlock,
       borderColor,
       backgroundColor,
+      color,
       ...rest
     } = style
     hostStyle = { ...rest }
@@ -1565,6 +1566,7 @@ export function M3Card({
     if (paddingBlock !== undefined) hostStyle['--legado-card-padding-block'] = normalizeCssLength(paddingBlock)
     if (borderColor !== undefined) hostStyle['--legado-card-border-color'] = borderColor
     if (backgroundColor !== undefined) hostStyle['--legado-card-bg'] = backgroundColor
+    if (color !== undefined) hostStyle['--legado-card-color'] = color
   }
 
   return (

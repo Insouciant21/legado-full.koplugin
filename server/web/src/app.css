@@ -2112,7 +2112,13 @@ mark.legado-highlight {
   overflow: hidden;
   max-height: min(88dvh, 840px);
 }
-.m3-dialog::part(header),
+.m3-dialog::part(header) {
+  flex-shrink: 0;
+  max-height: 35dvh;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
 .m3-dialog::part(footer) {
   flex-shrink: 0;
 }
@@ -2144,6 +2150,7 @@ mark.legado-highlight {
   min-height: 0;
   overflow-x: hidden;
   overflow-y: auto;
+  overscroll-behavior: contain;
   scrollbar-width: thin;
   padding-top: 4px;
 }
@@ -2175,6 +2182,9 @@ mark.legado-highlight {
 }
 .m3-card[style*="--legado-card-bg"]::part(card) {
   background-color: var(--legado-card-bg);
+}
+.m3-card[style*="--legado-card-color"]::part(card) {
+  color: var(--legado-card-color);
 }
 .legado-book-card::part(card) {
   height: 100%;
