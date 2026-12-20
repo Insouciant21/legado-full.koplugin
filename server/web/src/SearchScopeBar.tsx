@@ -1,7 +1,7 @@
 import { useTranslation } from 'react-i18next'
 import { SourceGroupSummary, SourceSummary, UNGROUPED_SOURCE_GROUP } from './api'
 import { Icon } from './icons'
-import { M3Chip, M3Select } from './ui/m3'
+import { M3ChipSet, M3Select, type M3ChipSetItem } from './ui/m3'
 
 export function removeGroupSourceOverrides(selectedSourceIds: string[], groupMemberIds: string[]) {
   const members = new Set(groupMemberIds)
@@ -40,7 +40,6 @@ export function SearchScopeBar({
   const effectiveSourceIds = selectedSourceIds ?? (selectedSourceId ? [selectedSourceId] : [])
   const groupSet = new Set(effectiveGroups)
   const allSelected = effectiveGroups.length === 0 && effectiveSourceIds.length === 0
-  const hasCustomScope = effectiveGroups.length > 0 || effectiveSourceIds.length > 0
   const pickerLabel = effectiveGroups.length > 0 && effectiveSourceIds.length > 0
     ? t('search.scopeMixed', '{{groups}} 分组 + {{sources}} 源', { groups: effectiveGroups.length, sources: effectiveSourceIds.length })
     : effectiveGroups.length > 0
@@ -51,46 +50,47 @@ export function SearchScopeBar({
 
   const toggleGroup = onToggleGroup ?? onSelectGroup ?? (() => undefined)
 
+  const chipItems: M3ChipSetItem[] = [
+    ...(onOpenPicker
+      ? [{
+          key: '__picker__',
+          label: pickerLabel,
+          variant: 'assist' as const,
+          icon: <Icon name="sliders" size={14} />,
+          onClick: onOpenPicker,
+          title: t('search.scopePickerAria', '打开搜索范围选择器'),
+        }]
+      : []),
+    {
+      key: '__all__',
+      label: t('search.scopeAll'),
+      variant: 'filter',
+      selected: allSelected,
+      onClick: onSelectAll,
+    },
+    ...groups.map(group => ({
+      key: `group:${group.name}`,
+      label: `${group.name} (${group.enabledCount})`,
+      variant: 'filter' as const,
+      selected: groupSet.has(group.name),
+      onClick: () => toggleGroup(group.name),
+    })),
+    {
+      key: '__ungrouped__',
+      label: t('search.scopeUngrouped'),
+      variant: 'filter',
+      selected: groupSet.has(UNGROUPED_SOURCE_GROUP),
+      onClick: () => toggleGroup(UNGROUPED_SOURCE_GROUP),
+    },
+  ]
+
   return (
     <div className="m3-row-wrap" role="group" aria-label={t('search.scopeLabel')}>
-      {onOpenPicker && (
-        <M3Chip
-          variant="assist"
-          selected={hasCustomScope}
-          icon={<Icon name="sliders" size={14} />}
-          onClick={onOpenPicker}
-          title={t('search.scopePickerAria', '打开搜索范围选择器')}
-        >
-          {pickerLabel}
-        </M3Chip>
-      )}
-      <M3Chip
-        variant="filter"
-        selected={allSelected}
-        onClick={onSelectAll}
-      >
-        {t('search.scopeAll')}
-      </M3Chip>
-      {groups.map(group => {
-        const selected = groupSet.has(group.name)
-        return (
-          <M3Chip
-            key={group.name}
-            variant="filter"
-            selected={selected}
-            onClick={() => toggleGroup(group.name)}
-          >
-            {group.name} ({group.enabledCount})
-          </M3Chip>
-        )
-      })}
-      <M3Chip
-        variant="filter"
-        selected={groupSet.has(UNGROUPED_SOURCE_GROUP)}
-        onClick={() => toggleGroup(UNGROUPED_SOURCE_GROUP)}
-      >
-        {t('search.scopeUngrouped')}
-      </M3Chip>
+      <M3ChipSet
+        selection="multiple"
+        aria-label={t('search.scopeLabel')}
+        items={chipItems}
+      />
       {!onOpenPicker && sources && onSelectSource ? (
         <M3Select
           aria-label={t('search.singleSourceAria')}

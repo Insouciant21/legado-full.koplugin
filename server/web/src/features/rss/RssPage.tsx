@@ -15,7 +15,7 @@ import {
   M3Alert,
   M3Button,
   M3Card,
-  M3Chip,
+  M3ChipSet,
   M3EmptyState,
   M3IconButton,
   M3Select,
@@ -551,18 +551,18 @@ export default function RssPage({ onManageRssSources }: Props) {
 
                   {/* 分类标签栏 */}
                   {!sortsResp?.singleUrl && (sortsResp?.sorts.length ?? 0) > 1 && (
-                    <div className="m3-row-wrap m3-gap-1-5">
-                      {sortsResp?.sorts.map(sort => (
-                        <M3Chip
-                          key={`${sort.name}::${sort.url}`}
-                          variant="filter"
-                          selected={activeSort?.name === sort.name && activeSort?.url === sort.url}
-                          onClick={() => handleSelectSort(sort)}
-                        >
-                          {sort.name}
-                        </M3Chip>
-                      ))}
-                    </div>
+                    <M3ChipSet
+                      selection="single"
+                      selectionRequired
+                      aria-label="订阅源分类"
+                      items={(sortsResp?.sorts ?? []).map(sort => ({
+                        key: `${sort.name}::${sort.url}`,
+                        label: sort.name,
+                        variant: 'filter' as const,
+                        selected: activeSort?.name === sort.name && activeSort?.url === sort.url,
+                        onClick: () => handleSelectSort(sort),
+                      }))}
+                    />
                   )}
 
                   {/* 源内搜索 */}

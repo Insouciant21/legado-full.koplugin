@@ -30,7 +30,7 @@ import {
   M3Button,
   M3Card,
   M3Checkbox,
-  M3Chip,
+  M3ChipSet,
   M3EmptyState,
   M3FloatingToolbar,
   M3IconButton,
@@ -863,38 +863,62 @@ export default function ShelfPage({ onOpenBook, onOpenTasks, onShelfItemsChange,
       {/* Group Chips + Search/Sort/View Controls */}
       <div className="m3-stack m3-gap-4">
         <div className="m3-between m3-gap-2">
-          <div className="m3-scroll-row m3-flex-1">
-            <M3Chip variant="filter" selected={selectedGroup === 'all'} onClick={() => setSelectedGroup('all')}>
-              全部 ({groupCounts.all})
-            </M3Chip>
-            <M3Chip variant="filter" selected={selectedGroup === '__ungrouped__'} onClick={() => setSelectedGroup('__ungrouped__')}>
-              未分组 ({groupCounts.ungrouped})
-            </M3Chip>
-            {groups.map(g => (
-              <M3Chip key={g.id} variant="filter" selected={selectedGroup === g.name} onClick={() => setSelectedGroup(g.name)}>
-                {g.name} ({g.bookCount})
-              </M3Chip>
-            ))}
-          </div>
+          <M3ChipSet
+            selection="single"
+            selectionRequired
+            scrollable
+            aria-label="书架分组筛选"
+            className="m3-flex-1"
+            items={[
+              {
+                key: 'all',
+                label: `全部 (${groupCounts.all})`,
+                variant: 'filter',
+                selected: selectedGroup === 'all',
+                onClick: () => setSelectedGroup('all'),
+              },
+              {
+                key: '__ungrouped__',
+                label: `未分组 (${groupCounts.ungrouped})`,
+                variant: 'filter',
+                selected: selectedGroup === '__ungrouped__',
+                onClick: () => setSelectedGroup('__ungrouped__'),
+              },
+              ...groups.map(g => ({
+                key: String(g.id),
+                label: `${g.name} (${g.bookCount})`,
+                variant: 'filter' as const,
+                selected: selectedGroup === g.name,
+                onClick: () => setSelectedGroup(g.name),
+              })),
+            ]}
+          />
           <M3IconButton size="sm" onClick={() => setManagingGroups(true)} title="管理分组" aria-label="管理分组">
             <Icon name="settings" size={17} />
           </M3IconButton>
         </div>
 
         <div className="m3-shelf-filter-bar">
-          <div className="m3-scroll-row" style={{ flex: '1 1 auto' }}>
-            {([
+          <M3ChipSet
+            selection="single"
+            selectionRequired
+            scrollable
+            aria-label="阅读状态筛选"
+            style={{ flex: '1 1 auto' }}
+            items={([
               ['all', '全部'],
               ['reading', '在读'],
               ['unread', '未读'],
               ['finished', '已读'],
               ...(statusCounts.attention > 0 || statusFilter === 'attention' ? [['attention', '需处理'] as const] : []),
-            ] as ReadonlyArray<readonly ['all' | 'unread' | 'reading' | 'finished' | 'attention', string]>).map(([key, label]) => (
-              <M3Chip key={key} variant="filter" selected={statusFilter === key} onClick={() => setStatusFilter(key)}>
-                {label} {statusCounts[key]}
-              </M3Chip>
-            ))}
-          </div>
+            ] as ReadonlyArray<readonly ['all' | 'unread' | 'reading' | 'finished' | 'attention', string]>).map(([key, label]) => ({
+              key,
+              label: `${label} ${statusCounts[key]}`,
+              variant: 'filter' as const,
+              selected: statusFilter === key,
+              onClick: () => setStatusFilter(key),
+            }))}
+          />
 
           <div className="m3-shelf-controls">
             <M3TextField
