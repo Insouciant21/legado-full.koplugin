@@ -40,7 +40,6 @@ export function SearchScopeBar({
   const effectiveSourceIds = selectedSourceIds ?? (selectedSourceId ? [selectedSourceId] : [])
   const groupSet = new Set(effectiveGroups)
   const allSelected = effectiveGroups.length === 0 && effectiveSourceIds.length === 0
-  const hasCustomScope = effectiveGroups.length > 0 || effectiveSourceIds.length > 0
   const pickerLabel = effectiveGroups.length > 0 && effectiveSourceIds.length > 0
     ? t('search.scopeMixed', '{{groups}} 分组 + {{sources}} 源', { groups: effectiveGroups.length, sources: effectiveSourceIds.length })
     : effectiveGroups.length > 0
@@ -57,7 +56,6 @@ export function SearchScopeBar({
           key: '__picker__',
           label: pickerLabel,
           variant: 'assist' as const,
-          elevated: hasCustomScope,
           icon: <Icon name="sliders" size={14} />,
           onClick: onOpenPicker,
           title: t('search.scopePickerAria', '打开搜索范围选择器'),

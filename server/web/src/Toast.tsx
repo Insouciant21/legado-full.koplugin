@@ -94,6 +94,84 @@ function clearAdvanceTimer(): void {
   }
 }
 
+function deepActiveElement(root: Document | ShadowRoot = document): HTMLElement | null {
+  let active = root.activeElement
+  while (active && active instanceof HTMLElement && active.shadowRoot?.activeElement) {
+    active = active.shadowRoot.activeElement
+  }
+  return active instanceof HTMLElement ? active : null
+}
+
+function isComposedDescendant(node: Node | null, ancestor: Node | null): boolean {
+  let cur: Node | null = node
+  while (cur) {
+    if (cur === ancestor) return true
+    if (cur instanceof ShadowRoot) {
+      cur = cur.host
+    } else if (cur instanceof Element && cur.assignedSlot) {
+      cur = cur.assignedSlot
+    } else {
+      cur = cur.parentNode
+    }
+  }
+  return false
+}
+
+function blurDeepActiveInside(ancestor: Node | null): void {
+  if (!ancestor || typeof document === 'undefined') return
+  const active = deepActiveElement(document)
+  if (!active || !isComposedDescendant(active, ancestor)) return
+  const el = activeHost?.component?.element
+  let sawFocusOut = false
+  const markFocusOut = () => {
+    sawFocusOut = true
+  }
+  el?.addEventListener('focusout', markFocusOut)
+  try {
+    active.blur()
+  } finally {
+    el?.removeEventListener('focusout', markFocusOut)
+  }
+  // Guarantee `withDismissTimer` releases `focused = true` even if a browser
+  // (e.g. Firefox during dialog teardown) suppresses synchronous `focusout`.
+  if (el && !sawFocusOut) {
+    el.dispatchEvent(new FocusEvent('focusout', { bubbles: false, relatedTarget: null }))
+  }
+}
+
+let modalOpenSeq = 0
+const modalOpenOrder = new WeakMap<HTMLDialogElement, number>()
+
+function findModalDialogInHost(host: Node | null | undefined): HTMLDialogElement | null {
+  if (!host) return null
+  if (host instanceof HTMLDialogElement && host.open) {
+    try {
+      return host.matches(':modal') ? host : null
+    } catch {
+      return host
+    }
+  }
+  if (host instanceof Element && host.shadowRoot) {
+    const d = host.shadowRoot.querySelector('dialog[open]')
+    if (d instanceof HTMLDialogElement) {
+      try {
+        return d.matches(':modal') ? d : null
+      } catch {
+        return d
+      }
+    }
+  }
+  return null
+}
+
+export function registerToastModalHost(host?: Node | null): void {
+  if (typeof document === 'undefined') return
+  const dlg = findModalDialogInHost(host)
+  if (dlg) {
+    modalOpenOrder.set(dlg, ++modalOpenSeq)
+  }
+}
+
 function findTopmostModalDialog(excludingHost?: Node | null): HTMLDialogElement | null {
   if (typeof document === 'undefined') return null
   const candidates: HTMLDialogElement[] = []
@@ -101,6 +179,7 @@ function findTopmostModalDialog(excludingHost?: Node | null): HTMLDialogElement 
     const dialogs = root.querySelectorAll('dialog[open]')
     for (const d of dialogs) {
       if (d instanceof HTMLDialogElement) {
+        if (excludingHost && d === excludingHost) continue
         try {
           if (d.matches(':modal')) candidates.push(d)
         } catch {
@@ -116,7 +195,26 @@ function findTopmostModalDialog(excludingHost?: Node | null): HTMLDialogElement 
   }
   visit(document)
   if (candidates.length === 0) return null
-  return candidates[candidates.length - 1]
+  for (const d of candidates) {
+    if (!modalOpenOrder.has(d)) {
+      modalOpenOrder.set(d, ++modalOpenSeq)
+    }
+  }
+  const active = deepActiveElement(document)
+  let best = candidates[0]
+  let bestOrder = modalOpenOrder.get(best) ?? 0
+  let bestHasFocus = active ? isComposedDescendant(active, best) : false
+  for (let i = 1; i < candidates.length; i++) {
+    const cand = candidates[i]
+    const order = modalOpenOrder.get(cand) ?? 0
+    const hasFocus = active ? isComposedDescendant(active, cand) : false
+    if (order > bestOrder || (order === bestOrder && (hasFocus || !bestHasFocus))) {
+      best = cand
+      bestOrder = order
+      bestHasFocus = hasFocus
+    }
+  }
+  return best
 }
 
 function unbindModalDialog(): void {
@@ -168,12 +266,19 @@ function mountPortalInActiveLayer(excludingHost?: Node | null): HTMLDivElement {
   // `disconnectedCallback` teardown (define.js guards teardown with `isConnected`
   // inside a microtask), keeping timer state and styles intact across modal swaps.
   if (container.parentNode !== targetParent) {
+    // Release focus inside the snackbar before moving it across layers so
+    // Firefox fires `focusout` and never leaves `withDismissTimer` paused.
+    blurDeepActiveInside(container)
     targetParent.appendChild(container)
   }
   if (boundModalDialog !== modal) {
+    if (boundModalDialog && !boundModalDialog.open) {
+      modalOpenOrder.delete(boundModalDialog)
+    }
     unbindModalDialog()
     if (modal) {
       const handleClose = () => {
+        modalOpenOrder.delete(modal)
         syncToastModalHost()
       }
       boundModalDialog = modal
@@ -288,7 +393,11 @@ export const toast = {
 
 const useIsomorphicLayoutEffect = typeof window !== 'undefined' ? useLayoutEffect : useEffect
 
-function applyToneAndGuards(host: MaterialSnackbarElement, type: ToastType): () => void {
+function applyToneAndGuards(
+  host: MaterialSnackbarElement,
+  type: ToastType,
+  focusStateRef: { hadFocus: boolean; lastOutsideFocus: HTMLElement | null; returnTarget: HTMLElement | null },
+): () => void {
   const shadow = host.shadowRoot
   const sheet = getOverrideSheet()
   if (shadow && sheet && !shadow.adoptedStyleSheets.includes(sheet)) {
@@ -334,23 +443,97 @@ function applyToneAndGuards(host: MaterialSnackbarElement, type: ToastType): () 
   for (const name of events) {
     el.addEventListener(name, stop)
   }
+
+  // Prevent browser's native Escape close-watcher from cancelling an enclosing
+  // `:modal` `<dialog>` or `<m-side-sheet>` when Escape is pressed inside the
+  // snackbar itself (upstream `api.js` only calls `stopPropagation()`).
+  const onKeyDownCapture = (event: KeyboardEvent) => {
+    if (event.key === 'Escape' && host.component?.isOpen?.()) {
+      event.preventDefault()
+    }
+  }
+  el.addEventListener('keydown', onKeyDownCapture, true)
+
+  // Track the exact deepest focused control outside the snackbar (avoiding
+  // Shadow DOM `relatedTarget` retargeting) so keyboard dismissal after
+  // cross-modal migration restores focus when upstream's initial
+  // `previouslyFocused` element was already unmounted with an older modal.
+  const initialOutside = deepActiveElement(document)
+  if (
+    initialOutside
+    && initialOutside !== document.body
+    && initialOutside !== document.documentElement
+    && !isComposedDescendant(initialOutside, host)
+  ) {
+    focusStateRef.lastOutsideFocus = initialOutside
+  }
+  const onDocFocusIn = () => {
+    const active = deepActiveElement(document)
+    if (
+      active
+      && active !== document.body
+      && active !== document.documentElement
+      && !isComposedDescendant(active, host)
+    ) {
+      focusStateRef.lastOutsideFocus = active
+    }
+  }
+  document.addEventListener('focusin', onDocFocusIn, true)
+
+  const onFocusIn = (event: FocusEvent) => {
+    focusStateRef.hadFocus = true
+    if (focusStateRef.lastOutsideFocus && focusStateRef.lastOutsideFocus.isConnected) {
+      focusStateRef.returnTarget = focusStateRef.lastOutsideFocus
+      return
+    }
+    const related = event.relatedTarget
+    if (
+      related instanceof HTMLElement
+      && related.isConnected
+      && !isComposedDescendant(related, host)
+    ) {
+      focusStateRef.returnTarget = related
+    }
+  }
+  const onFocusOut = (event: FocusEvent) => {
+    const next = event.relatedTarget
+    if (next instanceof Node && !isComposedDescendant(next, host)) {
+      focusStateRef.hadFocus = false
+      focusStateRef.returnTarget = null
+    }
+  }
+  el.addEventListener('focusin', onFocusIn)
+  el.addEventListener('focusout', onFocusOut)
+
   return () => {
     for (const name of events) {
       el.removeEventListener(name, stop)
     }
+    el.removeEventListener('keydown', onKeyDownCapture, true)
+    document.removeEventListener('focusin', onDocFocusIn, true)
+    el.removeEventListener('focusin', onFocusIn)
+    el.removeEventListener('focusout', onFocusOut)
+    focusStateRef.hadFocus = false
+    focusStateRef.lastOutsideFocus = null
+    focusStateRef.returnTarget = null
   }
 }
 
 export function ToastContainer() {
   const active = useSyncExternalStore(subscribe, getSnapshot, getServerSnapshot)
   const hostRef = useRef<MaterialSnackbarElement | null>(null)
+  const focusStateRef = useRef<{ hadFocus: boolean; lastOutsideFocus: HTMLElement | null; returnTarget: HTMLElement | null }>({
+    hadFocus: false,
+    lastOutsideFocus: null,
+    returnTarget: null,
+  })
 
   useIsomorphicLayoutEffect(() => {
     const host = hostRef.current
     if (!active || !host) return
     activeHost = host
     mountPortalInActiveLayer()
-    const cleanupGuards = applyToneAndGuards(host, active.type)
+    const cleanupGuards = applyToneAndGuards(host, active.type, focusStateRef.current)
     if (typeof host.show === 'function' && !host.component?.isOpen?.()) {
       host.show()
     }
@@ -385,6 +568,21 @@ export function ToastContainer() {
       onClose={event => {
         event.stopPropagation()
         if (event.target !== event.currentTarget) return
+        const { hadFocus, returnTarget } = focusStateRef.current
+        focusStateRef.current.hadFocus = false
+        focusStateRef.current.returnTarget = null
+        if (hadFocus && returnTarget && returnTarget.isConnected) {
+          const currentActive = deepActiveElement(document)
+          const lostFocus = !currentActive
+            || currentActive === document.body
+            || currentActive === document.documentElement
+            || isComposedDescendant(currentActive, hostRef.current)
+          const topmostModal = findTopmostModalDialog()
+          const targetInActiveLayer = !topmostModal || isComposedDescendant(returnTarget, topmostModal)
+          if (lostFocus && targetInActiveLayer) {
+            returnTarget.focus()
+          }
+        }
         scheduleAfterClose(active.id)
       }}
     />,

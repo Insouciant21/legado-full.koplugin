@@ -42,7 +42,7 @@ import {
   Toolbar,
 } from 'material/react'
 import { Icon } from '../icons'
-import { syncToastModalHost } from '../Toast'
+import { registerToastModalHost, syncToastModalHost } from '../Toast'
 import { renderIconHtml } from './iconHtml'
 
 export type M3ButtonVariant = 'filled' | 'tonal' | 'outlined' | 'text' | 'elevated'
@@ -1273,6 +1273,7 @@ export function M3Dialog({
     }
     openDialogTokens.add(token)
     scheduleDialogBodyScrollLockReconcile()
+    registerToastModalHost(host)
     syncToastModalHost()
     return () => {
       // Evacuate any active snackbar portal before React detaches `<m-dialog>`
@@ -1334,6 +1335,7 @@ export function M3Dialog({
           openDialogTokens.add(dialogTokenRef.current)
           scheduleDialogBodyScrollLockReconcile()
         }
+        registerToastModalHost(dialogHostRef.current)
         syncToastModalHost()
       }}
       onClose={event => {
@@ -1401,8 +1403,9 @@ export function M3Drawer({
 
   useIsomorphicLayoutEffect(() => {
     if (!open) return undefined
-    syncToastModalHost()
     const host = sideSheetRef.current
+    registerToastModalHost(host)
+    syncToastModalHost()
     return () => {
       syncToastModalHost(host)
     }
@@ -1652,13 +1655,21 @@ export function M3ChipSet({
     const count = seenKeys.get(base) ?? 0
     seenKeys.set(base, count + 1)
     const internalValue = count === 0 ? base : `${base}~${count}`
+    const requestedVariant = item.deletable ? 'input' as const : (item.variant ?? 'filter')
+    const effectiveSelectable = item.deletable
+      ? (item.selectable ?? false)
+      : (item.selectable ?? (requestedVariant === 'filter'))
+    // Native `filter` chips always toggle selection and emit `change`. Map
+    // non-selectable filter chips to `assist` so they act as a single-fire action
+    // without retaining a selected state or double-invoking `onClick`.
+    const effectiveVariant = requestedVariant === 'filter' && !effectiveSelectable
+      ? 'assist' as const
+      : requestedVariant
     return {
       ...item,
       internalValue,
-      effectiveVariant: item.deletable ? 'input' as const : (item.variant ?? 'filter'),
-      effectiveSelectable: item.deletable
-        ? (item.selectable ?? false)
-        : (item.selectable ?? ((item.variant ?? 'filter') === 'filter')),
+      effectiveVariant,
+      effectiveSelectable,
     }
   })
 
@@ -1732,7 +1743,7 @@ export function M3ChipSet({
           }
           if (changedKey) {
             const target = currentItems.find(item => item.internalValue === changedKey)
-            if (target && !target.disabled) target.onClick?.()
+            if (target && !target.disabled && target.effectiveSelectable) target.onClick?.()
           }
         } else {
           const nextKey = Array.isArray(raw) ? (raw[0] ?? null) : raw
@@ -1740,7 +1751,7 @@ export function M3ChipSet({
           const targetKey = nextKey ?? prevKey
           if (targetKey) {
             const target = currentItems.find(item => item.internalValue === targetKey)
-            if (target && !target.disabled) target.onClick?.()
+            if (target && !target.disabled && target.effectiveSelectable) target.onClick?.()
           }
         }
       }}
@@ -1772,7 +1783,6 @@ export function M3ChipSet({
           removeLabel={item.effectiveVariant === 'input' ? '删除' : undefined}
           icon={renderIconHtml(item.icon)}
           trailingIcon={renderIconHtml(item.endIcon)}
-          selected={Boolean(item.effectiveSelectable && item.selected)}
           elevated={item.elevated || undefined}
           disabled={item.disabled || undefined}
           title={item.title}
@@ -1783,6 +1793,7 @@ export function M3ChipSet({
 }
 
 export interface M3ChipProps {
+  value?: string
   variant?: 'assist' | 'filter' | 'input' | 'suggestion'
   selected?: boolean
   selectable?: boolean
@@ -1800,6 +1811,7 @@ export interface M3ChipProps {
 }
 
 export function M3Chip({
+  value,
   variant = 'filter',
   selected = false,
   selectable,
@@ -1815,6 +1827,7 @@ export function M3Chip({
   title,
   children,
 }: M3ChipProps) {
+  const itemKey = value ?? (flattenChipLabel(children) || 'item')
   return (
     <M3ChipSet
       selection="single"
@@ -1822,7 +1835,7 @@ export function M3Chip({
       style={style}
       items={[
         {
-          key: 'item',
+          key: itemKey,
           label: children,
           variant,
           selected,
