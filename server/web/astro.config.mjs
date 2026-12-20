@@ -146,6 +146,46 @@ export default defineConfig({
         '@material-typography-css': resolve(materialStylesDir, 'typography.css'),
       },
     },
+    build: {
+      rolldownOptions: {
+        output: {
+          codeSplitting: {
+            groups: [
+              {
+                name: 'material-css',
+                test: /node_modules\/material\/dist\/elements\/css\//,
+                priority: 30,
+              },
+              {
+                name: 'material-overlays',
+                test: /node_modules\/material\/dist\/(?:components|elements)\/(?:dialog|side-sheet|menu|sheet|popover)/,
+                priority: 25,
+              },
+              {
+                name: 'material-inputs',
+                test: /node_modules\/material\/dist\/(?:components|elements)\/(?:text-field|select|slider|switch|checkbox|search)/,
+                priority: 25,
+              },
+              {
+                name: 'material-nav',
+                test: /node_modules\/material\/dist\/(?:components|elements)\/(?:navigation-rail|navigation-bar|app-bar|tabs|list)/,
+                priority: 25,
+              },
+              {
+                name: 'material-actions',
+                test: /node_modules\/material\/dist\/(?:components|elements)\/(?:button|button-group|icon-button|fab|extended-fab|split-button|toolbar|chips|card|progress|loading-indicator|divider)/,
+                priority: 25,
+              },
+              {
+                name: 'material-core',
+                test: /node_modules\/material\/dist\//,
+                priority: 15,
+              },
+            ],
+          },
+        },
+      },
+    },
     ssr: {
       noExternal: ['material'],
     },

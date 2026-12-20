@@ -250,10 +250,10 @@ export function BookInfoEditModal({
         </>
       }
     >
-      <form onSubmit={handleSave} className="m3-stack" style={{ gap: 16 }}>
+      <form onSubmit={handleSave} className="m3-stack m3-gap-4">
         {/* Online Search Completion */}
-        <div className="m3-surface-box m3-stack" style={{ gap: 10 }}>
-          <div className="m3-between" style={{ flexWrap: 'wrap' }}>
+        <div className="m3-surface-box m3-stack m3-gap-2-5">
+          <div className="m3-between m3-wrap">
             <M3Button
               size="xs"
               variant={searchOpen ? 'tonal' : 'outlined'}
@@ -268,7 +268,7 @@ export function BookInfoEditModal({
               {searchOpen ? t('shelf.collapseMetaSearch', '收起联网补全') : t('shelf.expandMetaSearch', '联网补全封面与作者')}
             </M3Button>
             {searchOpen && searching && (
-              <div className="m3-row" style={{ gap: 6 }}>
+              <div className="m3-row m3-gap-1-5">
                 <M3Spinner size={14} />
                 <span className="m3-body-xs m3-muted">{t('shelf.searchingSources', '检索中…')}</span>
               </div>
@@ -276,7 +276,7 @@ export function BookInfoEditModal({
           </div>
 
           {searchOpen && (
-            <div className="m3-stack" style={{ gap: 10 }}>
+            <div className="m3-stack m3-gap-2-5">
               <div className="m3-row">
                 <M3TextField
                   style={{ flex: 1 }}
@@ -303,7 +303,7 @@ export function BookInfoEditModal({
               </div>
 
               {searchProgress && (
-                <div className="m3-stack" style={{ gap: 6 }}>
+                <div className="m3-stack m3-gap-1-5">
                   <div className="m3-between">
                     <span className="m3-body-xs m3-muted">
                       {searchProgress.completedSources}/{searchProgress.totalSources} 书源
@@ -337,9 +337,9 @@ export function BookInfoEditModal({
                           <div style={{ width: 38 }} className="legado-cover-frame">
                             <BookCover coverUrl={candCover ?? undefined} name={cand.name} />
                           </div>
-                          <div className="m3-stack" style={{ flex: 1, gap: 2 }}>
-                            <div className="m3-row" style={{ gap: 6 }}>
-                              <span className="m3-body-xs m3-truncate" style={{ fontWeight: 600 }}>{cand.name}</span>
+                          <div className="m3-stack m3-flex-1 m3-gap-0-5">
+                            <div className="m3-row m3-gap-1-5">
+                              <span className="m3-body-xs m3-truncate m3-strong">{cand.name}</span>
                               <M3Tag tone="neutral" size="xs">{cand.sourceId}</M3Tag>
                             </div>
                             <span className="m3-body-xs m3-muted m3-truncate">
@@ -436,11 +436,11 @@ export function BookInfoEditModal({
             />
 
             {candidateCovers.length > 0 && (
-              <div className="m3-stack" style={{ gap: 6 }}>
-                <span className="m3-body-xs m3-muted" style={{ fontWeight: 600 }}>
+              <div className="m3-stack m3-gap-1-5">
+                <span className="m3-body-xs m3-muted m3-strong">
                   备选封面 ({candidateCovers.length})
                 </span>
-                <div className="m3-row-wrap" style={{ gap: 8 }}>
+                <div className="m3-row-wrap">
                   {candidateCovers.map(c => {
                     const isSelected = !uploadedCoverKey && coverUrl === c.coverUrl
                     return (
@@ -637,7 +637,7 @@ export function BookManageModal({
               <div style={{ width: 52 }} className="legado-cover-frame">
                 <BookCover coverKey={item.coverKey} coverUrl={item.coverUrl} name={item.name} />
               </div>
-              <div className="m3-stack" style={{ flex: 1, gap: 4 }}>
+              <div className="m3-stack m3-flex-1 m3-gap-1">
                 <span className="m3-title-md m3-truncate">{item.name}</span>
                 <span className="m3-body-xs m3-muted m3-truncate">
                   {item.author || t('common.unknownAuthor', '未知作者')}
@@ -651,7 +651,7 @@ export function BookManageModal({
           </div>
         }
       >
-        <div className="m3-stack" style={{ gap: 10 }}>
+        <div className="m3-stack m3-gap-2-5">
           {item.updateError && (
             <M3Alert tone="error" icon={<Icon name="alert" size={16} />}>
               {t('shelf.lastRefreshFailed', '上次目录刷新失败，已保留原目录')}
@@ -659,9 +659,9 @@ export function BookManageModal({
           )}
 
           <div className="m3-surface-box m3-between">
-            <div className="m3-row" style={{ gap: 10 }}>
+            <div className="m3-row m3-gap-2-5">
               <Icon name="bookmark" size={18} />
-              <span className="m3-body-sm" style={{ fontWeight: 500 }}>{t('shelf.group', '所属分组')}</span>
+              <span className="m3-body-sm m3-medium">{t('shelf.group', '所属分组')}</span>
             </div>
             <M3Select
               aria-label={t('shelf.modifyGroup', '修改所属分组')}
@@ -685,9 +685,9 @@ export function BookManageModal({
           </div>
 
           {!isLocalBook(item) && (isCaching || isQueued) && (
-            <div className="m3-surface-box m3-stack" style={{ gap: 8 }}>
+            <div className="m3-surface-box m3-stack m3-gap-2">
               <div className="m3-between">
-                <div className="m3-stack" style={{ gap: 2 }}>
+                <div className="m3-stack m3-gap-0-5">
                   <span className="m3-title-sm">
                     {isQueued ? t('shelf.cachePending', '缓存排队中') : t('shelf.cachingAll', '离线缓存中')}
                   </span>
@@ -1047,11 +1047,11 @@ export function GroupManageModal({
                   </div>
                 ) : (
                   <div className="m3-between">
-                    <div className="m3-row" style={{ gap: 8 }}>
+                    <div className="m3-row">
                       <span className="m3-title-sm m3-truncate">{group.name}</span>
                       <M3Tag tone="neutral" size="xs">{group.bookCount} 本</M3Tag>
                     </div>
-                    <div className="m3-row" style={{ gap: 2 }}>
+                    <div className="m3-row m3-gap-0-5">
                       <M3IconButton size="sm" disabled={idx === 0 || busy} onClick={() => void handleMove(idx, 'up')} title="上移">
                         <Icon name="arrowUp" size={15} />
                       </M3IconButton>
@@ -1247,14 +1247,14 @@ export function ShelfBookDetailModal({
           </>
         }
       >
-        <div className="m3-stack" style={{ gap: 14 }}>
+        <div className="m3-stack m3-gap-3-5">
           <div className="m3-row" style={{ alignItems: 'flex-start', gap: 14 }}>
             <div style={{ width: 84 }} className="legado-cover-frame">
               <BookCover coverKey={item.coverKey} coverUrl={details?.coverUrl || item.coverUrl} name={name} />
             </div>
-            <div className="m3-stack" style={{ flex: 1, gap: 6 }}>
+            <div className="m3-stack m3-flex-1 m3-gap-1-5">
               <span className="m3-body-sm m3-muted">{author}</span>
-              <div className="m3-row-wrap" style={{ gap: 6 }}>
+              <div className="m3-row-wrap m3-gap-1-5">
                 <M3Tag tone="primary">{kind}</M3Tag>
                 <M3Tag tone={item.isReadFinished ? 'success' : 'neutral'}>{status}</M3Tag>
                 <M3Tag tone="neutral" variant="outlined">
@@ -1270,7 +1270,7 @@ export function ShelfBookDetailModal({
           </div>
 
           {loading && (
-            <div className="m3-row" style={{ gap: 8 }}>
+            <div className="m3-row">
               <M3Spinner size={16} />
               <span className="m3-body-xs m3-muted">{t('shelf.loadingDetails', '正在更新书籍详情…')}</span>
             </div>
@@ -1286,19 +1286,19 @@ export function ShelfBookDetailModal({
           >
             <div className="m3-stat-tile">
               <span className="m3-stat-label">{t('shelf.readingProgressLabel', '阅读进度')}</span>
-              <span className="m3-body-sm" style={{ fontWeight: 600 }}>
+              <span className="m3-body-sm m3-strong">
                 {chapterIndex == null ? t('shelf.notStarted', '尚未开始') : `${chapterIndex} / ${item.catalogChapters || item.totalChapters || '?'}`}
               </span>
             </div>
             <div className="m3-stat-tile">
               <span className="m3-stat-label">{t('shelf.cacheStatus', '离线缓存')}</span>
-              <span className="m3-body-sm" style={{ fontWeight: 600 }}>
+              <span className="m3-body-sm m3-strong">
                 {item.cachedChapters} / {item.totalChapters || item.catalogChapters || '?'}
               </span>
             </div>
             <div className="m3-stat-tile">
               <span className="m3-stat-label">{t('shelf.group', '所属分组')}</span>
-              <span className="m3-body-sm m3-truncate" style={{ fontWeight: 600 }}>
+              <span className="m3-body-sm m3-truncate m3-strong">
                 {item.groupName || t('search.scopeUngrouped', '未分组')}
               </span>
             </div>
@@ -1314,13 +1314,13 @@ export function ShelfBookDetailModal({
             {details?.kind && (
               <div className="m3-stat-tile">
                 <span className="m3-stat-label">{t('shelf.category', '分类')}</span>
-                <span className="m3-body-sm m3-truncate" style={{ fontWeight: 600 }}>{details.kind}</span>
+                <span className="m3-body-sm m3-truncate m3-strong">{details.kind}</span>
               </div>
             )}
             {details?.wordCount && (
               <div className="m3-stat-tile">
                 <span className="m3-stat-label">{t('library.wordCount', '字数')}</span>
-                <span className="m3-body-sm" style={{ fontWeight: 600 }}>{details.wordCount}</span>
+                <span className="m3-body-sm m3-strong">{details.wordCount}</span>
               </div>
             )}
             <div className="m3-stat-tile" style={{ gridColumn: '1 / -1' }}>
@@ -1331,8 +1331,8 @@ export function ShelfBookDetailModal({
             </div>
           </div>
 
-          <div className="m3-surface-box m3-stack" style={{ gap: 6 }}>
-            <span className="m3-body-xs m3-muted" style={{ fontWeight: 600 }}>{t('shelf.bookIntro', '书籍简介')}</span>
+          <div className="m3-surface-box m3-stack m3-gap-1-5">
+            <span className="m3-body-xs m3-muted m3-strong">{t('shelf.bookIntro', '书籍简介')}</span>
             {details?.intro ? (
               <>
                 <div

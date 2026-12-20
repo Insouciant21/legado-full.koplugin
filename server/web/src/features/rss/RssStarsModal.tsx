@@ -145,13 +145,13 @@ export function RssStarsModal({ onClose, onChanged }: Props) {
         size="lg"
         zIndex={2620}
         headline={
-          <div className="m3-between" style={{ flexWrap: 'wrap', gap: 8 }}>
-            <div className="m3-row" style={{ gap: 8 }}>
+          <div className="m3-between m3-wrap m3-gap-2">
+            <div className="m3-row">
               <Icon name="star" size={18} />
               <span>订阅收藏夹</span>
               <M3Tag tone="primary">{stars.length}</M3Tag>
             </div>
-            <div className="m3-row" style={{ gap: 6 }}>
+            <div className="m3-row m3-gap-1-5">
               <M3Button
                 size="xs"
                 variant="outlined"
@@ -184,7 +184,7 @@ export function RssStarsModal({ onClose, onChanged }: Props) {
           </M3Button>
         }
       >
-        <div className="m3-stack" style={{ gap: 12 }}>
+        <div className="m3-stack">
           <M3TextField
             value={query}
             placeholder="搜索收藏标题、来源或分类…"
@@ -193,7 +193,7 @@ export function RssStarsModal({ onClose, onChanged }: Props) {
             icon={<Icon name="search" size={16} />}
           />
 
-          <div className="m3-row-wrap" style={{ gap: 6 }}>
+          <div className="m3-row-wrap m3-gap-1-5">
             <M3Chip variant="filter" selected={activeGroup === ''} onClick={() => setActiveGroup('')}>
               全部分组
             </M3Chip>
@@ -210,7 +210,7 @@ export function RssStarsModal({ onClose, onChanged }: Props) {
           </div>
 
           {activeGroup && (
-            <div className="m3-row" style={{ gap: 8 }}>
+            <div className="m3-row">
               <span className="m3-body-xs m3-muted">当前分组：{activeGroup}</span>
               <M3Button size="xs" variant="text" onClick={() => void handleRenameGroup(activeGroup)}>
                 重命名分组
@@ -229,7 +229,7 @@ export function RssStarsModal({ onClose, onChanged }: Props) {
             <M3EmptyState
               icon={<Icon name="star" size={28} />}
               title={
-                <div className="m3-stack" style={{ gap: 4 }}>
+                <div className="m3-stack m3-gap-1">
                   <span>暂无订阅收藏</span>
                   <span className="m3-body-xs m3-muted">在订阅文章阅读器点击“加入收藏”后，会保存在这里，并支持 Android rssStar.json 备份导出。</span>
                 </div>
@@ -246,7 +246,7 @@ export function RssStarsModal({ onClose, onChanged }: Props) {
                       onClick={() => setReadingStar(star)}
                     >
                       <div className="m3-title-sm" style={{ wordBreak: 'break-word' }}>{star.title}</div>
-                      <div className="m3-row-wrap m3-body-xs m3-muted" style={{ gap: 8 }}>
+                      <div className="m3-row-wrap m3-body-xs m3-muted">
                         <M3Tag tone="neutral">{star.group}</M3Tag>
                         <span>{star.sourceName || star.origin}</span>
                         {star.pubDate && <span>{star.pubDate}</span>}
@@ -302,7 +302,7 @@ export function RssStarsModal({ onClose, onChanged }: Props) {
             </>
           }
         >
-          <div className="m3-stack" style={{ gap: 12 }}>
+          <div className="m3-stack">
             <M3TextField label="标题" value={editTitle} onChange={setEditTitle} />
             <M3TextField label="分组" value={editGroup} onChange={setEditGroup} />
           </div>

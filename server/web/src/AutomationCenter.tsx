@@ -65,9 +65,9 @@ export function AutomationCenter({
   if (!hasActivity) return null
 
   return (
-    <div className="m3-surface-box m3-stack" style={{ gap: 10 }} aria-label="后台任务">
-      <div className="m3-between" style={{ flexWrap: 'wrap', gap: 8 }}>
-        <div className="m3-row-wrap" style={{ gap: 8 }}>
+    <div className="m3-surface-box m3-stack m3-gap-2-5" aria-label="后台任务">
+      <div className="m3-between m3-wrap m3-gap-2">
+        <div className="m3-row-wrap">
           {cacheTasks.length > 0 && (
             <M3Button
               size="xs"

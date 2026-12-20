@@ -207,7 +207,7 @@ export function RssReaderModal({
               {content?.title || titleHint || '订阅正文'}
             </div>
             {(content?.origin || content?.pubDate || content?.sort) && (
-              <div className="m3-row-wrap m3-body-xs m3-muted" style={{ gap: 8 }}>
+              <div className="m3-row-wrap m3-body-xs m3-muted">
                 {content.sort && <M3Tag tone="neutral">{content.sort}</M3Tag>}
                 {content.pubDate && <span>{content.pubDate}</span>}
                 {content.origin && <span className="m3-mono m3-truncate" style={{ maxWidth: 260 }}>{content.origin}</span>}
@@ -234,7 +234,7 @@ export function RssReaderModal({
       }
       actions={
         <div className="m3-between" style={{ width: '100%', flexWrap: 'wrap', gap: 8 }}>
-          <div className="m3-row" style={{ gap: 6 }}>
+          <div className="m3-row m3-gap-1-5">
             {!isStarMode && (
               <>
                 <M3Button size="xs" variant="outlined" tone="neutral" disabled={!hasPrev} onClick={onPrevArticle}>
@@ -246,7 +246,7 @@ export function RssReaderModal({
               </>
             )}
           </div>
-          <div className="m3-row" style={{ gap: 8, flexWrap: 'wrap' }}>
+          <div className="m3-row m3-wrap">
             {safeLink && (
               <M3Button
                 size="xs"
@@ -265,10 +265,10 @@ export function RssReaderModal({
         </div>
       }
     >
-      <div className="m3-stack" style={{ gap: 12 }}>
+      <div className="m3-stack">
         {content && (
           <div className="m3-between" style={{ flexWrap: 'wrap', gap: 8, padding: '8px 10px', borderRadius: 12, background: 'var(--mtrl-sys-color-surface-container-low)' }}>
-            <div className="m3-row" style={{ gap: 8, flexWrap: 'wrap' }}>
+            <div className="m3-row m3-wrap">
               <M3Select
                 value={groupOptions.includes(starGroupChoice) || starGroupChoice === CUSTOM_GROUP_SENTINEL ? starGroupChoice : DEFAULT_STAR_GROUP}
                 onChange={v => void handleUpdateStarGroup(v)}
@@ -280,7 +280,7 @@ export function RssReaderModal({
                 style={{ minWidth: 170 }}
               />
               {starGroupChoice === CUSTOM_GROUP_SENTINEL && (
-                <div className="m3-row" style={{ gap: 6 }}>
+                <div className="m3-row m3-gap-1-5">
                   <M3TextField
                     value={customGroup}
                     placeholder="输入分组名"
@@ -309,14 +309,14 @@ export function RssReaderModal({
 
         {loading ? (
           <div className="m3-empty-state" style={{ minHeight: 260 }}>
-            <div className="m3-row" style={{ gap: 10 }}>
+            <div className="m3-row m3-gap-2-5">
               <M3Spinner size={20} />
               <span className="m3-body-sm m3-muted">正在解析文章内容…</span>
             </div>
           </div>
         ) : error ? (
           <M3Alert tone="error" icon={<Icon name="alert" size={18} />}>
-            <div className="m3-stack" style={{ gap: 8 }}>
+            <div className="m3-stack m3-gap-2">
               <span>{error}</span>
               <div>
                 <M3Button size="xs" variant="tonal" onClick={() => void loadContent(true)}>
@@ -350,7 +350,7 @@ export function RssReaderModal({
             </div>
           ) : content.renderMode === 'external_only' ? (
             <M3Alert tone="info" title="需在外部页面查看" icon={<Icon name="externalLink" size={18} />}>
-              <div className="m3-stack" style={{ gap: 10 }}>
+              <div className="m3-stack m3-gap-2-5">
                 <span className="m3-body-sm">
                   {content.degradedReason || '该订阅条目需要执行网页脚本或仅提供外部原文链接。'}
                 </span>

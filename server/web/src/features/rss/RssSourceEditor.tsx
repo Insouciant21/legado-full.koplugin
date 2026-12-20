@@ -253,9 +253,9 @@ export function RssSourceEditor({
 
   return (
     <M3Card variant="outlined" className="m3-source-editor-card">
-      <div className="m3-stack" style={{ gap: 14 }}>
+      <div className="m3-stack m3-gap-3-5">
         <div className="m3-source-editor-header">
-          <div className="m3-row" style={{ gap: 8, minWidth: 0, flex: 1 }}>
+          <div className="m3-row m3-flex-1">
             {onBack && (
               <M3IconButton size="sm" className="m3-mobile-only" aria-label="返回列表" onClick={onBack}>
                 <Icon name="arrowLeft" size={18} />
@@ -272,8 +272,8 @@ export function RssSourceEditor({
                 <Icon name="panelLeft" size={17} />
               </M3IconButton>
             )}
-            <div className="m3-stack" style={{ gap: 2, minWidth: 0, flex: 1 }}>
-              <div className="m3-row" style={{ gap: 6, flexWrap: 'wrap' }}>
+            <div className="m3-stack m3-flex-1 m3-gap-0-5">
+              <div className="m3-row m3-wrap m3-gap-1-5">
                 <span className="m3-title-md m3-truncate">{title}</span>
                 {dirty && <M3Tag tone="warning">未保存</M3Tag>}
                 {detail && <M3Tag tone={detail.enabled ? 'success' : 'neutral'}>{detail.enabled ? '已启用' : '已禁用'}</M3Tag>}
@@ -285,7 +285,7 @@ export function RssSourceEditor({
             </div>
           </div>
 
-          <div className="m3-row" style={{ gap: 6, flexWrap: 'wrap' }}>
+          <div className="m3-row m3-wrap m3-gap-1-5">
             <M3Button
               size="xs"
               variant="outlined"
@@ -367,7 +367,7 @@ export function RssSourceEditor({
         )}
 
         {tab === 'basic' && parsedObj && (
-          <div className="m3-stack" style={{ gap: 12 }}>
+          <div className="m3-stack">
             <div className="m3-source-field-grid">
               <M3TextField label="订阅源名称 (sourceName)" value={getStr('sourceName')} onChange={v => setField('sourceName', v)} required />
               <M3TextField label="订阅源地址 / 唯一键 (sourceUrl)" value={getStr('sourceUrl')} onChange={v => setField('sourceUrl', v)} required />
@@ -400,15 +400,15 @@ export function RssSourceEditor({
             </div>
 
             <div className="m3-row-wrap" style={{ gap: 18, paddingTop: 4 }}>
-              <label className="m3-row" style={{ gap: 8 }}>
+              <label className="m3-row">
                 <M3Switch checked={getBool('enabled', true)} onChange={checked => setField('enabled', checked)} />
                 <span className="m3-body-sm">启用订阅源</span>
               </label>
-              <label className="m3-row" style={{ gap: 8 }}>
+              <label className="m3-row">
                 <M3Switch checked={getBool('singleUrl', false)} onChange={checked => setField('singleUrl', checked)} />
                 <span className="m3-body-sm">单 URL 入口 (singleUrl)</span>
               </label>
-              <label className="m3-row" style={{ gap: 8 }}>
+              <label className="m3-row">
                 <M3Switch checked={getBool('enabledCookieJar', true)} onChange={checked => setField('enabledCookieJar', checked)} />
                 <span className="m3-body-sm">自动 CookieJar</span>
               </label>
@@ -425,7 +425,7 @@ export function RssSourceEditor({
         )}
 
         {tab === 'list' && parsedObj && (
-          <div className="m3-stack" style={{ gap: 12 }}>
+          <div className="m3-stack">
             <M3TextField
               label="分类地址 / 动态 JS (sortUrl)"
               rows={3}
@@ -450,7 +450,7 @@ export function RssSourceEditor({
         )}
 
         {tab === 'content' && parsedObj && (
-          <div className="m3-stack" style={{ gap: 12 }}>
+          <div className="m3-stack">
             <M3TextField label="正文规则 (ruleContent)" rows={3} autosize value={getStr('ruleContent')} onChange={v => setField('ruleContent', v)} />
             <div className="m3-source-field-grid">
               <M3TextField label="自定义样式 CSS (style)" rows={2} autosize value={getStr('style')} onChange={v => setField('style', v)} />
@@ -464,11 +464,11 @@ export function RssSourceEditor({
             <M3TextField label="登录检测 JS (loginCheckJs)" rows={2} autosize value={getStr('loginCheckJs')} onChange={v => setField('loginCheckJs', v)} />
             <M3TextField label="公共 JS 库 (jsLib)" rows={2} autosize value={getStr('jsLib')} onChange={v => setField('jsLib', v)} />
             <div className="m3-row-wrap" style={{ gap: 18 }}>
-              <label className="m3-row" style={{ gap: 8 }}>
+              <label className="m3-row">
                 <M3Switch checked={getBool('enableJs', true)} onChange={checked => setField('enableJs', checked)} />
                 <span className="m3-body-sm">页面启用 JS (enableJs，WebUI 阅读器将按沙盒安全策略降级)</span>
               </label>
-              <label className="m3-row" style={{ gap: 8 }}>
+              <label className="m3-row">
                 <M3Switch checked={getBool('loadWithBaseUrl', true)} onChange={checked => setField('loadWithBaseUrl', checked)} />
                 <span className="m3-body-sm">loadWithBaseUrl</span>
               </label>
@@ -477,7 +477,7 @@ export function RssSourceEditor({
         )}
 
         {tab === 'json' && (
-          <div className="m3-stack" style={{ gap: 8 }}>
+          <div className="m3-stack m3-gap-2">
             <div className="m3-between">
               <span className="m3-body-xs m3-muted">完整 Android RssSource JSON（保留所有自定义扩展字段）</span>
               <M3Button size="xs" variant="outlined" tone="neutral" onClick={handleFormatJson}>
@@ -534,7 +534,7 @@ export function RssSourceEditor({
             </>
           }
         >
-          <div className="m3-stack" style={{ gap: 10 }}>
+          <div className="m3-stack m3-gap-2-5">
             {varComment && <M3Alert tone="info">{varComment}</M3Alert>}
             <M3TextField
               label="sourceVariable 内容"

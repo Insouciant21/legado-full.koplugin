@@ -294,14 +294,14 @@ export default function SourcesPage({
 
   return (
     <div className="m3-stack" style={{ gap: 16, paddingBottom: isBatchMode ? 88 : 0 }}>
-      <div className="m3-between" style={{ flexWrap: 'wrap', gap: 10 }}>
-        <div className="m3-row-wrap" style={{ gap: 8 }}>
+      <div className="m3-between m3-wrap m3-gap-2-5">
+        <div className="m3-row-wrap">
           <h1 className="m3-title-lg m3-desktop-title">{t('header.sourceCenter', '书源')}</h1>
           <M3Tag tone="primary">{counts.enabled}/{counts.all} 启用</M3Tag>
           {allGroups.length > 0 && <M3Tag tone="neutral">{allGroups.length} 分组</M3Tag>}
         </div>
 
-        <div className="m3-row-wrap" style={{ gap: 8 }}>
+        <div className="m3-row-wrap">
           <M3Button
             size="sm"
             variant="filled"
@@ -358,7 +358,7 @@ export default function SourcesPage({
         data-editor-open={showMobileEditor ? 'true' : undefined}
         data-list-collapsed={listCollapsed ? 'true' : undefined}
       >
-        <div className="m3-sources-list-pane m3-surface-box m3-stack" style={{ gap: 10 }}>
+        <div className="m3-sources-list-pane m3-surface-box m3-stack m3-gap-2-5">
           <M3TextField
             clearable
             density="compact"
@@ -368,7 +368,7 @@ export default function SourcesPage({
             onChange={setQuery}
           />
 
-          <div className="m3-row-wrap" style={{ gap: 6 }}>
+          <div className="m3-row-wrap m3-gap-1-5">
             <M3Chip selectable selected={statusFilter === 'all'} onClick={() => setStatusFilter('all')}>
               全部 ({counts.all})
             </M3Chip>
@@ -447,7 +447,7 @@ export default function SourcesPage({
                       </span>
                     }
                   >
-                    <span className="m3-truncate" style={{ display: 'block' }}>{source.name}</span>
+                    <span className="m3-truncate m3-block">{source.name}</span>
                   </M3ListItem>
                 )
               })}

@@ -64,7 +64,7 @@ export default function SettingsPage({
 
   const loadingFallback = (
     <div className="m3-empty-state" style={{ minHeight: 280 }}>
-      <div className="m3-row" style={{ gap: 10 }}>
+      <div className="m3-row m3-gap-2-5">
         <M3Spinner size={20} />
         <span className="m3-body-sm m3-muted">正在载入设置面板…</span>
       </div>
@@ -72,12 +72,12 @@ export default function SettingsPage({
   )
 
   return (
-    <div className="m3-page m3-stack" style={{ gap: 16 }}>
+    <div className="m3-page m3-stack m3-gap-4">
       <M3Card variant="outlined" className="m3-settings-header-card">
-        <div className="m3-between" style={{ flexWrap: 'wrap', gap: 12 }}>
-          <div className="m3-row" style={{ gap: 10 }}>
+        <div className="m3-between m3-wrap">
+          <div className="m3-row m3-gap-2-5">
             <Icon name="settings" size={20} />
-            <div className="m3-stack" style={{ gap: 2 }}>
+            <div className="m3-stack m3-gap-0-5">
               <span className="m3-title-md">设置中心</span>
               <span className="m3-body-xs m3-muted">集中管理书源、订阅源与 Kindle 设备任务</span>
             </div>

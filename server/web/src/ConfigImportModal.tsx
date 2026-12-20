@@ -169,7 +169,7 @@ export function ConfigImportModal({ onClose, onImported }: Props) {
         </M3Button>
       }
     >
-      <div className="m3-stack" style={{ gap: 14 }}>
+      <div className="m3-stack m3-gap-3-5">
         <M3Tabs
           value={mode}
           onChange={value => {
@@ -184,7 +184,7 @@ export function ConfigImportModal({ onClose, onImported }: Props) {
         />
 
         {mode === 'file' ? (
-          <div className="m3-stack" style={{ gap: 12 }}>
+          <div className="m3-stack">
             <input
               ref={fileInputRef}
               type="file"
@@ -197,10 +197,10 @@ export function ConfigImportModal({ onClose, onImported }: Props) {
                 setSummary(null)
               }}
             />
-            <div className="m3-surface-box m3-between" style={{ flexWrap: 'wrap' }}>
-              <div className="m3-row" style={{ gap: 10, flex: 1 }}>
+            <div className="m3-surface-box m3-between m3-wrap">
+              <div className="m3-row m3-flex-1 m3-gap-2-5">
                 <Icon name="file" size={20} />
-                <div className="m3-stack" style={{ gap: 2 }}>
+                <div className="m3-stack m3-gap-0-5">
                   <span className="m3-title-sm m3-truncate">
                     {selectedFile?.name ?? '选择 Android 备份 ZIP'}
                   </span>
@@ -231,7 +231,7 @@ export function ConfigImportModal({ onClose, onImported }: Props) {
             </M3Button>
           </div>
         ) : (
-          <div className="m3-stack" style={{ gap: 12 }}>
+          <div className="m3-stack">
             <M3TextField
               label="WebDAV 地址"
               type="url"
@@ -274,7 +274,7 @@ export function ConfigImportModal({ onClose, onImported }: Props) {
             </M3Button>
 
             {rootUrl && (
-              <div className="m3-row" style={{ gap: 6 }}>
+              <div className="m3-row m3-gap-1-5">
                 <span className="m3-body-xs m3-muted">目录：</span>
                 <span className="m3-body-xs m3-mono m3-truncate">{rootUrl}</span>
               </div>
@@ -285,7 +285,7 @@ export function ConfigImportModal({ onClose, onImported }: Props) {
                 {files.map(file => (
                   <M3Card key={file.href} variant="outlined" style={{ padding: '10px 12px' }}>
                     <div className="m3-between">
-                      <div className="m3-stack" style={{ gap: 2, flex: 1 }}>
+                      <div className="m3-stack m3-flex-1 m3-gap-0-5">
                         <span className="m3-title-sm m3-truncate">{file.name}</span>
                         <span className="m3-body-xs m3-muted">
                           {formatBytes(file.size)}{file.modifiedAt ? ` · ${formatDate(file.modifiedAt)}` : ''}

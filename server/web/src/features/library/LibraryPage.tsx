@@ -72,7 +72,7 @@ function SourceChoiceList({
   return (
     <div className="m3-surface-box m3-stack" aria-label={t('source.sourceChoicesList', '可用书源切换列表')}>
       <div className="m3-between">
-        <div className="m3-row" style={{ gap: 8 }}>
+        <div className="m3-row">
           <span className="m3-title-sm">
             {t('source.availableSources', '可用书源 ({{count}})', { count: choices.length })}
           </span>
@@ -142,9 +142,9 @@ function SourceChoiceList({
                 color: isSelected ? 'var(--mtrl-sys-color-on-primary-container)' : undefined,
               }}
             >
-              <div className="m3-stack" style={{ gap: 4 }}>
-                <div className="m3-between" style={{ gap: 8 }}>
-                  <span className="m3-body-sm m3-truncate" style={{ fontWeight: 600 }}>
+              <div className="m3-stack m3-gap-1">
+                <div className="m3-between m3-gap-2">
+                  <span className="m3-body-sm m3-truncate m3-strong">
                     {choice.result.sourceId}
                   </span>
                   {badge}
@@ -362,7 +362,7 @@ function BookDetailModal({
         headline={
           <div className="m3-between">
             <span className="m3-clamp-2" title={book.details.name}>{book.details.name}</span>
-            <div className="m3-row" style={{ flexShrink: 0 }}>
+            <div className="m3-row m3-shrink-0">
               {canLogin && (
                 <M3Button size="xs" variant="text" disabled={loading} icon={<Icon name="key" size={14} />} onClick={() => setLoginOpen(true)}>
                   {t('source.loginButton', '登录')}
@@ -375,7 +375,7 @@ function BookDetailModal({
           </div>
         }
       >
-        <div className="m3-stack" style={{ gap: 16 }}>
+        <div className="m3-stack m3-gap-4">
           <div className="m3-row-wrap" style={{ alignItems: 'flex-start', gap: 16 }}>
             <div style={{ width: 88 }} className="legado-cover-frame">
               <BookCover coverUrl={book.details.coverUrl} name={book.details.name} />
@@ -384,7 +384,7 @@ function BookDetailModal({
               <span className="m3-body-sm m3-muted">
                 {book.details.author || t('common.unknownAuthor', '未知作者')}
               </span>
-              <div className="m3-row-wrap" style={{ gap: 6 }}>
+              <div className="m3-row-wrap m3-gap-1-5">
                 {book.details.kind && <M3Tag tone="neutral">{book.details.kind}</M3Tag>}
                 {book.details.wordCount && <M3Tag tone="neutral">{book.details.wordCount}</M3Tag>}
                 <M3Tag tone="primary">
@@ -444,7 +444,7 @@ function BookDetailModal({
               {error}
             </M3Alert>
           ) : (
-            <div className="m3-stack" style={{ gap: 14 }}>
+            <div className="m3-stack m3-gap-3-5">
               {choices.length > 1 && (
                 <SourceChoiceList
                   choices={choices}
@@ -457,8 +457,8 @@ function BookDetailModal({
               )}
 
               {book.details.intro && (
-                <div className="m3-surface-box m3-stack" style={{ gap: 6 }}>
-                  <span className="m3-body-xs m3-muted" style={{ fontWeight: 600 }}>
+                <div className="m3-surface-box m3-stack m3-gap-1-5">
+                  <span className="m3-body-xs m3-muted m3-strong">
                     {t('shelf.bookIntro', '书籍简介')}
                   </span>
                   <div
@@ -480,14 +480,14 @@ function BookDetailModal({
                 </div>
               )}
 
-              <div className="m3-stack" style={{ gap: 8 }}>
+              <div className="m3-stack m3-gap-2">
                 <div className="m3-between">
                   <span className="m3-title-sm">{t('reader.previewToc', '目录预览')}</span>
                   <span className="m3-body-xs m3-muted">
                     {t('reader.totalChapters', { count: book.chapters.length, defaultValue: `共 ${book.chapters.length} 章` })}
                   </span>
                 </div>
-                <div className="m3-grid-2" style={{ gap: 6 }}>
+                <div className="m3-grid-2 m3-gap-1-5">
                   {book.chapters.slice(0, 16).map(item => (
                     <div
                       key={item.url}
@@ -503,7 +503,7 @@ function BookDetailModal({
                         {item.title}
                       </span>
                       {(item.isVip || item.isPay || item.tag || item.wordCount) && (
-                        <span className="m3-body-xs m3-muted" style={{ flexShrink: 0 }}>
+                        <span className="m3-body-xs m3-muted m3-shrink-0">
                           {[
                             item.isVip ? t('reader.vip', 'VIP') : '',
                             item.isPay ? t('reader.purchased', '已购') : '',
@@ -665,7 +665,7 @@ export default function LibraryPage({
       )}
 
       {(search.loading || search.stopped) && (
-        <div className="m3-surface-box m3-stack" style={{ gap: 8 }}>
+        <div className="m3-surface-box m3-stack m3-gap-2">
           <span className="m3-body-xs m3-muted">
             {search.stopped
               ? `已停止 · ${groups.length} 本`
@@ -693,8 +693,8 @@ export default function LibraryPage({
           <div className="m3-stack" style={{ gap: 6, maxHeight: 220, overflowY: 'auto' }}>
             {search.sourceFailures.map(failure => (
               <div key={failure.sourceId} className="m3-between">
-                <div className="m3-row" style={{ gap: 6 }}>
-                  <span className="m3-body-xs" style={{ fontWeight: 600 }}>{failure.sourceId}</span>
+                <div className="m3-row m3-gap-1-5">
+                  <span className="m3-body-xs m3-strong">{failure.sourceId}</span>
                   <M3Tag tone="error" size="xs">{failureCategoryLabels[failure.category]}</M3Tag>
                 </div>
                 {failure.reason && <span className="m3-body-xs m3-muted m3-truncate">{failure.reason}</span>}
@@ -711,9 +711,9 @@ export default function LibraryPage({
       )}
 
       {groups.length > 0 && (
-        <div className="m3-stack" style={{ gap: 14 }}>
+        <div className="m3-stack m3-gap-3-5">
           <div className="m3-surface-box" aria-label={t('library.filterResults', '筛选搜索结果')}>
-            <div className="m3-row-wrap" style={{ gap: 10 }}>
+            <div className="m3-row-wrap m3-gap-2-5">
               <M3TextField
                 clearable
                 icon={<Icon name="search" size={16} />}
@@ -814,8 +814,8 @@ export default function LibraryPage({
                       <BookCover coverUrl={coverUrl} name={group.name} />
                     </div>
                     <div className="m3-stack" style={{ flex: 1, gap: 5 }}>
-                      <div className="m3-row" style={{ gap: 6 }}>
-                        <span className="m3-title-sm m3-truncate" style={{ flex: 1 }}>
+                      <div className="m3-row m3-gap-1-5">
+                        <span className="m3-title-sm m3-truncate m3-flex-1">
                           <HighlightText text={group.name} keyword={search.keyword} />
                         </span>
                         {isExact && <M3Tag tone="primary" size="xs">精准</M3Tag>}
@@ -826,7 +826,7 @@ export default function LibraryPage({
                         {!isPopular && ` · ${group.sources.length} 源`}
                       </span>
                       {(kind || wordCount) && (
-                        <div className="m3-row-wrap" style={{ gap: 4 }}>
+                        <div className="m3-row-wrap m3-gap-1">
                           {kind && <M3Tag tone="neutral" size="xs">{kind}</M3Tag>}
                           {wordCount && <M3Tag tone="neutral" size="xs">{wordCount}</M3Tag>}
                         </div>

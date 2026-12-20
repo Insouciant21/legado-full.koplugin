@@ -226,7 +226,7 @@ export const SourceWebViewModal: React.FC<SourceWebViewModalProps> = ({
       closeOnEsc={!childModalOpen}
       closeOnOverlayClick={!childModalOpen}
       headline={
-        <div className="m3-row-wrap" style={{ gap: 6 }}>
+        <div className="m3-row-wrap m3-gap-1-5">
           <M3IconButton size="sm" disabled={!canGoBack} onClick={() => canGoBack && navigate(nav.list[nav.index - 1])} title="后退">
             <Icon name="arrowLeft" size={16} />
           </M3IconButton>

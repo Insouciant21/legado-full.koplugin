@@ -197,7 +197,7 @@ export function SearchScopePickerModal({
                       </M3Tag>
                     }
                   >
-                    <span className="m3-truncate" style={{ display: 'block' }}>{item.name}</span>
+                    <span className="m3-truncate m3-block">{item.name}</span>
                   </M3ListItem>
                 )
               })}

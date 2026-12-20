@@ -378,7 +378,7 @@ export default function App() {
 
   const loadingFallback = (
     <main className="app-loading">
-      <div className="m3-row" style={{ gap: 10 }}>
+      <div className="m3-row m3-gap-2-5">
         <M3Spinner size={22} />
         <span>{t('common.loading', '正在载入…')}</span>
       </div>

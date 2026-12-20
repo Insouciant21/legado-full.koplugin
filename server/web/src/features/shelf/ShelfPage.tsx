@@ -671,13 +671,13 @@ export default function ShelfPage({ onOpenBook, onOpenTasks, onShelfItemsChange,
       }}
     >
       {/* Header Row */}
-      <div className="m3-between" style={{ flexWrap: 'wrap', gap: 10 }}>
-        <div className="m3-row" style={{ gap: 10 }}>
+      <div className="m3-between m3-wrap m3-gap-2-5">
+        <div className="m3-row m3-gap-2-5">
           <h1 className="m3-title-lg m3-desktop-title">{t('header.shelf', '书架')}</h1>
           <M3Tag tone="primary">{items.length} 本</M3Tag>
         </div>
 
-        <div className="m3-row-wrap" style={{ gap: 8 }}>
+        <div className="m3-row-wrap">
           <M3SplitButton
             size="sm"
             variant="outlined"
@@ -800,8 +800,8 @@ export default function ShelfPage({ onOpenBook, onOpenTasks, onShelfItemsChange,
 
       {/* Continue Reading Strip */}
       {continueReading.length > 0 && (
-        <div className="m3-stack" style={{ gap: 8 }}>
-          <span className="m3-body-xs m3-muted" style={{ fontWeight: 600 }}>继续阅读</span>
+        <div className="m3-stack m3-gap-2">
+          <span className="m3-body-xs m3-muted m3-strong">继续阅读</span>
           <div
             style={{
               display: 'grid',
@@ -822,14 +822,14 @@ export default function ShelfPage({ onOpenBook, onOpenTasks, onShelfItemsChange,
                   onClick={() => onOpenBook(item)}
                   style={{ padding: 10 }}
                 >
-                  <div className="m3-row" style={{ gap: 12 }}>
+                  <div className="m3-row m3-gap-3">
                     <div style={{ width: 44 }} className="legado-cover-frame">
                       <BookCover coverKey={item.coverKey} coverUrl={item.coverUrl} name={item.name} />
                     </div>
-                    <div className="m3-stack" style={{ flex: 1, gap: 4 }}>
-                      <div className="m3-between" style={{ gap: 6 }}>
+                    <div className="m3-stack m3-flex-1 m3-gap-1">
+                      <div className="m3-between m3-gap-1-5">
                         <span className="m3-title-sm m3-truncate">{item.name}</span>
-                        {readTime && <span className="m3-body-xs m3-muted" style={{ flexShrink: 0 }}>{readTime}</span>}
+                        {readTime && <span className="m3-body-xs m3-muted m3-shrink-0">{readTime}</span>}
                       </div>
                       <span className="m3-body-xs m3-muted m3-truncate">
                         {current > 0 ? `第 ${current}/${total || '?'} 章` : '未开始'}
@@ -856,9 +856,9 @@ export default function ShelfPage({ onOpenBook, onOpenTasks, onShelfItemsChange,
       />
 
       {/* Group Chips + Search/Sort/View Controls */}
-      <div className="m3-stack" style={{ gap: 16 }}>
-        <div className="m3-between" style={{ gap: 8 }}>
-          <div className="m3-scroll-row" style={{ flex: 1 }}>
+      <div className="m3-stack m3-gap-4">
+        <div className="m3-between m3-gap-2">
+          <div className="m3-scroll-row m3-flex-1">
             <M3Chip variant="filter" selected={selectedGroup === 'all'} onClick={() => setSelectedGroup('all')}>
               全部 ({groupCounts.all})
             </M3Chip>
@@ -938,7 +938,7 @@ export default function ShelfPage({ onOpenBook, onOpenTasks, onShelfItemsChange,
       )}
 
       {refreshStatus && refreshStatus.total > 0 && (refreshStatus.state === 'running' || refreshStatus.failed > 0) && (
-        <div className="m3-surface-box m3-stack" style={{ gap: 8 }}>
+        <div className="m3-surface-box m3-stack m3-gap-2">
           <div className="m3-between">
             <div className="m3-row">
               <Icon name={refreshStatus.state === 'running' ? 'refresh' : 'activity'} size={16} className={refreshStatus.state === 'running' ? 'spin' : undefined} />
@@ -950,9 +950,9 @@ export default function ShelfPage({ onOpenBook, onOpenTasks, onShelfItemsChange,
           </div>
           <M3Progress value={Math.round((refreshStatus.completed / Math.max(1, refreshStatus.total)) * 100)} />
           {refreshStatus.failed > 0 && (
-            <div className="m3-stack" style={{ gap: 6 }}>
+            <div className="m3-stack m3-gap-1-5">
               {refreshStatus.items.filter(item => item.state === 'failed').map(item => (
-                <div key={`${item.sourceId}\u0000${item.bookUrl}`} className="m3-between" style={{ flexWrap: 'wrap' }}>
+                <div key={`${item.sourceId}\u0000${item.bookUrl}`} className="m3-between m3-wrap">
                   <span className="m3-body-xs m3-truncate" style={{ color: 'var(--mtrl-sys-color-error)', flex: 1 }}>
                     {item.name}{item.error ? `：${item.error}` : ''}
                   </span>
@@ -995,7 +995,7 @@ export default function ShelfPage({ onOpenBook, onOpenTasks, onShelfItemsChange,
           title={t('shelf.emptyFilterTitle', '无匹配书籍')}
         />
       ) : viewMode === 'list' ? (
-        <div className="m3-stack" style={{ gap: 10 }}>
+        <div className="m3-stack m3-gap-2-5">
           {visibleItems.map(item => {
             const itemKey = `${item.sourceId}\u0000${item.bookUrl}`
             const isSelected = selectedKeys.has(itemKey)
@@ -1044,8 +1044,8 @@ export default function ShelfPage({ onOpenBook, onOpenTasks, onShelfItemsChange,
                     <ShelfKindTag bookKind={item.bookKind} local={isLocalBook(item)} />
                   </div>
 
-                  <div className="m3-stack" style={{ flex: 1, gap: 6 }}>
-                    <div className="m3-between" style={{ gap: 8, flexWrap: 'wrap' }}>
+                  <div className="m3-stack m3-flex-1 m3-gap-1-5">
+                    <div className="m3-between m3-wrap m3-gap-2">
                       <div className="m3-row" style={{ gap: 8, flex: 1, minWidth: 160 }}>
                         <span
                           className="m3-title-md m3-truncate"
@@ -1058,13 +1058,13 @@ export default function ShelfPage({ onOpenBook, onOpenTasks, onShelfItemsChange,
                           <M3Tag tone="primary" variant="filled" size="xs">+{item.lastCheckCount} 新章</M3Tag>
                         )}
                       </div>
-                      <div className="m3-row" style={{ gap: 6 }}>
+                      <div className="m3-row m3-gap-1-5">
                         {lastReadLabel && <span className="m3-body-xs m3-muted">读于 {lastReadLabel}</span>}
                         {lastUpdateLabel && <span className="m3-body-xs m3-muted">· 更于 {lastUpdateLabel}</span>}
                       </div>
                     </div>
 
-                    <div className="m3-row-wrap" style={{ gap: 6 }}>
+                    <div className="m3-row-wrap m3-gap-1-5">
                       <span className="m3-body-xs m3-muted">
                         {item.author || t('common.unknownAuthor', '未知作者')} · {srcLabel}
                       </span>
@@ -1080,7 +1080,7 @@ export default function ShelfPage({ onOpenBook, onOpenTasks, onShelfItemsChange,
                       </span>
                     )}
 
-                    <div className="m3-row" style={{ gap: 10 }}>
+                    <div className="m3-row m3-gap-2-5">
                       <div style={{ flex: 1, maxWidth: 260 }}>
                         <M3Progress value={isCaching ? cachePct : readingPct} shape={isCaching ? 'wavy' : 'flat'} />
                       </div>
@@ -1217,7 +1217,7 @@ export default function ShelfPage({ onOpenBook, onOpenTasks, onShelfItemsChange,
                       }}
                     >
                       <M3Spinner size={22} />
-                      <span className="m3-body-xs" style={{ fontWeight: 600 }}>
+                      <span className="m3-body-xs m3-strong">
                         {refreshItemStatus?.state === 'running' ? '刷新中' : '排队中'}
                       </span>
                     </div>
@@ -1253,7 +1253,7 @@ export default function ShelfPage({ onOpenBook, onOpenTasks, onShelfItemsChange,
 
                   {/* Reading Progress Bar + Numbers */}
                   <div className="m3-stack" style={{ gap: 3, marginTop: 'auto', paddingTop: 2 }}>
-                    <div className="m3-between" style={{ gap: 4 }}>
+                    <div className="m3-between m3-gap-1">
                       <span className="m3-body-xs m3-muted" style={{ fontVariantNumeric: 'tabular-nums' }}>
                         {item.isReadFinished
                           ? '已读完'
@@ -1267,7 +1267,7 @@ export default function ShelfPage({ onOpenBook, onOpenTasks, onShelfItemsChange,
                   </div>
 
                   {/* Status / Group / Error Chips */}
-                  <div className="m3-row-wrap" style={{ gap: 4 }}>
+                  <div className="m3-row-wrap m3-gap-1">
                     {item.groupName && <M3Tag tone="neutral" variant="outlined" size="xs">{item.groupName}</M3Tag>}
                     {item.canUpdate === false && !isLocalBook(item) && <M3Tag tone="neutral" size="xs">停更</M3Tag>}
                     {item.updateError && <M3Tag tone="error" size="xs">更新失败</M3Tag>}
@@ -1309,7 +1309,7 @@ export default function ShelfPage({ onOpenBook, onOpenTasks, onShelfItemsChange,
 
                 {/* Card Actions */}
                 {!batchMode && (
-                  <div className="m3-row legado-book-card-actions" style={{ gap: 2 }}>
+                  <div className="m3-row legado-book-card-actions m3-gap-0-5">
                     <M3Button size="xs" variant="tonal" className="legado-book-card-read-btn" onClick={openItem}>
                       {item.isReading ? '继续阅读' : '阅读'}
                     </M3Button>

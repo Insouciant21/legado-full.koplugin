@@ -162,7 +162,7 @@ export function SourceHealthModal({
       size="xl"
       headline={
         <div className="m3-between">
-          <div className="m3-row" style={{ gap: 8 }}>
+          <div className="m3-row">
             <Icon name="activity" size={18} className={running ? 'spin' : undefined} />
             <span>{t('source.healthCheckTitle', '书源体检')}</span>
             <M3Tag tone="neutral" size="xs">
@@ -175,13 +175,13 @@ export function SourceHealthModal({
         </div>
       }
     >
-      <div className="m3-stack" style={{ gap: 12 }}>
+      <div className="m3-stack">
         <M3Progress
           indeterminate={running}
           value={progress.total > 0 ? Math.round((progress.checked / progress.total) * 100) : 100}
         />
 
-        <div className="m3-between" style={{ flexWrap: 'wrap', gap: 10 }}>
+        <div className="m3-between m3-wrap m3-gap-2-5">
           <div style={{ flex: '1 1 300px', minWidth: 0 }}>
             <M3Tabs
               value={activeTab}
@@ -205,7 +205,7 @@ export function SourceHealthModal({
           />
         </div>
 
-        <div className="m3-between" style={{ flexWrap: 'wrap', gap: 8 }}>
+        <div className="m3-between m3-wrap m3-gap-2">
           <div className="m3-row-wrap">
             <M3Button
               size="xs"
@@ -272,8 +272,8 @@ export function SourceHealthModal({
               return (
                 <M3Card key={item.id} variant="outlined" style={{ padding: '10px 12px' }}>
                   <div className="m3-between">
-                    <div className="m3-stack" style={{ flex: 1, gap: 4 }}>
-                      <div className="m3-row-wrap" style={{ gap: 6 }}>
+                    <div className="m3-stack m3-flex-1 m3-gap-1">
+                      <div className="m3-row-wrap m3-gap-1-5">
                         <span className="m3-title-sm m3-truncate">{item.name}</span>
                         <M3Tag tone={tone} size="xs">{badgeText}</M3Tag>
                         {item.latencyMs > 0 && <M3Tag tone="neutral" variant="outlined" size="xs">{item.latencyMs}ms</M3Tag>}

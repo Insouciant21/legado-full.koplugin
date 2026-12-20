@@ -341,9 +341,9 @@ export function KindleDevicesModal({
   const pendingChanges = draft?.changes.length ?? 0
 
   const content = (
-    <div className="m3-stack" style={{ gap: 16 }}>
+    <div className="m3-stack m3-gap-4">
       {mode === 'page' && (
-        <div className="m3-between" style={{ flexWrap: 'wrap', gap: 10 }}>
+        <div className="m3-between m3-wrap m3-gap-2-5">
           <h1 className="m3-title-lg m3-desktop-title">设备与任务</h1>
           <div className="m3-row" style={{ gap: 8, marginLeft: 'auto' }}>
             <M3Tag tone="primary">在线配对 {activeDevices.length} 台</M3Tag>
@@ -397,7 +397,7 @@ export function KindleDevicesModal({
       </div>
 
       {activeTab === 'devices' && (
-        <div className="m3-stack" style={{ gap: 14 }}>
+        <div className="m3-stack m3-gap-3-5">
           <div className="m3-row-wrap">
             <M3Button
               size="sm"
@@ -434,7 +434,7 @@ export function KindleDevicesModal({
               }}
             >
               <div className="m3-between">
-                <div className="m3-row" style={{ gap: 8 }}>
+                <div className="m3-row">
                   <Icon name="wifi" size={17} />
                   <span className="m3-title-sm" style={{ color: 'inherit' }}>配对码</span>
                 </div>
@@ -486,10 +486,10 @@ export function KindleDevicesModal({
           ) : devices.length === 0 ? (
             <M3EmptyState icon={<Icon name="device" size={22} />} title="暂无配对设备" />
           ) : (
-            <div className="m3-stack" style={{ gap: 10 }}>
+            <div className="m3-stack m3-gap-2-5">
               {devices.map(device => (
                 <M3Card key={device.device_id} variant="outlined" style={{ padding: 14, opacity: device.revoked_at ? 0.72 : 1 }}>
-                  <div className="m3-between" style={{ flexWrap: 'wrap', gap: 10 }}>
+                  <div className="m3-between m3-wrap m3-gap-2-5">
                     <div className="m3-row" style={{ gap: 12, flex: '1 1 200px', minWidth: 0 }}>
                       <div
                         style={{
@@ -510,7 +510,7 @@ export function KindleDevicesModal({
                         <Icon name="device" size={18} />
                       </div>
                       <div className="m3-stack" style={{ gap: 4, flex: 1, minWidth: 0 }}>
-                        <div className="m3-row-wrap" style={{ gap: 6 }}>
+                        <div className="m3-row-wrap m3-gap-1-5">
                           <span className="m3-title-sm" style={{ wordBreak: 'break-word' }}>{device.device_name}</span>
                           <M3Tag tone={device.revoked_at ? 'neutral' : 'success'} size="xs">
                             {device.revoked_at ? '已撤销' : '已配对'}
@@ -540,7 +540,7 @@ export function KindleDevicesModal({
       )}
 
       {activeTab === 'sync' && (
-        <div className="m3-stack" style={{ gap: 12 }}>
+        <div className="m3-stack">
           {conflictsLoading ? (
             <div className="m3-row" style={{ justifyContent: 'center', padding: '32px 0' }}>
               <M3Spinner size={24} />
@@ -548,15 +548,15 @@ export function KindleDevicesModal({
           ) : conflicts.length === 0 ? (
             <M3EmptyState icon={<Icon name="checkCircle" size={22} />} title="无进度冲突" />
           ) : (
-            <div className="m3-stack" style={{ gap: 10 }} aria-live="polite">
+            <div className="m3-stack m3-gap-2-5" aria-live="polite">
               {conflicts.map(conflict => {
                 const serverBusy = busy === `${conflict.conflict_id}:server`
                 const kindleBusy = busy === `${conflict.conflict_id}:kindle`
                 return (
                   <M3Card key={conflict.conflict_id} variant="outlined" style={{ padding: 14 }}>
-                    <div className="m3-stack" style={{ gap: 12 }}>
+                    <div className="m3-stack">
                       <div className="m3-between">
-                        <div className="m3-stack" style={{ gap: 2 }}>
+                        <div className="m3-stack m3-gap-0-5">
                           <span className="m3-title-sm m3-truncate">{conflict.title}</span>
                           <span className="m3-body-xs m3-muted">{formatSeen(conflict.created_at)}</span>
                         </div>
@@ -607,18 +607,18 @@ export function KindleDevicesModal({
       )}
 
       {activeTab === 'publish' && (
-        <div className="m3-stack" style={{ gap: 12 }}>
+        <div className="m3-stack">
           {autoStatusLoading && !autoStatus ? (
             <div className="m3-row" style={{ justifyContent: 'center', padding: '24px 0' }}>
               <M3Spinner size={22} />
             </div>
           ) : autoStatus ? (
             <M3Card variant="outlined" style={{ padding: 14 }} aria-live="polite">
-              <div className="m3-stack" style={{ gap: 10 }}>
+              <div className="m3-stack m3-gap-2-5">
                 <div className="m3-between">
-                  <div className="m3-row" style={{ gap: 10 }}>
+                  <div className="m3-row m3-gap-2-5">
                     <Icon name="activity" size={18} />
-                    <div className="m3-stack" style={{ gap: 2 }}>
+                    <div className="m3-stack m3-gap-0-5">
                       <span className="m3-title-sm">{autoPublishStateLabel(autoStatus)}</span>
                       {autoPublishStateHint(autoStatus) && (
                         <span className="m3-body-xs m3-muted">{autoPublishStateHint(autoStatus)}</span>
@@ -631,12 +631,12 @@ export function KindleDevicesModal({
                 </div>
 
                 {autoStatus.blockers.length > 0 && (
-                  <div className="m3-stack" style={{ gap: 8 }}>
+                  <div className="m3-stack m3-gap-2">
                     {autoStatus.blockers.map(blocker => (
                       <div key={blocker.book_id} className="m3-surface-box m3-stack" style={{ gap: 6, padding: 12 }}>
                         <div className="m3-between">
-                          <span className="m3-body-sm m3-truncate" style={{ fontWeight: 500 }}>{blocker.title}</span>
-                          <span className="m3-body-xs m3-muted" style={{ flexShrink: 0 }}>
+                          <span className="m3-body-sm m3-truncate m3-medium">{blocker.title}</span>
+                          <span className="m3-body-xs m3-muted m3-shrink-0">
                             {autoBlockerStateLabel(blocker.state)}
                             {blocker.total_chapters > 0 ? ` · ${blocker.cached_chapters}/${blocker.total_chapters}` : ''}
                           </span>
@@ -653,7 +653,7 @@ export function KindleDevicesModal({
                 )}
 
                 {(autoStatus.last_published_at || autoStatus.last_error) && (
-                  <div className="m3-row-wrap" style={{ gap: 12 }}>
+                  <div className="m3-row-wrap m3-gap-3">
                     {autoStatus.last_published_at && (
                       <span className="m3-body-xs m3-muted">上次上架 {formatSeen(autoStatus.last_published_at)}</span>
                     )}
@@ -705,19 +705,19 @@ export function KindleDevicesModal({
             />
           ) : (
             <M3Card variant="outlined" style={{ padding: 14 }}>
-              <div className="m3-stack" style={{ gap: 12 }}>
+              <div className="m3-stack">
                 <div className="m3-between">
                   <span className="m3-title-sm">待上架改动</span>
                   <M3Tag tone="primary">{draft.changes.length} 项</M3Tag>
                 </div>
 
-                <div className="m3-stack" style={{ gap: 6 }}>
+                <div className="m3-stack m3-gap-1-5">
                   {draft.changes.map(change => (
                     <div key={`${change.operation}:${change.book_id}`} className="m3-surface-box m3-row" style={{ padding: '8px 12px' }}>
                       <M3Tag tone={draftOperationTone(change.operation)} size="xs">
                         {draftOperationLabel(change.operation)}
                       </M3Tag>
-                      <span className="m3-body-sm m3-truncate" style={{ fontWeight: 500 }}>{change.title}</span>
+                      <span className="m3-body-sm m3-truncate m3-medium">{change.title}</span>
                     </div>
                   ))}
                 </div>

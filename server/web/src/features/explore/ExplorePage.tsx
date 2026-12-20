@@ -722,9 +722,9 @@ export default function ExplorePage({
       : 'categories'
 
   return (
-    <div className="m3-stack" style={{ gap: 16 }}>
-      <div className="m3-between" style={{ flexWrap: 'wrap', gap: 10 }}>
-        <div className="m3-row-wrap" style={{ gap: 8 }}>
+    <div className="m3-stack m3-gap-4">
+      <div className="m3-between m3-wrap m3-gap-2-5">
+        <div className="m3-row-wrap">
           <h1 className="m3-title-lg m3-desktop-title">发现</h1>
           <M3Tag tone="primary">{exploreSources.length} 源</M3Tag>
           {allGroups.length > 0 && <M3Tag tone="neutral">{allGroups.length} 分组</M3Tag>}
@@ -740,7 +740,7 @@ export default function ExplorePage({
         data-list-collapsed={listCollapsed ? 'true' : undefined}
       >
         {/* 左侧：支持发现的书源列表 */}
-        <div className="m3-explore-sources-pane m3-surface-box m3-stack" style={{ gap: 10 }}>
+        <div className="m3-explore-sources-pane m3-surface-box m3-stack m3-gap-2-5">
           <M3TextField
             clearable
             icon={<Icon name="search" size={16} />}
@@ -808,7 +808,7 @@ export default function ExplorePage({
                         </span>
                       }
                     >
-                      <span className="m3-truncate" style={{ display: 'block' }}>{source.name}</span>
+                      <span className="m3-truncate m3-block">{source.name}</span>
                     </M3ListItem>
                   )
                 })}
@@ -818,7 +818,7 @@ export default function ExplorePage({
         </div>
 
         {/* 右侧：分类面板 + 发现书籍结果 */}
-        <div className="m3-explore-content-pane m3-stack" style={{ gap: 14 }}>
+        <div className="m3-explore-content-pane m3-stack m3-gap-3-5">
           {!activeSource ? (
             <M3EmptyState
               icon={<Icon name="compass" size={26} />}
@@ -828,7 +828,7 @@ export default function ExplorePage({
           ) : (
             <>
               <M3Card variant="outlined" className="m3-explore-header-card">
-                <div className="m3-between" style={{ gap: 10, flexWrap: 'wrap' }}>
+                <div className="m3-between m3-wrap m3-gap-2-5">
                   <div className="m3-row" style={{ gap: 8, minWidth: 0, flex: '1 1 200px' }}>
                     <div className="m3-mobile-only">
                       <M3IconButton size="sm" title="返回" onClick={handleMobileBack}>
@@ -845,8 +845,8 @@ export default function ExplorePage({
                         <Icon name="panelLeft" size={18} />
                       </M3IconButton>
                     </div>
-                    <div className="m3-stack" style={{ gap: 2, minWidth: 0, flex: 1 }}>
-                      <div className="m3-row-wrap" style={{ gap: 6 }}>
+                    <div className="m3-stack m3-flex-1 m3-gap-0-5">
+                      <div className="m3-row-wrap m3-gap-1-5">
                         <span className="m3-title-md m3-truncate">{activeSource.name}</span>
                         {activeCatId && activeCategoryTitle && (
                           <M3Tag tone="primary" size="xs">{activeCategoryTitle}</M3Tag>
@@ -913,7 +913,7 @@ export default function ExplorePage({
                     <M3Alert
                       tone="error"
                       action={
-                        <div className="m3-row" style={{ gap: 6 }}>
+                        <div className="m3-row m3-gap-1-5">
                           {activeSource.hasLogin && (
                             <M3Button size="xs" variant="tonal" onClick={() => setLoginSource(activeSource)}>
                               登录
@@ -941,13 +941,13 @@ export default function ExplorePage({
 
               {/* 书籍列表区域 */}
               {activeCatId && (
-                <div className="m3-explore-books-wrap m3-stack" style={{ gap: 12 }}>
-                  <div className="m3-between" style={{ flexWrap: 'wrap', gap: 8 }}>
-                    <div className="m3-row-wrap" style={{ gap: 8 }}>
+                <div className="m3-explore-books-wrap m3-stack">
+                  <div className="m3-between m3-wrap m3-gap-2">
+                    <div className="m3-row-wrap">
                       <span className="m3-title-sm">{activeCategoryTitle || '发现结果'}</span>
                       <M3Tag tone="neutral" size="xs">{books.length} 本</M3Tag>
                     </div>
-                    <div className="m3-row" style={{ gap: 6 }}>
+                    <div className="m3-row m3-gap-1-5">
                       <M3Button
                         size="xs"
                         variant="outlined"
@@ -1024,7 +1024,7 @@ export default function ExplorePage({
                                   <BookCover coverUrl={book.coverUrl} name={cleanName} />
                                   <ShelfKindTag bookKind={book.bookKind} />
                                 </div>
-                                <div className="m3-stack" style={{ flex: 1, minWidth: 0, gap: 4 }}>
+                                <div className="m3-stack m3-flex-1 m3-gap-1">
                                   <div className="m3-between" style={{ gap: 6, alignItems: 'flex-start' }}>
                                     <span className="m3-title-sm m3-truncate">{cleanName}</span>
                                     {inShelf && <M3Tag tone="success" size="xs">在架</M3Tag>}
@@ -1033,7 +1033,7 @@ export default function ExplorePage({
                                   <span className="m3-body-xs m3-muted m3-truncate">
                                     {author || '未知作者'}
                                   </span>
-                                  <div className="m3-row-wrap" style={{ gap: 4 }}>
+                                  <div className="m3-row-wrap m3-gap-1">
                                     {book.kind && <M3Tag tone="neutral" size="xs">{book.kind}</M3Tag>}
                                     {book.wordCount && <M3Tag tone="neutral" size="xs">{book.wordCount}</M3Tag>}
                                   </div>
@@ -1077,7 +1077,7 @@ export default function ExplorePage({
                           </M3Alert>
                         ) : booksHasMore ? (
                           booksLoading ? (
-                            <div className="m3-row m3-body-sm m3-muted" style={{ gap: 8 }}>
+                            <div className="m3-row m3-body-sm m3-muted">
                               <M3Spinner size={16} />
                               <span>正在加载第 {booksPage + 1} 页…</span>
                             </div>

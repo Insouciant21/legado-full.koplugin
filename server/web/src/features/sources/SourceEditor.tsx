@@ -421,8 +421,8 @@ export function SourceEditor({
         className={`m3-source-field${field.fullWidth ? ' m3-source-field-full' : ''}`}
       >
         {isCodeOrMulti ? (
-          <div className="m3-stack" style={{ gap: 4 }}>
-            <div className="m3-between" style={{ gap: 6 }}>
+          <div className="m3-stack m3-gap-1">
+            <div className="m3-between m3-gap-1-5">
               <label className="m3-label-sm m3-muted">
                 {field.label}
                 <span className="m3-mono" style={{ marginLeft: 6, opacity: 0.7 }}>{field.key}</span>
@@ -484,7 +484,7 @@ export function SourceEditor({
   return (
     <>
       <M3Card variant="outlined" className="m3-source-editor-card">
-        <div className="m3-stack" style={{ gap: 12 }}>
+        <div className="m3-stack">
           {/* 顶部工具栏：标题与更多菜单同行，操作按钮独立成行，避免窄屏出现孤立的更多按钮 */}
           <div className="m3-source-editor-header">
             <div className="m3-source-header-top">
@@ -505,8 +505,8 @@ export function SourceEditor({
                   <Icon name="panelLeft" size={18} />
                 </M3IconButton>
               </div>
-              <div className="m3-stack" style={{ gap: 2, minWidth: 0, flex: 1 }}>
-                <div className="m3-row-wrap" style={{ gap: 6 }}>
+              <div className="m3-stack m3-flex-1 m3-gap-0-5">
+                <div className="m3-row-wrap m3-gap-1-5">
                   <span className="m3-title-md m3-truncate">{currentName || '未命名书源'}</span>
                   {isDirty && <M3Tag tone="warning" size="xs">未保存</M3Tag>}
                   {!enabledFlag && <M3Tag tone="neutral" size="xs">停用</M3Tag>}
@@ -633,7 +633,7 @@ export function SourceEditor({
               加载书源中…
             </div>
           ) : mode === 'form' && sourceObj ? (
-            <div className="m3-stack" style={{ gap: 14 }}>
+            <div className="m3-stack m3-gap-3-5">
               {/* 元开关条（对齐 Android BookSourceEditActivity 顶部） */}
               <div className="m3-source-meta-bar">
                 <div className="m3-source-switches">
@@ -711,9 +711,9 @@ export function SourceEditor({
             </div>
           ) : (
             /* 原始 JSON 源码模式 */
-            <div className="m3-stack" style={{ gap: 8 }}>
-              <div className="m3-between" style={{ flexWrap: 'wrap', gap: 8 }}>
-                <div className="m3-row-wrap" style={{ gap: 6 }}>
+            <div className="m3-stack m3-gap-2">
+              <div className="m3-between m3-wrap m3-gap-2">
+                <div className="m3-row-wrap m3-gap-1-5">
                   {parsed.error ? (
                     <M3Tag tone="error" size="xs">JSON 语法错误</M3Tag>
                   ) : (
@@ -721,7 +721,7 @@ export function SourceEditor({
                   )}
                   <span className="m3-body-xs m3-muted m3-mono">{rawText.length} 字符</span>
                 </div>
-                <div className="m3-row" style={{ gap: 6 }}>
+                <div className="m3-row m3-gap-1-5">
                   <M3Button size="xs" variant="text" tone="neutral" onClick={() => setJsonWrap(v => !v)}>
                     {jsonWrap ? '关闭换行' : '自动换行'}
                   </M3Button>

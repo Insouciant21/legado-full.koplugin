@@ -120,8 +120,8 @@ export function RssDebugModal({ sourceId, sourceName, initialKey = '', onClose }
       size="lg"
       zIndex={2660}
       headline={
-        <div className="m3-between" style={{ gap: 8 }}>
-          <div className="m3-row" style={{ gap: 8 }}>
+        <div className="m3-between m3-gap-2">
+          <div className="m3-row">
             <Icon name="bug" size={18} />
             <span className="m3-truncate">调试订阅源 · {sourceName}</span>
           </div>
@@ -150,7 +150,7 @@ export function RssDebugModal({ sourceId, sourceName, initialKey = '', onClose }
         </M3Button>
       }
     >
-      <div className="m3-stack" style={{ gap: 12 }}>
+      <div className="m3-stack">
         <div className="m3-row" style={{ gap: 8, alignItems: 'flex-end' }}>
           <M3TextField
             label="调试入口（分类名或指定 URL，留空自动从首分类开始）"
@@ -195,7 +195,7 @@ export function RssDebugModal({ sourceId, sourceName, initialKey = '', onClose }
           {events.length === 0 ? (
             <div className="m3-body-sm m3-muted" style={{ padding: '12px 4px' }}>
               {running ? (
-                <div className="m3-row" style={{ gap: 8 }}>
+                <div className="m3-row">
                   <M3Spinner size={16} />
                   <span>正在运行调试（任务 {runId}）…</span>
                 </div>
@@ -204,7 +204,7 @@ export function RssDebugModal({ sourceId, sourceName, initialKey = '', onClose }
               )}
             </div>
           ) : (
-            <div className="m3-stack" style={{ gap: 6 }}>
+            <div className="m3-stack m3-gap-1-5">
               {events.map(ev => (
                 <div key={ev.seq} className="m3-row" style={{ gap: 8, alignItems: 'flex-start' }}>
                   <M3Tag tone={ev.state < 0 ? 'error' : ev.finished ? 'success' : 'neutral'}>
@@ -226,7 +226,7 @@ export function RssDebugModal({ sourceId, sourceName, initialKey = '', onClose }
         </M3Card>
 
         {previewArticles.length > 0 && (
-          <div className="m3-stack" style={{ gap: 6 }}>
+          <div className="m3-stack m3-gap-1-5">
             <span className="m3-title-sm">列表预览（{previewArticles.length} 条）</span>
             <div className="m3-stack" style={{ gap: 6, maxHeight: 160, overflowY: 'auto' }}>
               {previewArticles.slice(0, 8).map(item => (
@@ -241,7 +241,7 @@ export function RssDebugModal({ sourceId, sourceName, initialKey = '', onClose }
 
         {(lastListSrc || lastContentSrc) && (
           <M3Collapse summary="查看原始抓取片段（调试）">
-            <div className="m3-stack" style={{ gap: 8 }}>
+            <div className="m3-stack m3-gap-2">
               {lastListSrc && (
                 <pre className="m3-code-block" style={{ maxHeight: 140 }}>
                   {lastListSrc.slice(0, 3000)}

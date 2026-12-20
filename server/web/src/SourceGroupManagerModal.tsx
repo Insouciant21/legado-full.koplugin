@@ -202,9 +202,9 @@ export function SourceGroupManagerModal({ mode = 'book', groups, onChanged, onCl
       size="xl"
       zIndex={2600}
       headline={
-        <div className="m3-between" style={{ flexWrap: 'wrap', gap: 8 }}>
+        <div className="m3-between m3-wrap m3-gap-2">
           <span>{t('source.groupManage', '书源分组')}</span>
-          <div className="m3-row" style={{ gap: 6 }}>
+          <div className="m3-row m3-gap-1-5">
             <M3Tag tone="primary">{localGroups.length} 分组</M3Tag>
             <M3Tag tone="neutral">{sources.length} 书源</M3Tag>
             {ungroupedCount > 0 && <M3Tag tone="warning">{ungroupedCount} 未分组</M3Tag>}
@@ -223,9 +223,9 @@ export function SourceGroupManagerModal({ mode = 'book', groups, onChanged, onCl
         </>
       }
     >
-      <div className="m3-stack" style={{ gap: 16 }}>
-        <div className="m3-stack" style={{ gap: 8 }}>
-          <div className="m3-row" style={{ gap: 6 }}>
+      <div className="m3-stack m3-gap-4">
+        <div className="m3-stack m3-gap-2">
+          <div className="m3-row m3-gap-1-5">
             <Icon name="folder" size={16} />
             <span className="m3-title-sm">已有分组</span>
           </div>
@@ -235,7 +235,7 @@ export function SourceGroupManagerModal({ mode = 'book', groups, onChanged, onCl
               暂无分组
             </div>
           ) : (
-            <div className="m3-stack" style={{ gap: 6 }}>
+            <div className="m3-stack m3-gap-1-5">
               {localGroups.map(group => (
                 <M3Card key={group.name} variant="outlined" style={{ padding: '8px 12px' }}>
                   {editingGroup === group.name ? (
@@ -260,7 +260,7 @@ export function SourceGroupManagerModal({ mode = 'book', groups, onChanged, onCl
                     </div>
                   ) : (
                     <div className="m3-between">
-                      <div className="m3-row" style={{ gap: 10 }}>
+                      <div className="m3-row m3-gap-2-5">
                         <M3Avatar size={32} style={{ fontSize: '0.85rem' }}>
                           {groupInitial(group.name)}
                         </M3Avatar>
@@ -268,7 +268,7 @@ export function SourceGroupManagerModal({ mode = 'book', groups, onChanged, onCl
                         <M3Tag tone="neutral" size="xs">{group.sourceCount} 个</M3Tag>
                         <M3Tag tone="success" size="xs">启用 {group.enabledCount}</M3Tag>
                       </div>
-                      <div className="m3-row" style={{ gap: 2 }}>
+                      <div className="m3-row m3-gap-0-5">
                         <M3IconButton
                           size="sm"
                           disabled={busy}
@@ -291,8 +291,8 @@ export function SourceGroupManagerModal({ mode = 'book', groups, onChanged, onCl
 
         <M3Divider />
 
-        <div className="m3-stack" style={{ gap: 10 }}>
-          <div className="m3-row" style={{ gap: 6 }}>
+        <div className="m3-stack m3-gap-2-5">
+          <div className="m3-row m3-gap-1-5">
             <Icon name="list" size={16} />
             <span className="m3-title-sm">归类书源</span>
           </div>
@@ -318,7 +318,7 @@ export function SourceGroupManagerModal({ mode = 'book', groups, onChanged, onCl
                 style={{ minWidth: 160, flex: 1 }}
               />
             )}
-            <div className="m3-row" style={{ gap: 8 }}>
+            <div className="m3-row">
               <M3Button size="sm" variant="filled" disabled={busy} onClick={handleAddToGroup}>
                 加入分组
               </M3Button>
@@ -328,7 +328,7 @@ export function SourceGroupManagerModal({ mode = 'book', groups, onChanged, onCl
             </div>
           </div>
 
-          <div className="m3-between" style={{ flexWrap: 'wrap', gap: 8 }}>
+          <div className="m3-between m3-wrap m3-gap-2">
             <M3TextField
               clearable
               icon={<Icon name="search" size={15} />}
@@ -337,7 +337,7 @@ export function SourceGroupManagerModal({ mode = 'book', groups, onChanged, onCl
               onChange={setQuery}
               style={{ flex: 1, minWidth: 200 }}
             />
-            <div className="m3-row-wrap" style={{ gap: 4 }}>
+            <div className="m3-row-wrap m3-gap-1">
               <span className="m3-body-xs m3-muted">
                 已选 {selectedIds.size} / {visibleSources.length}
               </span>
@@ -364,7 +364,7 @@ export function SourceGroupManagerModal({ mode = 'book', groups, onChanged, onCl
                       </span>
                     }
                     endIcon={
-                      <span className="m3-row" style={{ gap: 6 }}>
+                      <span className="m3-row m3-gap-1-5">
                         {!source.enabled && <M3Tag tone="neutral" size="xs">已停用</M3Tag>}
                         <M3Tag tone={source.group ? 'primary' : 'warning'} size="xs">
                           {source.group || '未分组'}
@@ -372,7 +372,7 @@ export function SourceGroupManagerModal({ mode = 'book', groups, onChanged, onCl
                       </span>
                     }
                   >
-                    <span className="m3-truncate" style={{ display: 'block' }}>{source.name}</span>
+                    <span className="m3-truncate m3-block">{source.name}</span>
                   </M3ListItem>
                 )
               })}

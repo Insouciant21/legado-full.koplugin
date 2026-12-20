@@ -332,21 +332,21 @@ export default function RssPage({ onManageRssSources }: Props) {
   const singleTargetUrl = safeHttpUrl(sortsResp?.resolvedUrl || activeSource?.sourceUrl)
 
   return (
-    <div className="m3-page m3-stack" style={{ gap: 14 }}>
+    <div className="m3-page m3-stack m3-gap-3-5">
       <div
         className="m3-explore-layout"
         data-mobile-step={mobileStep}
         data-list-collapsed={listCollapsed ? 'true' : 'false'}
       >
         {/* 左侧已启用订阅源栏 */}
-        <aside className="m3-explore-sources-pane m3-stack" style={{ gap: 10 }}>
-          <div className="m3-between" style={{ gap: 8 }}>
-            <div className="m3-row" style={{ gap: 8 }}>
+        <aside className="m3-explore-sources-pane m3-stack m3-gap-2-5">
+          <div className="m3-between m3-gap-2">
+            <div className="m3-row">
               <Icon name="rss" size={18} />
               <span className="m3-title-md">订阅</span>
               <M3Tag tone="primary">{sources.length}</M3Tag>
             </div>
-            <div className="m3-row" style={{ gap: 2 }}>
+            <div className="m3-row m3-gap-0-5">
               <M3IconButton size="sm" title="收藏夹" aria-label="收藏夹" onClick={() => setStarsOpen(true)}>
                 <Icon name="star" size={17} />
               </M3IconButton>
@@ -378,7 +378,7 @@ export default function RssPage({ onManageRssSources }: Props) {
             ]}
           />
 
-          <div className="m3-sources-list-scroll m3-stack" style={{ gap: 8 }}>
+          <div className="m3-sources-list-scroll m3-stack m3-gap-2">
             {sourcesLoading ? (
               <div className="m3-empty-state" style={{ minHeight: 180 }}>
                 <M3Spinner size={20} />
@@ -387,7 +387,7 @@ export default function RssPage({ onManageRssSources }: Props) {
               <M3EmptyState
                 icon={<Icon name="rss" size={26} />}
                 title={
-                  <div className="m3-stack" style={{ gap: 4 }}>
+                  <div className="m3-stack m3-gap-1">
                     <span>{sources.length === 0 ? '暂无已启用订阅源' : '没有匹配的订阅源'}</span>
                     <span className="m3-body-xs m3-muted">
                       {sources.length === 0 ? '点击右上角设置按钮导入或新建 RSS / 规则订阅源。' : '可尝试清空搜索关键词或切换分组。'}
@@ -412,11 +412,11 @@ export default function RssPage({ onManageRssSources }: Props) {
                     style={{ padding: '10px 12px', cursor: 'pointer' }}
                     onClick={() => selectSource(source)}
                   >
-                    <div className="m3-between" style={{ gap: 8 }}>
-                      <div className="m3-row" style={{ gap: 10, minWidth: 0, flex: 1 }}>
+                    <div className="m3-between m3-gap-2">
+                      <div className="m3-row m3-flex-1 m3-gap-2-5">
                         <RssSourceAvatar src={source.sourceIcon} />
-                        <div className="m3-stack" style={{ gap: 2, minWidth: 0, flex: 1 }}>
-                          <div className="m3-row" style={{ gap: 6 }}>
+                        <div className="m3-stack m3-flex-1 m3-gap-0-5">
+                          <div className="m3-row m3-gap-1-5">
                             <span className="m3-title-sm m3-truncate">{source.sourceName}</span>
                             {source.singleUrl && <M3Tag tone="primary">单源</M3Tag>}
                           </div>
@@ -441,13 +441,13 @@ export default function RssPage({ onManageRssSources }: Props) {
               className="m3-sources-empty"
               icon={<Icon name="rss" size={32} />}
               title={
-                <div className="m3-stack" style={{ gap: 4 }}>
+                <div className="m3-stack m3-gap-1">
                   <span>选择一个订阅源开始阅读</span>
                   <span className="m3-body-xs m3-muted">支持标准 RSS / Atom 订阅与 Legado HTML/JS 规则订阅源，支持收藏夹与阅读历史同步。</span>
                 </div>
               }
               action={
-                <div className="m3-row" style={{ gap: 8, flexWrap: 'wrap' }}>
+                <div className="m3-row m3-wrap">
                   <M3Button size="sm" variant="tonal" icon={<Icon name="star" size={15} />} onClick={() => setStarsOpen(true)}>
                     打开收藏夹
                   </M3Button>
@@ -460,9 +460,9 @@ export default function RssPage({ onManageRssSources }: Props) {
           ) : (
             <>
               <M3Card variant="outlined" className="m3-explore-header-card">
-                <div className="m3-stack" style={{ gap: 10 }}>
-                  <div className="m3-between" style={{ flexWrap: 'wrap', gap: 10 }}>
-                    <div className="m3-row" style={{ gap: 8, minWidth: 0, flex: 1 }}>
+                <div className="m3-stack m3-gap-2-5">
+                  <div className="m3-between m3-wrap m3-gap-2-5">
+                    <div className="m3-row m3-flex-1">
                       <M3IconButton
                         size="sm"
                         className="m3-mobile-only"
@@ -481,8 +481,8 @@ export default function RssPage({ onManageRssSources }: Props) {
                         <Icon name="panelLeft" size={17} />
                       </M3IconButton>
                       <RssSourceAvatar src={activeSource.sourceIcon} />
-                      <div className="m3-stack" style={{ gap: 2, minWidth: 0, flex: 1 }}>
-                        <div className="m3-row" style={{ gap: 6, flexWrap: 'wrap' }}>
+                      <div className="m3-stack m3-flex-1 m3-gap-0-5">
+                        <div className="m3-row m3-wrap m3-gap-1-5">
                           <span className="m3-title-md m3-truncate">{activeSource.sourceName}</span>
                           {activeSource.group && <M3Tag tone="neutral">{activeSource.group}</M3Tag>}
                           {activeSource.singleUrl && <M3Tag tone="primary">单源</M3Tag>}
@@ -491,7 +491,7 @@ export default function RssPage({ onManageRssSources }: Props) {
                       </div>
                     </div>
 
-                    <div className="m3-row" style={{ gap: 6, flexWrap: 'wrap' }}>
+                    <div className="m3-row m3-wrap m3-gap-1-5">
                       {!sortsResp?.singleUrl && (
                         <M3Select
                           value={String(articleStyle)}
@@ -551,7 +551,7 @@ export default function RssPage({ onManageRssSources }: Props) {
 
                   {/* 分类标签栏 */}
                   {!sortsResp?.singleUrl && (sortsResp?.sorts.length ?? 0) > 1 && (
-                    <div className="m3-row-wrap" style={{ gap: 6 }}>
+                    <div className="m3-row-wrap m3-gap-1-5">
                       {sortsResp?.sorts.map(sort => (
                         <M3Chip
                           key={`${sort.name}::${sort.url}`}
@@ -567,7 +567,7 @@ export default function RssPage({ onManageRssSources }: Props) {
 
                   {/* 源内搜索 */}
                   {!sortsResp?.singleUrl && activeSource.hasSearch && activeSort && (
-                    <div className="m3-row" style={{ gap: 8 }}>
+                    <div className="m3-row">
                       <M3TextField
                         value={searchKey}
                         placeholder="在该订阅源内搜索…"
@@ -610,22 +610,22 @@ export default function RssPage({ onManageRssSources }: Props) {
 
               {sortsLoading ? (
                 <div className="m3-empty-state" style={{ minHeight: 220 }}>
-                  <div className="m3-row" style={{ gap: 10 }}>
+                  <div className="m3-row m3-gap-2-5">
                     <M3Spinner size={20} />
                     <span className="m3-body-sm m3-muted">正在解析订阅源分类…</span>
                   </div>
                 </div>
               ) : sortsResp?.singleUrl ? (
                 <M3Card variant="outlined" style={{ padding: 20 }}>
-                  <div className="m3-stack" style={{ gap: 12 }}>
-                    <div className="m3-row" style={{ gap: 8 }}>
+                  <div className="m3-stack">
+                    <div className="m3-row">
                       <M3Tag tone="primary">单源模式 (singleUrl)</M3Tag>
                       <span className="m3-body-sm m3-muted">该订阅源直接指向单一网页地址</span>
                     </div>
                     <div className="m3-body-sm m3-mono" style={{ wordBreak: 'break-all' }}>
                       {sortsResp.resolvedUrl || activeSource.sourceUrl}
                     </div>
-                    <div className="m3-row-wrap" style={{ gap: 8 }}>
+                    <div className="m3-row-wrap">
                       {singleTargetUrl && (
                         <M3Button
                           variant="filled"
@@ -648,14 +648,14 @@ export default function RssPage({ onManageRssSources }: Props) {
                 </M3Card>
               ) : articlesLoading ? (
                 <div className="m3-empty-state" style={{ minHeight: 240 }}>
-                  <div className="m3-row" style={{ gap: 10 }}>
+                  <div className="m3-row m3-gap-2-5">
                     <M3Spinner size={20} />
                     <span className="m3-body-sm m3-muted">正在拉取订阅文章…</span>
                   </div>
                 </div>
               ) : articlesError ? (
                 <M3Alert tone="error" icon={<Icon name="alert" size={18} />}>
-                  <div className="m3-stack" style={{ gap: 8 }}>
+                  <div className="m3-stack m3-gap-2">
                     <span>{articlesError}</span>
                     {activeSort && (
                       <div>
@@ -674,7 +674,7 @@ export default function RssPage({ onManageRssSources }: Props) {
                 <M3EmptyState
                   icon={<Icon name="rss" size={28} />}
                   title={
-                    <div className="m3-stack" style={{ gap: 4 }}>
+                    <div className="m3-stack m3-gap-1">
                       <span>当前分类暂无文章</span>
                       <span className="m3-body-xs m3-muted">可点击右上角刷新按钮重新抓取，或打开“调试”排查订阅源规则。</span>
                     </div>
@@ -693,7 +693,7 @@ export default function RssPage({ onManageRssSources }: Props) {
                   }
                 />
               ) : (
-                <div className="m3-stack" style={{ gap: 12 }}>
+                <div className="m3-stack">
                   {capped && (
                     <M3Alert tone="info">
                       该分类已达本地缓存上限，展示最近抓取的文章列表。

@@ -104,7 +104,7 @@ export function BookExportModal({ item, onClose }: Props) {
         </>
       }
     >
-      <div className="m3-stack" style={{ gap: 14 }}>
+      <div className="m3-stack m3-gap-3-5">
         <M3Segmented
           fullWidth
           value={format}
@@ -157,7 +157,7 @@ export function BookExportModal({ item, onClose }: Props) {
           </div>
         )}
 
-        <div className="m3-row-wrap" style={{ gap: 16 }}>
+        <div className="m3-row-wrap m3-gap-4">
           <M3Checkbox label="并发下载" checked={parallel} onChange={setParallel} />
           <M3Checkbox label="净化规则" checked={useReplace} onChange={setUseReplace} />
         </div>
@@ -169,7 +169,7 @@ export function BookExportModal({ item, onClose }: Props) {
         )}
 
         {job && (
-          <div className="m3-surface-box m3-stack" style={{ gap: 10 }}>
+          <div className="m3-surface-box m3-stack m3-gap-2-5">
             <div className="m3-between">
               <span className="m3-title-sm">{job.message}</span>
               <M3Tag tone={job.status === 'failed' ? 'error' : job.status === 'ready' ? 'success' : 'primary'}>

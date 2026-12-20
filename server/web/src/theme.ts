@@ -1,10 +1,10 @@
 import { applyScheme, createScheme, tonalSpot } from 'material/theme/2025'
 import type { ReaderTheme } from './readerSettings'
 
-const THEME_META_COLOR: Record<ReaderTheme, string> = {
-  light: '#F0F4F9',
-  paper: '#F4EFE6',
-  dark: '#111318',
+const THEME_META_FALLBACK: Record<ReaderTheme, string> = {
+  light: '#FAF8FE',
+  paper: '#F7F2E8',
+  dark: '#0D0E12',
 }
 
 const GOOGLE_BLUE_SEED = '#0B57D0'
@@ -46,6 +46,8 @@ export function applyThemeClasses(theme: ReaderTheme): void {
   const key = `${theme}:${mode}`
   if (key !== lastAppliedKey) {
     const seed = theme === 'paper' ? PAPER_INK_SEED : GOOGLE_BLUE_SEED
+    // Use 2025 tonalSpot for calm long-form reading surfaces (avoids neon-mint
+    // secondary/tertiary containers in expressive) while keeping >= 6.02:1 contrast.
     const scheme = createScheme(seed, {
       variant: tonalSpot,
       mode,
@@ -66,5 +68,8 @@ export function applyThemeClasses(theme: ReaderTheme): void {
   }
 
   const meta = document.querySelector('meta[name="theme-color"]')
-  if (meta) meta.setAttribute('content', THEME_META_COLOR[theme])
+  if (meta) {
+    const surfaceColor = root.style.getPropertyValue('--mtrl-sys-color-surface').trim()
+    meta.setAttribute('content', surfaceColor || THEME_META_FALLBACK[theme])
+  }
 }
