@@ -49,7 +49,7 @@ const TOAST_SHADOW_CSS = `
   border-radius: var(--mtrl-sys-shape-corner-small, 8px);
   background-color: var(--mtrl-sys-color-inverse-surface, #322f35);
   color: var(--mtrl-sys-color-inverse-on-surface, #f5eff7);
-  box-shadow: 0 6px 14px 4px rgba(0, 0, 0, 0.14), 0 2px 4px rgba(0, 0, 0, 0.18);
+  box-shadow: 0 6px 14px 4px color-mix(in srgb, var(--mtrl-sys-color-shadow, #000000) 14%, transparent), 0 2px 4px color-mix(in srgb, var(--mtrl-sys-color-shadow, #000000) 18%, transparent);
   font-family: var(--font-sans, system-ui, -apple-system, sans-serif);
   font-size: 0.875rem;
   line-height: 1.45;

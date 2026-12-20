@@ -360,6 +360,7 @@ export default function SourcesPage({
         <div className="m3-sources-list-pane m3-surface-box m3-stack" style={{ gap: 10 }}>
           <M3TextField
             clearable
+            density="compact"
             icon={<Icon name="search" size={16} />}
             placeholder="搜索书源名称、域名或分组"
             value={query}
@@ -386,6 +387,7 @@ export default function SourcesPage({
           {allGroups.length > 0 && (
             <M3Select
               aria-label="按分组筛选书源"
+              density="compact"
               value={groupFilter}
               onChange={setGroupFilter}
               options={[

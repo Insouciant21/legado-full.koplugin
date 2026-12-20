@@ -677,40 +677,42 @@ export default function ShelfPage({ onOpenBook, onOpenTasks, onShelfItemsChange,
         </div>
 
         <div className="m3-row-wrap" style={{ gap: 8 }}>
-          <M3Button
-            size="sm"
-            variant="outlined"
-            tone="neutral"
-            loading={refreshRunning}
-            disabled={refreshRunning || uploading || visibleRefreshableItems.length === 0}
-            icon={<Icon name="refresh" size={15} />}
-            onClick={() => void refreshBooks(visibleItems)}
-          >
-            {refreshRunning
-              ? `${refreshStatus?.completed ?? 0}/${refreshStatus?.total ?? 0}`
-              : onlyFinishedRefresh ? '更新已读完' : '更新目录'}
-          </M3Button>
+          <div className="m3-row" style={{ gap: 4 }}>
+            <M3Button
+              size="sm"
+              variant="outlined"
+              tone="neutral"
+              loading={refreshRunning}
+              disabled={refreshRunning || uploading || visibleRefreshableItems.length === 0}
+              icon={<Icon name="refresh" size={15} />}
+              onClick={() => void refreshBooks(visibleItems)}
+            >
+              {refreshRunning
+                ? `${refreshStatus?.completed ?? 0}/${refreshStatus?.total ?? 0}`
+                : onlyFinishedRefresh ? '更新已读完' : '更新目录'}
+            </M3Button>
 
-          <M3DropdownMenu
-            trigger={
-              <M3IconButton size="sm" variant="outlined" title="更新选项">
-                <Icon name="chevronDown" size={16} />
-              </M3IconButton>
-            }
-            items={[
-              {
-                key: 'only-finished',
-                label: `${onlyFinishedRefresh ? '✓ ' : ''}仅更新已读完`,
-                onClick: () => setOnlyFinished(!onlyFinishedRefresh),
-              },
-              {
-                key: 'manage-groups',
-                label: '管理分组',
-                icon: <Icon name="folder" size={15} />,
-                onClick: () => setManagingGroups(true),
-              },
-            ]}
-          />
+            <M3DropdownMenu
+              trigger={
+                <M3IconButton size="sm" variant="outlined" title="更新选项" aria-label="更新选项">
+                  <Icon name="chevronDown" size={16} />
+                </M3IconButton>
+              }
+              items={[
+                {
+                  key: 'only-finished',
+                  label: `${onlyFinishedRefresh ? '✓ ' : ''}仅更新已读完`,
+                  onClick: () => setOnlyFinished(!onlyFinishedRefresh),
+                },
+                {
+                  key: 'manage-groups',
+                  label: '管理分组',
+                  icon: <Icon name="folder" size={15} />,
+                  onClick: () => setManagingGroups(true),
+                },
+              ]}
+            />
+          </div>
 
           <input
             ref={fileInputRef}
@@ -834,7 +836,7 @@ export default function ShelfPage({ onOpenBook, onOpenTasks, onShelfItemsChange,
                         {total > 0 ? ` · ${pct}%` : ''}
                         {item.author ? ` · ${item.author}` : ''}
                       </span>
-                      {total > 0 && <M3Progress value={pct} />}
+                      {total > 0 && <M3Progress value={pct} shape="flat" />}
                     </div>
                     <Icon name="chevronRight" size={16} />
                   </div>
@@ -874,7 +876,7 @@ export default function ShelfPage({ onOpenBook, onOpenTasks, onShelfItemsChange,
           </M3IconButton>
         </div>
 
-        <div className="m3-row-wrap" style={{ gap: 10 }}>
+        <div className="m3-shelf-filter-bar">
           <div className="m3-scroll-row" style={{ flex: '1 1 auto' }}>
             {([
               ['all', '全部'],
@@ -889,36 +891,42 @@ export default function ShelfPage({ onOpenBook, onOpenTasks, onShelfItemsChange,
             ))}
           </div>
 
-          <div className="m3-row-wrap" style={{ gap: 8 }}>
+          <div className="m3-shelf-controls">
             <M3TextField
               clearable
+              density="compact"
               icon={<Icon name="search" size={15} />}
-              placeholder="筛选书名 / 作者 / 书源"
+              placeholder="书名、作者或书源"
+              aria-label="筛选书名、作者或书源"
               value={searchQuery}
               onChange={setSearchQuery}
-              style={{ width: 200 }}
+              className="m3-shelf-search"
             />
-            <M3Select
-              aria-label="排序方式"
-              value={sortMode}
-              onChange={v => setSortMode((v as ShelfSortMode) || 'lastRead')}
-              style={{ width: 144 }}
-              options={[
-                { value: 'lastRead', label: '最近阅读' },
-                { value: 'latestUpdate', label: '最近更新' },
-                { value: 'progress', label: '阅读进度' },
-                { value: 'name', label: '书名排序' },
-              ]}
-            />
-            <M3Segmented
-              value={viewMode}
-              onChange={handleViewModeChange}
-              aria-label="视图切换"
-              options={[
-                { value: 'grid', label: '网格', icon: <Icon name="grid" size={14} /> },
-                { value: 'list', label: '列表', icon: <Icon name="list" size={14} /> },
-              ]}
-            />
+            <div className="m3-shelf-sort-view">
+              <M3Select
+                aria-label="排序方式"
+                density="compact"
+                value={sortMode}
+                onChange={v => setSortMode((v as ShelfSortMode) || 'lastRead')}
+                className="m3-shelf-sort"
+                options={[
+                  { value: 'lastRead', label: '最近阅读' },
+                  { value: 'latestUpdate', label: '最近更新' },
+                  { value: 'progress', label: '阅读进度' },
+                  { value: 'name', label: '书名排序' },
+                ]}
+              />
+              <M3Segmented
+                value={viewMode}
+                onChange={handleViewModeChange}
+                size="s"
+                aria-label="视图切换"
+                options={[
+                  { value: 'grid', label: '网格', icon: <Icon name="grid" size={14} /> },
+                  { value: 'list', label: '列表', icon: <Icon name="list" size={14} /> },
+                ]}
+              />
+            </div>
           </div>
         </div>
       </div>
@@ -1074,7 +1082,7 @@ export default function ShelfPage({ onOpenBook, onOpenTasks, onShelfItemsChange,
 
                     <div className="m3-row" style={{ gap: 10 }}>
                       <div style={{ flex: 1, maxWidth: 260 }}>
-                        <M3Progress value={isCaching ? cachePct : readingPct} />
+                        <M3Progress value={isCaching ? cachePct : readingPct} shape={isCaching ? 'wavy' : 'flat'} />
                       </div>
                       <span className="m3-body-xs m3-muted" style={{ fontVariantNumeric: 'tabular-nums' }}>
                         {item.isReadFinished
@@ -1140,6 +1148,7 @@ export default function ShelfPage({ onOpenBook, onOpenTasks, onShelfItemsChange,
                       : undefined,
                 }}
               >
+                <div className="legado-book-card-body">
                 {/* Cover */}
                 <div
                   className="legado-cover-frame"
@@ -1254,7 +1263,7 @@ export default function ShelfPage({ onOpenBook, onOpenTasks, onShelfItemsChange,
                       </span>
                       {timeLabel && <span className="m3-body-xs m3-muted">{timeLabel}</span>}
                     </div>
-                    {readingTotal > 0 && <M3Progress value={item.isReadFinished ? 100 : readingPct} />}
+                    {readingTotal > 0 && <M3Progress value={item.isReadFinished ? 100 : readingPct} shape="flat" />}
                   </div>
 
                   {/* Status / Group / Error Chips */}
@@ -1312,6 +1321,7 @@ export default function ShelfPage({ onOpenBook, onOpenTasks, onShelfItemsChange,
                     </M3IconButton>
                   </div>
                 )}
+                </div>
               </M3Card>
             )
           })}

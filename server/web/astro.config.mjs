@@ -1,8 +1,11 @@
 import { appendFileSync, existsSync, readFileSync } from 'node:fs'
-import { resolve } from 'node:path'
+import { dirname, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import react from '@astrojs/react'
 import { AstroPWAIntegration } from '@vite-pwa/astro'
 import { defineConfig } from 'astro/config'
+
+const materialStylesDir = dirname(fileURLToPath(import.meta.resolve('material/styles/base-elements')))
 
 const PWA_ACTIVATE_RELOAD = `
 /* legado-activate-reload */
@@ -137,6 +140,12 @@ export default defineConfig({
     }),
   ],
   vite: {
+    resolve: {
+      alias: {
+        '@material-base-elements-css': resolve(materialStylesDir, 'base-elements.css'),
+        '@material-typography-css': resolve(materialStylesDir, 'typography.css'),
+      },
+    },
     ssr: {
       noExternal: ['material'],
     },

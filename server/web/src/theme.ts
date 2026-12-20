@@ -40,7 +40,7 @@ export function applyThemeClasses(theme: ReaderTheme): void {
 
   const mode = theme === 'dark' ? 'dark' : 'light'
   root.setAttribute('data-theme-mode', mode)
-  root.setAttribute('data-theme', theme === 'paper' ? 'paper' : 'expressive')
+  root.setAttribute('data-theme', theme === 'paper' ? 'paper' : 'legado')
   root.style.colorScheme = mode
 
   const key = `${theme}:${mode}`
@@ -59,7 +59,8 @@ export function applyThemeClasses(theme: ReaderTheme): void {
         root.style.setProperty(token, value)
       }
     } else {
-      root.style.removeProperty('--mtrl-sys-color-background')
+      // applyScheme (material/theme/2025) does not emit --mtrl-sys-color-background.
+      root.style.setProperty('--mtrl-sys-color-background', 'var(--mtrl-sys-color-surface)')
     }
     lastAppliedKey = key
   }

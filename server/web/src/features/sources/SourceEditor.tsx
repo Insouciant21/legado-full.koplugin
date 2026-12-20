@@ -485,9 +485,9 @@ export function SourceEditor({
     <>
       <M3Card variant="outlined" className="m3-source-editor-card">
         <div className="m3-stack" style={{ gap: 12 }}>
-          {/* 顶部工具栏 */}
+          {/* 顶部工具栏：标题与更多菜单同行，操作按钮独立成行，避免窄屏出现孤立的更多按钮 */}
           <div className="m3-source-editor-header">
-            <div className="m3-row" style={{ gap: 8, minWidth: 0, flex: '1 1 200px' }}>
+            <div className="m3-source-header-top">
               {onBack && (
                 <div className="m3-mobile-only">
                   <M3IconButton size="sm" title="返回列表" onClick={onBack}>
@@ -515,11 +515,65 @@ export function SourceEditor({
                   <span className="m3-body-xs m3-muted m3-mono m3-truncate">{currentUrl}</span>
                 )}
               </div>
+              <div className="m3-source-header-more">
+                <M3DropdownMenu
+                  placement="bottom-end"
+                  trigger={
+                    <M3IconButton size="sm" title="更多操作" aria-label="更多操作">
+                      <Icon name="more" size={18} />
+                    </M3IconButton>
+                  }
+                  items={[
+                    {
+                      key: 'variable',
+                      label: '设置源变量',
+                      icon: <Icon name="braces" size={15} />,
+                      onClick: () => void ensureSavedThen(() => setShowVariableModal(true)),
+                    },
+                    {
+                      key: 'validate',
+                      label: '结构校验',
+                      icon: <Icon name="checkCircle" size={15} />,
+                      onClick: () => void handleValidate(),
+                    },
+                    {
+                      key: 'copy',
+                      label: '复制 JSON',
+                      icon: <Icon name="copy" size={15} />,
+                      onClick: () => void handleCopyJson(),
+                    },
+                    {
+                      key: 'paste',
+                      label: '粘贴覆盖',
+                      icon: <Icon name="paste" size={15} />,
+                      onClick: () => void handlePasteJson(),
+                    },
+                    ...(!isCreating && selected
+                      ? [
+                          {
+                            key: 'clear-cookie',
+                            label: '清空登录与 Cookie',
+                            icon: <Icon name="cookie" size={15} />,
+                            onClick: () => void handleClearCookie(),
+                          },
+                          {
+                            key: 'delete',
+                            label: '删除书源',
+                            icon: <Icon name="trash" size={15} />,
+                            danger: true,
+                            onClick: () => void handleDelete(),
+                          },
+                        ]
+                      : []),
+                  ]}
+                />
+              </div>
             </div>
 
-            <div className="m3-row-wrap" style={{ gap: 8, alignItems: 'center' }}>
+            <div className="m3-source-header-actions">
               <M3Segmented
                 aria-label="编辑模式"
+                size="s"
                 value={mode}
                 onChange={handleModeChange}
                 options={[
@@ -565,58 +619,6 @@ export function SourceEditor({
               >
                 保存
               </M3Button>
-
-              <M3DropdownMenu
-                placement="bottom-end"
-                trigger={
-                  <M3IconButton size="sm" title="更多操作">
-                    <Icon name="more" size={18} />
-                  </M3IconButton>
-                }
-                items={[
-                  {
-                    key: 'variable',
-                    label: '设置源变量',
-                    icon: <Icon name="braces" size={15} />,
-                    onClick: () => void ensureSavedThen(() => setShowVariableModal(true)),
-                  },
-                  {
-                    key: 'validate',
-                    label: '结构校验',
-                    icon: <Icon name="checkCircle" size={15} />,
-                    onClick: () => void handleValidate(),
-                  },
-                  {
-                    key: 'copy',
-                    label: '复制 JSON',
-                    icon: <Icon name="copy" size={15} />,
-                    onClick: () => void handleCopyJson(),
-                  },
-                  {
-                    key: 'paste',
-                    label: '粘贴覆盖',
-                    icon: <Icon name="paste" size={15} />,
-                    onClick: () => void handlePasteJson(),
-                  },
-                  ...(!isCreating && selected
-                    ? [
-                        {
-                          key: 'clear-cookie',
-                          label: '清空登录与 Cookie',
-                          icon: <Icon name="cookie" size={15} />,
-                          onClick: () => void handleClearCookie(),
-                        },
-                        {
-                          key: 'delete',
-                          label: '删除书源',
-                          icon: <Icon name="trash" size={15} />,
-                          danger: true,
-                          onClick: () => void handleDelete(),
-                        },
-                      ]
-                    : []),
-                ]}
-              />
             </div>
           </div>
 
@@ -634,7 +636,7 @@ export function SourceEditor({
             <div className="m3-stack" style={{ gap: 14 }}>
               {/* 元开关条（对齐 Android BookSourceEditActivity 顶部） */}
               <div className="m3-source-meta-bar">
-                <div className="m3-row-wrap" style={{ gap: 16 }}>
+                <div className="m3-source-switches">
                   <M3Switch
                     label="启用"
                     checked={enabledFlag}
@@ -651,9 +653,10 @@ export function SourceEditor({
                     onChange={checked => updateObject(patchTopLevelValue(sourceObj, 'enabledCookieJar', checked))}
                   />
                 </div>
-                <div style={{ width: 156 }}>
+                <div className="m3-source-type-select">
                   <M3Select
                     aria-label="书源类型"
+                    density="compact"
                     value={sourceTypeVal}
                     onChange={next => {
                       const num = Number.parseInt(next, 10)
