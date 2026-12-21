@@ -2325,7 +2325,10 @@ mark.legado-highlight {
   overflow-y: auto;
   overscroll-behavior: contain;
   scrollbar-width: thin;
-  padding-top: 4px;
+  /* Reserve 8px vertical breathing room so MD3e 48dp touch targets (::after
+     extending 4px past 40px buttons/sliders) and 3px focus rings do not
+     trigger a spurious scrollbar on short dialogs. */
+  padding-block: 8px;
 }
 
 /* Tabs scrolling viewport: trim default 52px inline padding and hide scrollbar */
