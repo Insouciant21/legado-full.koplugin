@@ -10,6 +10,7 @@ import {
   SearchResult,
   SourceSummary,
 } from '../../api'
+import { confirmDialog } from '../../ConfirmDialog'
 import { AutomationCenter } from '../../AutomationCenter'
 import { BookCover } from '../../BookCover'
 import { BookExportModal } from '../../BookExportModal'
@@ -371,7 +372,13 @@ export default function ShelfPage({ onOpenBook, onOpenTasks, onShelfItemsChange,
   }, [items])
 
   const remove = async (item: BookshelfItem) => {
-    if (!confirm(t('shelf.removeFromShelfConfirmDetailed', '移出“{{name}}”将清除书架、阅读进度和缓存封面，确定继续吗？', { name: item.name }))) return
+    const confirmed = await confirmDialog({
+      title: t('shelf.removeFromShelfTitle', '移出书架'),
+      message: t('shelf.removeFromShelfConfirmDetailed', '移出“{{name}}”将清除书架、阅读进度和缓存封面，确定继续吗？', { name: item.name }),
+      confirmLabel: t('shelf.removeAction', '移出'),
+      tone: 'danger',
+    })
+    if (!confirmed) return
     try {
       await api.removeFromBookshelf(item.sourceId, item.bookUrl)
       setItems(values => values.filter(value => value.sourceId !== item.sourceId || value.bookUrl !== item.bookUrl))
@@ -639,7 +646,13 @@ export default function ShelfPage({ onOpenBook, onOpenTasks, onShelfItemsChange,
   const handleBatchDelete = async () => {
     const keys = getSelectedBookKeys()
     if (keys.length === 0) return
-    if (!confirm(`确定将选中的 ${keys.length} 本书籍移出书架吗？将清除阅读进度与离线缓存。`)) return
+    const confirmed = await confirmDialog({
+      title: '批量移出书架',
+      message: `确定将选中的 ${keys.length} 本书籍移出书架吗？将清除阅读进度与离线缓存。`,
+      confirmLabel: '移出',
+      tone: 'danger',
+    })
+    if (!confirmed) return
     try {
       await api.batchBookshelf({ action: 'delete', items: keys })
       toast.info(`已移出 ${keys.length} 本书籍`)

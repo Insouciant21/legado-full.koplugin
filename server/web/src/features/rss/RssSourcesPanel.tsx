@@ -9,6 +9,7 @@ import {
   splitSourceGroups,
   UNGROUPED_SOURCE_GROUP,
 } from '../../api'
+import { confirmDialog, promptDialog } from '../../ConfirmDialog'
 import { Icon } from '../../icons'
 import { NetworkImportModal } from '../../NetworkImportModal'
 import { SourceGroupManagerModal } from '../../SourceGroupManagerModal'
@@ -147,9 +148,17 @@ export default function RssSourcesPanel({ selectedId, onSelectId }: Props) {
     })
   }, [groupFilter, query, sources, statusFilter])
 
-  const selectItem = (item: RssSourceSummary) => {
+  const selectItem = async (item: RssSourceSummary) => {
     if (item.id === activeId && !isCreating) return
-    if (editorDirty && !window.confirm('当前编辑尚未保存，确定切换订阅源吗？')) return
+    if (editorDirty) {
+      const confirmed = await confirmDialog({
+        title: '放弃未保存更改',
+        message: '当前编辑尚未保存，确定切换订阅源吗？',
+        confirmLabel: '放弃并切换',
+        tone: 'danger',
+      })
+      if (!confirmed) return
+    }
     setEditorDirty(false)
     setIsCreating(false)
     setActiveDetail(null)
@@ -204,11 +213,23 @@ export default function RssSourcesPanel({ selectedId, onSelectId }: Props) {
     }
     let group: string | undefined
     if (action === 'set_group') {
-      const next = window.prompt('输入目标分组名称（留空移至未分组）：', groupFilter && groupFilter !== UNGROUPED_SOURCE_GROUP ? groupFilter : '')
+      const next = await promptDialog({
+        title: '设置订阅源分组',
+        message: '输入目标分组名称（留空移至未分组）：',
+        label: '分组名称',
+        defaultValue: groupFilter && groupFilter !== UNGROUPED_SOURCE_GROUP ? groupFilter : '',
+        confirmLabel: '确定',
+      })
       if (next === null) return
       group = next.trim()
     } else if (action === 'delete') {
-      if (!window.confirm(`确定删除选中的 ${ids.length} 个订阅源吗？`)) return
+      const confirmed = await confirmDialog({
+        title: '删除订阅源',
+        message: `确定删除选中的 ${ids.length} 个订阅源吗？`,
+        confirmLabel: '删除',
+        tone: 'danger',
+      })
+      if (!confirmed) return
     }
     setBusyBatch(true)
     try {
@@ -254,8 +275,16 @@ export default function RssSourcesPanel({ selectedId, onSelectId }: Props) {
               size="xs"
               variant="filled"
               icon={<Icon name="plus" size={14} />}
-              onClick={() => {
-                if (editorDirty && !window.confirm('当前编辑尚未保存，确定新建订阅源吗？')) return
+              onClick={async () => {
+                if (editorDirty) {
+                  const confirmed = await confirmDialog({
+                    title: '放弃未保存更改',
+                    message: '当前编辑尚未保存，确定新建订阅源吗？',
+                    confirmLabel: '放弃并新建',
+                    tone: 'danger',
+                  })
+                  if (!confirmed) return
+                }
                 detailReqSeqRef.current += 1
                 setEditorDirty(false)
                 setIsCreating(true)
@@ -390,7 +419,7 @@ export default function RssSourcesPanel({ selectedId, onSelectId }: Props) {
                         return next
                       })
                     } else {
-                      selectItem(item)
+                      void selectItem(item)
                     }
                   }}
                 >

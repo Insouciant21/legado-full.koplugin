@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { api, type RssReadHistoryItem } from '../../api'
+import { confirmDialog } from '../../ConfirmDialog'
 import { Icon } from '../../icons'
 import { toast } from '../../Toast'
 import {
@@ -72,7 +73,13 @@ export function RssHistoryModal({ onClose, onChanged }: Props) {
   }
 
   const handleClear = async () => {
-    if (!window.confirm('确定清空全部订阅阅读历史吗？文章已读标记将同步清除。')) return
+    const confirmed = await confirmDialog({
+      title: '清空阅读历史',
+      message: '确定清空全部订阅阅读历史吗？文章已读标记将同步清除。',
+      confirmLabel: '清空',
+      tone: 'danger',
+    })
+    if (!confirmed) return
     try {
       await api.clearRssHistory()
       setItems([])

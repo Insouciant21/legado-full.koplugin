@@ -10,6 +10,7 @@ import {
   SourceSummary,
   streamSearch,
 } from '../../api'
+import { confirmDialog } from '../../ConfirmDialog'
 import { BookCover } from '../../BookCover'
 import { CacheConcurrencyDialog } from '../../CacheConcurrencyDialog'
 import { Icon } from '../../icons'
@@ -740,7 +741,12 @@ export function BookManageModal({
                 title={ignoringEmptyChapter ? t('shelf.ignoreEmptyChapterBusy', '处理中…') : t('shelf.ignoreEmptyChapter', '将失败空章标为空卷')}
                 busy={ignoringEmptyChapter}
                 onClick={async () => {
-                  if (!window.confirm(t('shelf.ignoreEmptyChapterConfirm', '确认将该失败空章标记为空卷标题并重新校验全书？'))) return
+                  const confirmed = await confirmDialog({
+                    title: t('shelf.ignoreEmptyChapter', '将失败空章标为空卷'),
+                    message: t('shelf.ignoreEmptyChapterConfirm', '确认将该失败空章标记为空卷标题并重新校验全书？'),
+                    confirmLabel: '确认标记',
+                  })
+                  if (!confirmed) return
                   setIgnoringEmptyChapter(true)
                   try {
                     const result = await api.ignoreFailedEmptyChapter(item.sourceId, item.bookUrl)
@@ -957,7 +963,13 @@ export function GroupManageModal({
     const confirmMsg = group.bookCount > 0
       ? t('shelf.deleteGroupConfirmWithCount', '确定删除分组「{{name}}」吗？组内 {{count}} 本书籍将自动归入“未分组”，书籍不会被删除。', { name: group.name, count: group.bookCount })
       : t('shelf.deleteGroupConfirm', '确定删除分组「{{name}}」吗？', { name: group.name })
-    if (!confirm(confirmMsg)) return
+    const confirmed = await confirmDialog({
+      title: '删除分组',
+      message: confirmMsg,
+      confirmLabel: '删除',
+      tone: 'danger',
+    })
+    if (!confirmed) return
     setBusy(true)
     setError('')
     try {

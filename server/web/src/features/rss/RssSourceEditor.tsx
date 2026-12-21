@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import { api, type RssSourceDetail } from '../../api'
+import { confirmDialog } from '../../ConfirmDialog'
 import { Icon } from '../../icons'
 import { SourceLoginModal } from '../../SourceLoginModal'
 import { toast } from '../../Toast'
@@ -198,7 +199,13 @@ export function RssSourceEditor({
 
   const handleDelete = async () => {
     if (!detail) return
-    if (!window.confirm(`确定删除订阅源「${detail.sourceName}」吗？关联的文章缓存也会清理（收藏记录保留）。`)) return
+    const confirmed = await confirmDialog({
+      title: '删除订阅源',
+      message: `确定删除订阅源「${detail.sourceName}」吗？关联的文章缓存也会清理（收藏记录保留）。`,
+      confirmLabel: '删除',
+      tone: 'danger',
+    })
+    if (!confirmed) return
     try {
       await api.deleteRssSource(detail.id)
       toast.success('已删除订阅源')

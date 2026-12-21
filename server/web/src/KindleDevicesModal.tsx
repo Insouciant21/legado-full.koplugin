@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { confirmDialog } from './ConfirmDialog'
 import {
   api,
   getCsrfToken,
@@ -243,7 +244,13 @@ export function KindleDevicesModal({
   }
 
   const revoke = async (device: KindleDevice) => {
-    if (!window.confirm(`撤销设备“${device.device_name}”吗？撤销后，该设备将无法同步书架和阅读进度。`)) return
+    const confirmed = await confirmDialog({
+      title: '撤销设备',
+      message: `撤销设备“${device.device_name}”吗？撤销后，该设备将无法同步书架和阅读进度。`,
+      confirmLabel: '撤销',
+      tone: 'danger',
+    })
+    if (!confirmed) return
     setBusy(device.device_id)
     setError('')
     try {
@@ -257,7 +264,13 @@ export function KindleDevicesModal({
   }
 
   const deleteRevoked = async (device: KindleDevice) => {
-    if (!window.confirm(`永久删除已撤销设备“${device.device_name}”吗？该操作不可恢复。`)) return
+    const confirmed = await confirmDialog({
+      title: '永久删除设备',
+      message: `永久删除已撤销设备“${device.device_name}”吗？该操作不可恢复。`,
+      confirmLabel: '永久删除',
+      tone: 'danger',
+    })
+    if (!confirmed) return
     setBusy(device.device_id)
     setError('')
     try {
@@ -295,7 +308,12 @@ export function KindleDevicesModal({
 
   const publishDraft = async () => {
     if (!draft || draft.changes.length === 0 || publishing) return
-    if (!window.confirm('立即上架当前改动？书籍需要先完成全本缓存。')) return
+    const confirmed = await confirmDialog({
+      title: '立即上架',
+      message: '立即上架当前改动？书籍需要先完成全本缓存。',
+      confirmLabel: '上架',
+    })
+    if (!confirmed) return
     setPublishing(true)
     setError('')
     try {

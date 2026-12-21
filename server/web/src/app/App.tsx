@@ -25,6 +25,7 @@ import { loadMediaReaderState, loadReaderSettings, ReaderSettings, saveReaderSet
 import { cleanAuthor, cleanTitle } from '../searchFilters'
 import { useSearchStore } from '../searchStore'
 import { applyThemeClasses } from '../theme'
+import { ConfirmDialogHost } from '../ConfirmDialog'
 import { toast, ToastContainer } from '../Toast'
 import { M3Spinner } from '../ui/m3'
 import { VerificationPanel } from '../VerificationPanel'
@@ -388,6 +389,7 @@ export default function App() {
   return (
     <>
       <ToastContainer />
+      <ConfirmDialogHost />
       <PwaManager />
       {!ready ? (
         loadingFallback
