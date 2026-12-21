@@ -2040,6 +2040,7 @@ export function M3DropdownMenu({
 }: M3DropdownMenuProps) {
   const triggerRef = useRef<HTMLSpanElement | null>(null)
   const menuRef = useRef<HTMLElement | null>(null)
+  const escapeDismissRef = useRef(false)
   const [open, setOpen] = useState(false)
   const [anchorEl, setAnchorEl] = useState<HTMLElement | null>(null)
 
@@ -2047,6 +2048,29 @@ export function M3DropdownMenu({
     const host = menuRef.current
     if (!host) return
     host.inert = !open
+  }, [open])
+
+  useIsomorphicLayoutEffect(() => {
+    if (!open || typeof document === 'undefined') {
+      escapeDismissRef.current = false
+      return
+    }
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        escapeDismissRef.current = true
+      } else if (event.key === 'Tab') {
+        escapeDismissRef.current = false
+      }
+    }
+    const handlePointerDown = () => {
+      escapeDismissRef.current = false
+    }
+    document.addEventListener('keydown', handleKeyDown, true)
+    document.addEventListener('pointerdown', handlePointerDown, true)
+    return () => {
+      document.removeEventListener('keydown', handleKeyDown, true)
+      document.removeEventListener('pointerdown', handlePointerDown, true)
+    }
   }, [open])
 
   const toggle = useCallback((event: React.MouseEvent<HTMLElement>) => {
@@ -2074,26 +2098,18 @@ export function M3DropdownMenu({
         dense
         onOpen={event => {
           event.stopPropagation()
+          escapeDismissRef.current = false
           if (menuRef.current) menuRef.current.inert = false
           setOpen(true)
         }}
         onClose={event => {
           event.stopPropagation()
-          const detail = (event as CustomEvent<{ restoreFocus?: boolean; originalEvent?: Event }>).detail
-          const active = typeof document !== 'undefined' ? document.activeElement : null
+          const closedByEscape = escapeDismissRef.current
+          escapeDismissRef.current = false
           const menuHost = menuRef.current
-          const wasKeyboardOrMenuFocused =
-            detail?.restoreFocus !== false
-            && !(detail?.originalEvent instanceof PointerEvent || detail?.originalEvent instanceof MouseEvent)
-            && (
-              !active
-              || active === document.body
-              || active === document.documentElement
-              || (menuHost !== null && (active === menuHost || menuHost.contains(active)))
-            )
           if (menuHost) menuHost.inert = true
           setOpen(false)
-          if (wasKeyboardOrMenuFocused) {
+          if (closedByEscape) {
             const triggerControl = triggerRef.current?.querySelector<HTMLElement>(
               'm-icon-button:not([disabled]), m-button:not([disabled]), button:not([disabled]), [tabindex]:not([tabindex="-1"])',
             )
@@ -2107,6 +2123,7 @@ export function M3DropdownMenu({
         }}
         onSelect={event => {
           event.stopPropagation()
+          escapeDismissRef.current = false
           const key = (event as CustomEvent<{ value: string }>).detail?.value
           const matched = items.find(item => item.key === key)
           if (menuRef.current) menuRef.current.inert = true

@@ -1141,6 +1141,10 @@ mark.legado-highlight {
 
 :root:has(.legado-batch-affix) .legado-verification-fab {
   bottom: var(--legado-batch-toolbar-clearance, max(124px, calc(116px + var(--safe-bottom))));
+  /* Snap immediately above the batch toolbar when entering batch mode so the
+     FAB never transiently overlaps batch buttons during the initial frames;
+     exiting batch mode still uses the spring transition on .legado-verification-fab. */
+  transition: none;
 }
 
 @media (max-width: 839px) {
@@ -1421,11 +1425,12 @@ mark.legado-highlight {
   transition: background-color 140ms var(--m3-spring-effects-default), transform 120ms var(--m3-spring-spatial-fast), opacity 120ms ease;
 }
 
-/* Expand vertical hit target to 48dp strictly within .m3-login-flex-item 4px padding (zero neighbor overlap). */
+/* Expand vertical hit target to 48dp (38px padding-box + 5px top/bottom = 48px,
+   strictly within .m3-login-flex-item 4px outer padding with zero neighbor overlap). */
 .m3-login-fillet-btn::after {
   content: '';
   position: absolute;
-  inset: -4px -2px;
+  inset: -5px -3px;
 }
 
 .m3-login-fillet-btn:focus-visible {
@@ -1549,10 +1554,6 @@ mark.legado-highlight {
     var(--mtrl-sys-color-on-primary-container) 12%,
     var(--mtrl-sys-color-primary-container)
   );
-}
-
-.m3-explore-cat-active:hover:not(:disabled) {
-  background-color: var(--mtrl-sys-color-primary-container);
 }
 
 .m3-explore-cat-collapsed {
@@ -1959,13 +1960,13 @@ mark.legado-highlight {
 }
 
 .m3-select-wrap-clearable m-select::part(input) {
-  padding-inline-end: 78px;
+  padding-inline-end: 84px;
 }
 
 .m3-select-clear-btn {
   position: absolute;
   top: 50%;
-  right: 44px;
+  right: 48px;
   transform: translateY(-50%);
   display: inline-flex;
   align-items: center;
@@ -1981,7 +1982,7 @@ mark.legado-highlight {
   transition: background-color 140ms var(--m3-spring-effects-default), color 140ms ease;
 }
 
-/* 48x48dp touch target stopping at right: 34px so it never overlaps the trailing select chevron. */
+/* 48x48dp touch target stopping at right: 38px (2px clear of the trailing 24px chevron at right: 36px). */
 .m3-select-clear-btn::after {
   content: '';
   position: absolute;
