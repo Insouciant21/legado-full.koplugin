@@ -1272,7 +1272,7 @@ export default function ShelfPage({ onOpenBook, onOpenTasks, onShelfItemsChange,
                         alignItems: 'center',
                         justifyContent: 'center',
                         gap: 6,
-                        background: 'color-mix(in srgb, var(--surface) 84%, transparent)',
+                        background: 'color-mix(in srgb, var(--legado-surface-elevated) 84%, transparent)',
                       }}
                     >
                       <M3Spinner size={22} />

@@ -44,7 +44,7 @@
 
 ## Upgrading to 3.17
 
-- [Upgrading to 3.17](https://md3.io/develop/upgrading.md): What changes when an app moves from 3.16 to 3.17, and how to keep the 3.16 look of one component, one section or the whole page.
+- [Upgrading to 3.17](https://md3.io/develop/upgrading.md): What changes when an app moves from 3.16 to 3.17 (and later 3.x releases, currently 3.20.1), and how to keep the 3.16 look of one component, one section or the whole page.
 
 ## Styles
 

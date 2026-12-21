@@ -13,20 +13,9 @@
   --font-mono: "Google Sans Mono", "Roboto Mono", "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   --font-serif: "Noto Serif SC", "Songti SC", "PingFang SC", Georgia, serif;
 
-  /* Semantic aliases pointing to material (MD3 Expressive 2025) HCT tokens */
-  --surface: var(--mtrl-sys-color-surface-container-lowest);
-  --canvas: var(--mtrl-sys-color-surface);
-  --surface-low: var(--mtrl-sys-color-surface-container-low);
-  --surface-high: var(--mtrl-sys-color-surface-container-high);
-  --surface-highest: var(--mtrl-sys-color-surface-container-highest);
-  --ink: var(--mtrl-sys-color-on-surface);
-  --ink-secondary: var(--mtrl-sys-color-on-surface-variant);
-  --line: var(--mtrl-sys-color-outline-variant);
-  --line-strong: var(--mtrl-sys-color-outline);
-  --primary: var(--mtrl-sys-color-primary);
-  --on-primary: var(--mtrl-sys-color-on-primary);
-  --primary-container: var(--mtrl-sys-color-primary-container);
-  --on-primary-container: var(--mtrl-sys-color-on-primary-container);
+  /* Elevated surface token: lowest container in light/paper; lifted to low in dark
+     so cards/headers sit cleanly above surface (#0D0E12) rather than tone-0 black. */
+  --legado-surface-elevated: var(--mtrl-sys-color-surface-container-lowest);
 
   /* Layered z-index scale */
   --z-sticky: 60;
@@ -41,25 +30,22 @@
 /* Custom semantic container tokens for M3 Expressive (Light / Paper / Dark) */
 :root {
   --m3-elevation-1:
-    0 1px 3px 1px color-mix(in srgb, var(--mtrl-sys-color-shadow, #000000) 8%, transparent),
-    0 1px 2px color-mix(in srgb, var(--mtrl-sys-color-shadow, #000000) 12%, transparent);
+    0 1px 3px 1px color-mix(in srgb, var(--mtrl-sys-color-shadow) 8%, transparent),
+    0 1px 2px color-mix(in srgb, var(--mtrl-sys-color-shadow) 12%, transparent);
   --m3-elevation-2:
-    0 2px 6px 2px color-mix(in srgb, var(--mtrl-sys-color-shadow, #000000) 8%, transparent),
-    0 1px 2px color-mix(in srgb, var(--mtrl-sys-color-shadow, #000000) 12%, transparent);
+    0 2px 6px 2px color-mix(in srgb, var(--mtrl-sys-color-shadow) 8%, transparent),
+    0 1px 2px color-mix(in srgb, var(--mtrl-sys-color-shadow) 12%, transparent);
   --m3-elevation-4:
-    0 6px 14px 4px color-mix(in srgb, var(--mtrl-sys-color-shadow, #000000) 10%, transparent),
-    0 2px 4px color-mix(in srgb, var(--mtrl-sys-color-shadow, #000000) 14%, transparent);
+    0 6px 14px 4px color-mix(in srgb, var(--mtrl-sys-color-shadow) 10%, transparent),
+    0 2px 4px color-mix(in srgb, var(--mtrl-sys-color-shadow) 14%, transparent);
 
   /* Spatial & effects motion curves aligned with material's prebuilt linear() spring */
   --m3-spring-spatial-fast: linear(0, 0.102, 0.323, 0.57, 0.784, 0.942, 1.039, 1.085, 1.094, 1.082, 1.06, 1.037, 1.018, 1.004, 0.995, 0.992, 0.991, 0.992, 0.995, 0.997, 0.999, 1, 1.001, 1.001, 1);
   --m3-spring-spatial-default: linear(0, 0.066, 0.203, 0.355, 0.496, 0.616, 0.713, 0.788, 0.845, 0.888, 0.92, 0.943, 0.96, 0.971, 0.98, 0.986, 0.99, 0.993, 0.995, 0.997, 0.998, 0.998, 0.999, 0.999, 1);
   --m3-spring-effects-default: cubic-bezier(0.2, 0, 0, 1);
 
-  /* material/theme/2025 applyScheme emits success/warning/info without *-container roles */
-  --mtrl-sys-color-success-container: #C4EED0;
-  --mtrl-sys-color-on-success-container: #072711;
-  --mtrl-sys-color-warning-container: #FEE4C3;
-  --mtrl-sys-color-on-warning-container: #381E00;
+  /* Semantic media roles mapped directly to MD3e 2025 tertiary/secondary tokens.
+     Harmonized success/warning/info container pairs are computed dynamically by theme.ts. */
   --mtrl-sys-color-comic: var(--mtrl-sys-color-tertiary);
   --mtrl-sys-color-on-comic: var(--mtrl-sys-color-on-tertiary);
   --mtrl-sys-color-comic-container: var(--mtrl-sys-color-tertiary-container);
@@ -74,11 +60,7 @@
 html.theme-dark {
   /* In MD3 dark mode, surface-container-lowest is tone 0 (#000000); keep elevated
      surfaces on surface-container-low (#121318) so cards/headers lift above surface (#0D0E12). */
-  --surface: var(--mtrl-sys-color-surface-container-low);
-  --mtrl-sys-color-success-container: #0F5223;
-  --mtrl-sys-color-on-success-container: #C4EED0;
-  --mtrl-sys-color-warning-container: #633B00;
-  --mtrl-sys-color-on-warning-container: #FEE4C3;
+  --legado-surface-elevated: var(--mtrl-sys-color-surface-container-low);
 }
 
 *,
@@ -92,8 +74,8 @@ body {
   margin: 0;
   min-width: 320px;
   font-family: var(--font-sans);
-  background-color: var(--canvas);
-  color: var(--ink);
+  background-color: var(--mtrl-sys-color-surface);
+  color: var(--mtrl-sys-color-on-surface);
   overscroll-behavior: none;
   -webkit-tap-highlight-color: transparent;
   text-rendering: optimizeLegibility;
@@ -194,7 +176,7 @@ m-dialog {
 }
 
 .m3-muted {
-  color: var(--ink-secondary);
+  color: var(--mtrl-sys-color-on-surface-variant);
 }
 
 .m3-title-lg {
@@ -204,7 +186,7 @@ m-dialog {
   font-weight: var(--mtrl-sys-typescale-headline-small-font-weight, 500);
   line-height: var(--mtrl-sys-typescale-headline-small-line-height, 1.33);
   letter-spacing: var(--mtrl-sys-typescale-headline-small-letter-spacing, 0);
-  color: var(--ink);
+  color: var(--mtrl-sys-color-on-surface);
 }
 
 .m3-title-md {
@@ -214,7 +196,7 @@ m-dialog {
   font-weight: var(--mtrl-sys-typescale-title-medium-font-weight, 500);
   line-height: var(--mtrl-sys-typescale-title-medium-line-height, 1.5);
   letter-spacing: var(--mtrl-sys-typescale-title-medium-letter-spacing, 0.01em);
-  color: var(--ink);
+  color: var(--mtrl-sys-color-on-surface);
 }
 
 .m3-title-sm {
@@ -224,7 +206,7 @@ m-dialog {
   font-weight: var(--mtrl-sys-typescale-title-small-font-weight, 600);
   line-height: var(--mtrl-sys-typescale-title-small-line-height, 1.43);
   letter-spacing: var(--mtrl-sys-typescale-title-small-letter-spacing, 0.007em);
-  color: var(--ink);
+  color: var(--mtrl-sys-color-on-surface);
 }
 
 .m3-body-sm {
@@ -243,7 +225,7 @@ m-dialog {
   gap: 10px;
   cursor: pointer;
   font-size: var(--mtrl-sys-typescale-body-medium-font-size, 0.875rem);
-  color: var(--ink);
+  color: var(--mtrl-sys-color-on-surface);
   user-select: none;
 }
 
@@ -255,7 +237,7 @@ m-dialog {
 }
 
 .m3-surface-box {
-  background-color: var(--surface-low);
+  background-color: var(--mtrl-sys-color-surface-container-low);
   border: none;
   border-radius: var(--mtrl-sys-shape-corner-large);
   padding: 16px;
@@ -320,7 +302,7 @@ m-button.m3-automation-problem-btn {
 }
 
 .m3-surface-tonal {
-  background-color: var(--surface-high);
+  background-color: var(--mtrl-sys-color-surface-container-high);
   border-radius: var(--mtrl-sys-shape-corner-large);
   padding: 14px 16px;
 }
@@ -561,7 +543,7 @@ m-button.m3-automation-problem-btn {
   min-height: 100vh;
   min-height: 100dvh;
   display: flex;
-  background-color: var(--canvas);
+  background-color: var(--mtrl-sys-color-surface);
 }
 
 .m3-desktop-rail {
@@ -592,8 +574,8 @@ m-button.m3-automation-problem-btn {
   display: inline-flex;
   align-items: center;
   gap: 10px;
-  min-height: 44px;
-  padding: 6px 10px;
+  min-height: 48px;
+  padding: 6px 12px;
   margin-inline-start: -2px;
   border: none;
   border-radius: var(--mtrl-sys-shape-corner-full);
@@ -605,6 +587,10 @@ m-button.m3-automation-problem-btn {
 
 .m3-rail-brand-btn:hover {
   background-color: color-mix(in srgb, var(--mtrl-sys-color-on-surface) 8%, transparent);
+}
+
+.m3-rail-brand-btn:active {
+  background-color: color-mix(in srgb, var(--mtrl-sys-color-on-surface) 12%, transparent);
 }
 
 .m3-rail-brand-btn:focus-visible {
@@ -635,7 +621,7 @@ m-button.m3-automation-problem-btn {
 m-app-bar::part(top-app-bar),
 m-app-bar:not(:defined) {
   position: static;
-  background-color: var(--canvas);
+  background-color: var(--mtrl-sys-color-surface);
 }
 
 m-navigation-bar.m3-mobile-nav-bar {
@@ -650,8 +636,8 @@ m-navigation-bar.m3-mobile-nav-bar {
   right: 0;
   z-index: var(--z-top-bar);
   padding-top: var(--safe-top);
-  background-color: var(--canvas);
-  border-bottom: 1px solid var(--line);
+  background-color: var(--mtrl-sys-color-surface);
+  border-bottom: 1px solid var(--mtrl-sys-color-outline-variant);
 }
 
 .m3-mobile-bottom-bar {
@@ -850,7 +836,7 @@ m-navigation-bar.m3-mobile-nav-bar {
 .m3-empty-title {
   font-size: var(--mtrl-sys-typescale-title-medium-font-size, 1rem);
   font-weight: var(--mtrl-sys-typescale-title-medium-font-weight, 500);
-  color: var(--ink-secondary);
+  color: var(--mtrl-sys-color-on-surface-variant);
 }
 
 /* Center loading & auth screens */
@@ -860,7 +846,7 @@ m-navigation-bar.m3-mobile-nav-bar {
   display: grid;
   place-items: center;
   padding: 20px;
-  background-color: var(--canvas);
+  background-color: var(--mtrl-sys-color-surface);
 }
 
 .m3-error-card,
@@ -879,8 +865,8 @@ m-navigation-bar.m3-mobile-nav-bar {
   min-height: 100dvh;
   display: grid;
   place-items: center;
-  background-color: var(--canvas);
-  color: var(--ink-secondary);
+  background-color: var(--mtrl-sys-color-surface);
+  color: var(--mtrl-sys-color-on-surface-variant);
 }
 
 .app-brand-logo {
@@ -940,7 +926,7 @@ m-navigation-bar.m3-mobile-nav-bar {
 }
 
 .m3-stat-tile {
-  background-color: var(--surface-low);
+  background-color: var(--mtrl-sys-color-surface-container-low);
   border: 1px solid transparent;
   border-radius: var(--mtrl-sys-shape-corner-large);
   padding: 12px 14px;
@@ -954,13 +940,13 @@ m-navigation-bar.m3-mobile-nav-bar {
   font-size: var(--mtrl-sys-typescale-headline-small-font-size, 1.35rem);
   font-weight: 600;
   line-height: 1.2;
-  color: var(--ink);
+  color: var(--mtrl-sys-color-on-surface);
   font-variant-numeric: tabular-nums;
 }
 
 .m3-stat-label {
   font-size: var(--mtrl-sys-typescale-body-small-font-size, 0.75rem);
-  color: var(--ink-secondary);
+  color: var(--mtrl-sys-color-on-surface-variant);
 }
 
 /* Book Covers */
@@ -968,8 +954,8 @@ m-navigation-bar.m3-mobile-nav-bar {
   position: relative;
   overflow: hidden;
   border-radius: var(--mtrl-sys-shape-corner-medium);
-  border: 1px solid var(--line);
-  background: var(--surface-high);
+  border: 1px solid var(--mtrl-sys-color-outline-variant);
+  background: var(--mtrl-sys-color-surface-container-high);
   aspect-ratio: 3 / 4;
   flex-shrink: 0;
 }
@@ -1027,8 +1013,8 @@ mark.legado-highlight {
   line-height: 1.5;
   padding: 12px 14px;
   border-radius: var(--mtrl-sys-shape-corner-medium);
-  background-color: var(--surface-high);
-  color: var(--ink);
+  background-color: var(--mtrl-sys-color-surface-container-high);
+  color: var(--mtrl-sys-color-on-surface);
   overflow: auto;
   margin: 0;
   white-space: pre-wrap;
@@ -1039,8 +1025,8 @@ mark.legado-highlight {
 .legado-reader-shell {
   min-height: 100vh;
   min-height: 100dvh;
-  background: var(--canvas);
-  color: var(--ink);
+  background: var(--mtrl-sys-color-surface);
+  color: var(--mtrl-sys-color-on-surface);
   display: flex;
   flex-direction: column;
 }
@@ -1049,10 +1035,10 @@ mark.legado-highlight {
   position: sticky;
   top: 0;
   z-index: var(--z-sticky);
-  background: color-mix(in srgb, var(--surface) 94%, transparent);
+  background: color-mix(in srgb, var(--legado-surface-elevated) 94%, transparent);
   backdrop-filter: blur(10px);
   -webkit-backdrop-filter: blur(10px);
-  border-bottom: 1px solid var(--line);
+  border-bottom: 1px solid var(--mtrl-sys-color-outline-variant);
   padding: calc(8px + var(--safe-top)) 14px 8px;
 }
 
@@ -1068,7 +1054,7 @@ mark.legado-highlight {
   font-size: clamp(21px, 3vw, 27px);
   line-height: 1.4;
   margin: 0 0 24px;
-  color: var(--ink);
+  color: var(--mtrl-sys-color-on-surface);
 }
 
 .legado-reader-article p {
@@ -1078,7 +1064,7 @@ mark.legado-highlight {
   letter-spacing: 0.015em;
   text-indent: 2em;
   margin: 0 0 1.05em;
-  color: var(--ink);
+  color: var(--mtrl-sys-color-on-surface);
   word-break: break-word;
 }
 
@@ -1088,7 +1074,7 @@ mark.legado-highlight {
   height: auto;
   margin: 20px auto;
   border-radius: var(--mtrl-sys-shape-corner-medium);
-  border: 1px solid var(--line);
+  border: 1px solid var(--mtrl-sys-color-outline-variant);
 }
 
 /* Batch floating toolbar (native material Toolbar variant="floating", clears mobile bottom nav) */
@@ -1125,16 +1111,22 @@ mark.legado-highlight {
 }
 
 .m3-main-viewport:has(.legado-batch-affix) {
-  padding-bottom: max(calc(88px + var(--safe-bottom)), var(--legado-batch-toolbar-clearance, calc(280px + var(--safe-bottom))));
+  padding-bottom: max(calc(88px + var(--safe-bottom)), var(--legado-batch-toolbar-clearance, calc(200px + var(--safe-bottom))));
 }
 
 :root:has(.legado-verification-fab) .m3-main-viewport:has(.legado-batch-affix) {
-  padding-bottom: calc(var(--legado-batch-toolbar-clearance, calc(280px + var(--safe-bottom))) + 72px);
+  padding-bottom: calc(var(--legado-batch-toolbar-clearance, calc(200px + var(--safe-bottom))) + 72px);
 }
 
 @media (max-width: 839px) {
+  /* Per MD3 Toolbars guidance, do not stack a floating toolbar above a mobile
+     bottom navigation bar; hide the bottom bar while batch selection is active. */
+  :root:has(.legado-batch-affix) .m3-mobile-bottom-bar {
+    display: none;
+  }
+
   .legado-batch-affix {
-    bottom: calc(88px + var(--safe-bottom));
+    bottom: max(16px, var(--safe-bottom));
   }
 }
 
@@ -1144,7 +1136,7 @@ mark.legado-highlight {
   right: max(16px, var(--safe-right));
   bottom: max(20px, var(--safe-bottom));
   z-index: var(--z-fab);
-  transition: bottom 200ms var(--m3-motion-standard);
+  transition: bottom 200ms var(--m3-spring-spatial-fast);
 }
 
 :root:has(.legado-batch-affix) .legado-verification-fab {
@@ -1157,7 +1149,7 @@ mark.legado-highlight {
   }
 
   :root:has(.legado-batch-affix) .legado-verification-fab {
-    bottom: var(--legado-batch-toolbar-clearance, calc(280px + var(--safe-bottom)));
+    bottom: var(--legado-batch-toolbar-clearance, calc(200px + var(--safe-bottom)));
   }
 }
 
@@ -1170,7 +1162,7 @@ mark.legado-highlight {
 .legado-dropzone-active {
   outline: 2px dashed var(--mtrl-sys-color-primary);
   outline-offset: -8px;
-  background-color: color-mix(in srgb, var(--mtrl-sys-color-primary-container) 32%, var(--surface));
+  background-color: color-mix(in srgb, var(--mtrl-sys-color-primary-container) 32%, var(--legado-surface-elevated));
 }
 
 /* Sources Master-Detail Responsive Layout */
@@ -1299,8 +1291,9 @@ mark.legado-highlight {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  padding: 6px 10px;
-  margin-left: -10px;
+  min-height: 48px;
+  padding: 10px 14px;
+  margin-left: -14px;
   border: none;
   border-radius: var(--mtrl-sys-shape-corner-full);
   background: transparent;
@@ -1309,11 +1302,22 @@ mark.legado-highlight {
   font-size: var(--mtrl-sys-typescale-label-large-font-size, 0.875rem);
   font-weight: var(--mtrl-sys-typescale-label-large-font-weight, 500);
   cursor: pointer;
+  transition: background-color 140ms var(--m3-spring-effects-default), color 140ms ease;
 }
 
 .m3-source-advanced-toggle:hover {
-  background-color: var(--mtrl-sys-color-surface-container-high);
+  background-color: color-mix(in srgb, var(--mtrl-sys-color-on-surface) 8%, transparent);
   color: var(--mtrl-sys-color-on-surface);
+}
+
+.m3-source-advanced-toggle:active {
+  background-color: color-mix(in srgb, var(--mtrl-sys-color-on-surface) 12%, transparent);
+  color: var(--mtrl-sys-color-on-surface);
+}
+
+.m3-source-advanced-toggle:focus-visible {
+  outline: 3px solid var(--mtrl-sys-color-secondary);
+  outline-offset: 2px;
 }
 
 .m3-code-area {
@@ -1394,6 +1398,7 @@ mark.legado-highlight {
 }
 
 .m3-login-fillet-btn {
+  position: relative;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -1416,8 +1421,15 @@ mark.legado-highlight {
   transition: background-color 140ms var(--m3-spring-effects-default), transform 120ms var(--m3-spring-spatial-fast), opacity 120ms ease;
 }
 
+/* Expand vertical hit target to 48dp strictly within .m3-login-flex-item 4px padding (zero neighbor overlap). */
+.m3-login-fillet-btn::after {
+  content: '';
+  position: absolute;
+  inset: -4px -2px;
+}
+
 .m3-login-fillet-btn:focus-visible {
-  outline: 2px solid var(--mtrl-sys-color-secondary);
+  outline: 3px solid var(--mtrl-sys-color-secondary);
   outline-offset: 2px;
 }
 
@@ -1430,6 +1442,11 @@ mark.legado-highlight {
 }
 
 .m3-login-fillet-btn:active:not(:disabled) {
+  background-color: color-mix(
+    in srgb,
+    var(--mtrl-sys-color-on-secondary-container) 12%,
+    var(--mtrl-sys-color-secondary-container)
+  );
   transform: scale(0.98);
 }
 
@@ -1444,7 +1461,19 @@ mark.legado-highlight {
 }
 
 .m3-login-toggle-btn:hover:not(:disabled) {
-  background-color: var(--mtrl-sys-color-surface-container-highest);
+  background-color: color-mix(
+    in srgb,
+    var(--mtrl-sys-color-on-surface) 8%,
+    var(--mtrl-sys-color-surface-container-high)
+  );
+}
+
+.m3-login-toggle-btn:active:not(:disabled) {
+  background-color: color-mix(
+    in srgb,
+    var(--mtrl-sys-color-on-surface) 12%,
+    var(--mtrl-sys-color-surface-container-high)
+  );
 }
 
 .m3-login-fillet-label {
@@ -1477,14 +1506,26 @@ mark.legado-highlight {
 }
 
 .m3-explore-cat-btn {
-  min-height: 36px;
-  padding: 6px 12px;
+  min-height: 40px;
+  padding: 8px 12px;
   background-color: var(--mtrl-sys-color-surface-container-low);
   color: var(--mtrl-sys-color-on-surface);
 }
 
 .m3-explore-cat-btn:hover:not(:disabled) {
-  background-color: var(--mtrl-sys-color-surface-container-high);
+  background-color: color-mix(
+    in srgb,
+    var(--mtrl-sys-color-on-surface) 8%,
+    var(--mtrl-sys-color-surface-container-low)
+  );
+}
+
+.m3-explore-cat-btn:active:not(:disabled) {
+  background-color: color-mix(
+    in srgb,
+    var(--mtrl-sys-color-on-surface) 12%,
+    var(--mtrl-sys-color-surface-container-low)
+  );
 }
 
 .m3-explore-cat-active {
@@ -1492,6 +1533,22 @@ mark.legado-highlight {
   color: var(--mtrl-sys-color-on-primary-container);
   border-color: var(--mtrl-sys-color-primary);
   font-weight: 600;
+}
+
+.m3-explore-cat-active:hover:not(:disabled) {
+  background-color: color-mix(
+    in srgb,
+    var(--mtrl-sys-color-on-primary-container) 8%,
+    var(--mtrl-sys-color-primary-container)
+  );
+}
+
+.m3-explore-cat-active:active:not(:disabled) {
+  background-color: color-mix(
+    in srgb,
+    var(--mtrl-sys-color-on-primary-container) 12%,
+    var(--mtrl-sys-color-primary-container)
+  );
 }
 
 .m3-explore-cat-active:hover:not(:disabled) {
@@ -1901,27 +1958,49 @@ mark.legado-highlight {
   min-width: 0;
 }
 
+.m3-select-wrap-clearable m-select::part(input) {
+  padding-inline-end: 78px;
+}
+
 .m3-select-clear-btn {
   position: absolute;
   top: 50%;
-  right: 34px;
+  right: 44px;
   transform: translateY(-50%);
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 24px;
-  height: 24px;
+  width: 28px;
+  height: 28px;
   border: none;
   border-radius: var(--mtrl-sys-shape-corner-full);
   background: transparent;
-  color: var(--ink-secondary);
+  color: var(--mtrl-sys-color-on-surface-variant);
   cursor: pointer;
   z-index: 2;
+  transition: background-color 140ms var(--m3-spring-effects-default), color 140ms ease;
+}
+
+/* 48x48dp touch target stopping at right: 34px so it never overlaps the trailing select chevron. */
+.m3-select-clear-btn::after {
+  content: '';
+  position: absolute;
+  inset: -10px;
 }
 
 .m3-select-clear-btn:hover {
-  background-color: var(--mtrl-sys-color-surface-container-high);
-  color: var(--ink);
+  background-color: color-mix(in srgb, var(--mtrl-sys-color-on-surface) 8%, transparent);
+  color: var(--mtrl-sys-color-on-surface);
+}
+
+.m3-select-clear-btn:active {
+  background-color: color-mix(in srgb, var(--mtrl-sys-color-on-surface) 12%, transparent);
+  color: var(--mtrl-sys-color-on-surface);
+}
+
+.m3-select-clear-btn:focus-visible {
+  outline: 3px solid var(--mtrl-sys-color-secondary);
+  outline-offset: 2px;
 }
 
 .m3-tabs-wrap {
@@ -1994,6 +2073,7 @@ mark.legado-highlight {
 }
 
 .m3-list-item {
+  position: relative;
   display: flex;
   align-items: center;
   gap: 12px;
@@ -2002,7 +2082,7 @@ mark.legado-highlight {
   padding: 10px 14px;
   border: none;
   background: transparent;
-  color: var(--ink);
+  color: var(--mtrl-sys-color-on-surface);
   font-family: var(--font-sans);
   font-size: var(--mtrl-sys-typescale-body-medium-font-size, 0.875rem);
   text-align: left;
@@ -2019,7 +2099,43 @@ mark.legado-highlight {
 }
 
 .m3-list-item-clickable:hover {
-  background-color: color-mix(in srgb, var(--mtrl-sys-color-on-surface) 6%, transparent);
+  background-color: color-mix(in srgb, var(--mtrl-sys-color-on-surface) 8%, transparent);
+}
+
+.m3-list-item-clickable:active {
+  background-color: color-mix(in srgb, var(--mtrl-sys-color-on-surface) 12%, transparent);
+}
+
+.m3-list-item-trigger {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  padding: 0;
+  margin: 0;
+  border: none;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.m3-list-item-trigger::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  border-radius: inherit;
+}
+
+.m3-list-item-trigger:focus-visible {
+  outline: none;
+}
+
+.m3-list-item:has(> .m3-list-item-trigger:focus-visible) {
+  outline: 3px solid var(--mtrl-sys-color-secondary);
+  outline-offset: -3px;
 }
 
 .m3-list-item-active {
@@ -2029,10 +2145,18 @@ mark.legado-highlight {
 
 .m3-list-item-icon,
 .m3-list-item-end {
+  position: relative;
+  z-index: 1;
   display: inline-flex;
   align-items: center;
   flex-shrink: 0;
-  color: var(--ink-secondary);
+  color: var(--mtrl-sys-color-on-surface-variant);
+  pointer-events: none;
+}
+
+.m3-list-item-icon :is(m-checkbox, m-switch, m-icon-button, m-button, m-menu, button, input, a, .m3-dropdown-root, .m3-source-inline-switch),
+.m3-list-item-end :is(m-checkbox, m-switch, m-icon-button, m-button, m-menu, button, input, a, .m3-dropdown-root, .m3-source-inline-switch) {
+  pointer-events: auto;
 }
 
 .m3-list-item-active .m3-list-item-icon {
@@ -2059,7 +2183,7 @@ mark.legado-highlight {
   overflow-wrap: anywhere;
   font-size: var(--mtrl-sys-typescale-body-small-font-size, 0.75rem);
   line-height: 1.4;
-  color: var(--ink-secondary);
+  color: var(--mtrl-sys-color-on-surface-variant);
 }
 
 /* M3 Collapse (semantic <details> composed on native MD3e outlined Card + Divider) */
@@ -2079,7 +2203,7 @@ mark.legado-highlight {
   list-style: none;
   font-weight: var(--mtrl-sys-typescale-title-small-font-weight, 500);
   font-size: var(--mtrl-sys-typescale-title-small-font-size, 0.875rem);
-  color: var(--ink);
+  color: var(--mtrl-sys-color-on-surface);
   user-select: none;
 }
 
@@ -2105,7 +2229,7 @@ mark.legado-highlight {
 .m3-collapse-chevron {
   display: inline-flex;
   align-items: center;
-  color: var(--ink-secondary);
+  color: var(--mtrl-sys-color-on-surface-variant);
   transition: transform 200ms var(--m3-spring-spatial-fast);
 }
 
@@ -2366,7 +2490,7 @@ mark.legado-highlight {
 .m3-side-sheet::part(header) {
   padding: 12px 16px;
   min-height: 60px;
-  border-bottom: 1px solid var(--line);
+  border-bottom: 1px solid var(--mtrl-sys-color-outline-variant);
 }
 
 .m3-side-sheet::part(content) {

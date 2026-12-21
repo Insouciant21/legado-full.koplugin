@@ -714,6 +714,7 @@ export function SourceEditor({
                   <button
                     type="button"
                     className="m3-source-advanced-toggle"
+                    aria-expanded={isAdvancedOpen}
                     onClick={() =>
                       setAdvancedOpen(prev => ({ ...prev, [currentTabSpec.id]: !prev[currentTabSpec.id] }))
                     }

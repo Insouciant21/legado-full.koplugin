@@ -510,7 +510,7 @@ export function SourceSwitchModal({
                     {metaText && (
                       <span
                         className="m3-body-xs m3-truncate"
-                        style={{ color: isError ? 'var(--mtrl-sys-color-error)' : 'var(--ink-secondary)' }}
+                        style={{ color: isError ? 'var(--mtrl-sys-color-error)' : 'var(--mtrl-sys-color-on-surface-variant)' }}
                       >
                         {metaText}
                       </span>

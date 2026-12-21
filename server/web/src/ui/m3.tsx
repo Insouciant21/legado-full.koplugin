@@ -999,8 +999,14 @@ export function M3Select({
     }
   }, [])
 
+  const showSelectClear = Boolean(clearable && value !== '' && !disabled)
+
   return (
-    <div ref={wrapRef} className={['m3-select-wrap', className || ''].filter(Boolean).join(' ')} style={style}>
+    <div
+      ref={wrapRef}
+      className={['m3-select-wrap', showSelectClear ? 'm3-select-wrap-clearable' : '', className || ''].filter(Boolean).join(' ')}
+      style={style}
+    >
       <Select
         variant={variant}
         density={density}
@@ -1038,7 +1044,7 @@ export function M3Select({
           )
         })}
       </Select>
-      {clearable && value !== '' && !disabled && (
+      {showSelectClear && (
         <button
           type="button"
           className="m3-select-clear-btn"
@@ -2073,8 +2079,31 @@ export function M3DropdownMenu({
         }}
         onClose={event => {
           event.stopPropagation()
-          if (menuRef.current) menuRef.current.inert = true
+          const detail = (event as CustomEvent<{ restoreFocus?: boolean; originalEvent?: Event }>).detail
+          const active = typeof document !== 'undefined' ? document.activeElement : null
+          const menuHost = menuRef.current
+          const wasKeyboardOrMenuFocused =
+            detail?.restoreFocus !== false
+            && !(detail?.originalEvent instanceof PointerEvent || detail?.originalEvent instanceof MouseEvent)
+            && (
+              !active
+              || active === document.body
+              || active === document.documentElement
+              || (menuHost !== null && (active === menuHost || menuHost.contains(active)))
+            )
+          if (menuHost) menuHost.inert = true
           setOpen(false)
+          if (wasKeyboardOrMenuFocused) {
+            const triggerControl = triggerRef.current?.querySelector<HTMLElement>(
+              'm-icon-button:not([disabled]), m-button:not([disabled]), button:not([disabled]), [tabindex]:not([tabindex="-1"])',
+            )
+            window.requestAnimationFrame(() => {
+              const now = document.activeElement
+              if (!now || now === document.body || now === document.documentElement || now === menuHost) {
+                triggerControl?.focus({ preventScroll: true })
+              }
+            })
+          }
         }}
         onSelect={event => {
           event.stopPropagation()
@@ -2356,28 +2385,35 @@ export function M3ListItem({
   style?: CSSProperties
   children: ReactNode
 }) {
-  const Tag = clickable || onClick ? 'button' : 'div'
+  const isInteractive = Boolean(clickable || onClick)
   return (
-    <Tag
+    <div
       role="listitem"
-      type={Tag === 'button' ? 'button' : undefined}
       className={[
         'm3-list-item',
         active ? 'm3-list-item-active' : '',
         rounded ? 'm3-list-item-rounded' : '',
-        clickable || onClick ? 'm3-list-item-clickable' : '',
+        isInteractive ? 'm3-list-item-clickable' : '',
         className || '',
       ].filter(Boolean).join(' ')}
       style={style}
-      onClick={onClick}
     >
       {icon && <span className="m3-list-item-icon">{icon}</span>}
-      <span className="m3-list-item-content">
-        <span className="m3-list-item-headline">{children}</span>
-        {description && <span className="m3-list-item-desc">{description}</span>}
-      </span>
+      {isInteractive ? (
+        <button type="button" className="m3-list-item-trigger" onClick={onClick}>
+          <span className="m3-list-item-content">
+            <span className="m3-list-item-headline">{children}</span>
+            {description && <span className="m3-list-item-desc">{description}</span>}
+          </span>
+        </button>
+      ) : (
+        <span className="m3-list-item-content">
+          <span className="m3-list-item-headline">{children}</span>
+          {description && <span className="m3-list-item-desc">{description}</span>}
+        </span>
+      )}
       {endIcon && <span className="m3-list-item-end">{endIcon}</span>}
-    </Tag>
+    </div>
   )
 }
 

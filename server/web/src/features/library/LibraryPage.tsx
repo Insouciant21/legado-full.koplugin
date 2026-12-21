@@ -495,8 +495,8 @@ function BookDetailModal({
                       style={{
                         padding: '8px 12px',
                         borderRadius: 10,
-                        backgroundColor: item.isVolume ? 'var(--surface-high)' : 'var(--surface-low)',
-                        border: '1px solid var(--line)',
+                        backgroundColor: item.isVolume ? 'var(--mtrl-sys-color-surface-container-high)' : 'var(--mtrl-sys-color-surface-container-low)',
+                        border: '1px solid var(--mtrl-sys-color-outline-variant)',
                       }}
                     >
                       <span className="m3-body-xs m3-truncate" style={{ fontWeight: item.isVolume ? 600 : 400 }}>
