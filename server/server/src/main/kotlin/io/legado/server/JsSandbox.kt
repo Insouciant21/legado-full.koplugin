@@ -1,5 +1,6 @@
 package io.legado.server
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
@@ -73,6 +74,8 @@ data class JsExecutionContext(
     val loginRefreshTargets: MutableSet<SourceLoginRefreshTarget>? = null,
     /** 脚本执行失败的原始原因，供登录动作回传给前端展示（否则按钮会「假成功」） */
     var lastError: String? = null,
+    /** 与 [lastError] 对应的底层异常，用于区分普通脚本错误与执行限额/致命错误 */
+    var lastThrowable: Throwable? = null,
     /** 当前书籍上下文，供 book 桥接对象读取 */
     val bookUrl: String? = null,
     val bookName: String? = null,
@@ -199,6 +202,7 @@ class JsSandbox(private val runner: RuleRunner? = null) {
     internal val threadContext = ThreadLocal<JsExecutionContext?>()
 
     private val threadLastError = ThreadLocal<String?>()
+    private val threadLastThrowable = ThreadLocal<Throwable?>()
     private val threadBudget = ThreadLocal<ExecutionBudget?>()
 
     /**
@@ -331,7 +335,11 @@ class JsSandbox(private val runner: RuleRunner? = null) {
     ): String? {
         val context = execContext ?: threadContext.get()
         val previousError = context?.lastError
-        if (context != null) context.lastError = null
+        val previousThrowable = context?.lastThrowable
+        if (context != null) {
+            context.lastError = null
+            context.lastThrowable = null
+        }
         val value = evalObjectInternal(
             script,
             bindings,
@@ -341,7 +349,10 @@ class JsSandbox(private val runner: RuleRunner? = null) {
             wrapTopLevelReturn = true,
         )
         val failed = context?.lastError != null
-        if (context != null) context.lastError = previousError
+        if (context != null) {
+            context.lastError = previousError
+            context.lastThrowable = previousThrowable
+        }
         if (failed) return null
         return when (value) {
             null, Context.getUndefinedValue() -> ""
@@ -400,7 +411,8 @@ class JsSandbox(private val runner: RuleRunner? = null) {
         // 规则脚本一行都不会执行。这里以「整体失败 + lastError」保持同一可见语义。
         context?.jsLibError?.let { failure ->
             context.lastError = failure
-            setThreadLastError(failure)
+            context.lastThrowable = null
+            setThreadLastError(failure, null)
             return null
         }
         // 书源的 jsLib 对所有规则 JS 可见（Legado 语义），集中在这里注入，
@@ -487,22 +499,31 @@ class JsSandbox(private val runner: RuleRunner? = null) {
             // 先单独求值 jsLib：只建立函数定义，其结果不参与补全值。
             // 失败不中断解析，但必须保留诊断；登录动作视 lastError 为失败。
             var libraryError: String? = null
+            var libraryThrowable: Throwable? = null
             if (library != null) {
-                runCatching { compiledScript(cx, library, "jsLib.js").exec(cx, scope) }
-                    .onFailure { e ->
-                        libraryError = "jsLib 求值失败：" + (e.message ?: e.javaClass.simpleName)
-                    }
+                try {
+                    compiledScript(cx, library, "jsLib.js").exec(cx, scope)
+                } catch (e: Throwable) {
+                    val unwrapped = unwrapJsFailure(e)
+                    if (unwrapped is CancellationException || unwrapped is Error) throw unwrapped
+                    libraryThrowable = unwrapped
+                    libraryError = "jsLib 求值失败：" + (unwrapped.message?.takeIf { it.isNotBlank() } ?: unwrapped.javaClass.simpleName)
+                }
             }
             threadBudget.get()?.resetForMainScript()
 
             val result = compiledScript(cx, executableScript, "rule.js").exec(cx, scope)
             // jsLib 失败不可被成功分支抹掉；主脚本错误在 catch 中覆盖。
             // 同步写进执行上下文：登录动作等调用方只读 context.lastError 判定成败。
-            setThreadLastError(libraryError)
+            setThreadLastError(libraryError, libraryThrowable)
             if (libraryError != null) {
-                if (context?.lastError == null) context?.lastError = libraryError
+                if (context?.lastError == null) {
+                    context?.lastError = libraryError
+                    context?.lastThrowable = libraryThrowable
+                }
             } else {
                 context?.lastError = null
+                context?.lastThrowable = null
             }
             if (result == Context.getUndefinedValue()) {
                 if (fallbackToGlobalResult) {
@@ -515,12 +536,18 @@ class JsSandbox(private val runner: RuleRunner? = null) {
             }
             return unwrapJsBridge(result)
         } catch (e: Throwable) {
+            val unwrapped = unwrapJsFailure(e)
+            // 协程取消绝不能被转成脚本错误吞掉：立即原样上抛以维持结构化并发。
+            if (unwrapped is CancellationException) throw unwrapped
             // 不能静默吞掉：否则登录按钮全部「执行成功」却毫无动作，用户无从判断原因。
             // 记录到执行上下文，由调用方决定是展示还是忽略。
             // 必须连 Error 一起接住：boundedContext 的时限中断以 java.lang.Error 抛出。
-            val detail = e.message?.takeIf { it.isNotBlank() } ?: e.javaClass.simpleName
+            val detail = unwrapped.message?.takeIf { it.isNotBlank() }
+                ?: e.message?.takeIf { it.isNotBlank() }
+                ?: unwrapped.javaClass.simpleName
             context?.lastError = detail
-            setThreadLastError(detail)
+            context?.lastThrowable = unwrapped
+            setThreadLastError(detail, unwrapped)
             return null
         } finally {
             // 嵌套求值结束后恢复外层预算（并让外层墙钟不把嵌套耗时算进去），
@@ -541,26 +568,61 @@ class JsSandbox(private val runner: RuleRunner? = null) {
                 compiledScripts.put(sourceName, source, script)
             }
 
-    private fun setThreadLastError(value: String?) {
+    private fun unwrapJsFailure(error: Throwable): Throwable {
+        var current: Throwable = error
+        while (true) {
+            val next = when (current) {
+                is org.mozilla.javascript.WrappedException -> current.wrappedException
+                is java.lang.reflect.InvocationTargetException -> current.targetException
+                else -> null
+            } ?: break
+            if (next === current) break
+            current = next
+        }
+        return current
+    }
+
+    private fun setThreadLastError(value: String?, throwable: Throwable? = null) {
         threadLastError.set(value)
+        threadLastThrowable.set(throwable)
     }
 
     /** 最近一次 eval 的失败原因，供无法拿到执行上下文的调用方读取。 */
     val lastError: String?
         get() = threadLastError.get()
 
+    internal val lastThrowable: Throwable?
+        get() = threadLastThrowable.get()
+
+    internal fun newJsExecutionException(prefix: String = "JS 规则执行失败："): JsExecutionException {
+        val cause = threadLastThrowable.get() ?: threadContext.get()?.lastThrowable
+        if (cause is CancellationException) throw cause
+        val message = lastError ?: cause?.message?.takeIf { it.isNotBlank() } ?: "脚本执行异常"
+        return JsExecutionException(
+            message = "$prefix$message",
+            cause = cause,
+            isFatal = cause is Error,
+        )
+    }
+
     /**
-     * 探测性解析返回 null 时还原线程与上下文的 lastError，
+     * 探测性解析返回 null 时还原线程与上下文的 lastError / lastThrowable，
      * 避免空搜索结果的详情兜底探测把残留异常泄漏给同线程后续规则。
      */
     internal fun <T> isolateErrorWhenNull(block: () -> T?): T? {
         val prevThreadError = threadLastError.get()
+        val prevThreadThrowable = threadLastThrowable.get()
         val ctx = threadContext.get()
         val prevCtxError = ctx?.lastError
+        val prevCtxThrowable = ctx?.lastThrowable
         val result = block()
         if (result == null) {
             threadLastError.set(prevThreadError)
-            if (ctx != null) ctx.lastError = prevCtxError
+            threadLastThrowable.set(prevThreadThrowable)
+            if (ctx != null) {
+                ctx.lastError = prevCtxError
+                ctx.lastThrowable = prevCtxThrowable
+            }
         }
         return result
     }

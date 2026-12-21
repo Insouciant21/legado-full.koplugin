@@ -1,6 +1,8 @@
 package io.legado.server
 
+import com.jayway.jsonpath.InvalidPathException
 import com.jayway.jsonpath.JsonPath
+import com.jayway.jsonpath.JsonPathException
 import com.jayway.jsonpath.PathNotFoundException
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -168,7 +170,7 @@ internal class NodeValue private constructor(
         return when (mode) {
             SelectorMode.JSON -> RawNodeSelection(
                 nodes,
-                singleValue = if (forElement) readJson(selector) else null,
+                singleValue = if (forElement) readJsonOrNull(selector) else null,
                 singleValueMode = true,
             )
             SelectorMode.REGEX -> RawNodeSelection(
@@ -262,7 +264,7 @@ internal class NodeValue private constructor(
                             baseUrl,
                         )
                             ?: if (jsSandbox?.lastError != null) {
-                                throw JsExecutionException("JS 规则执行失败：${jsSandbox.lastError}")
+                                throw jsSandbox.newJsExecutionException()
                             } else {
                                 return null
                             }
@@ -320,7 +322,7 @@ internal class NodeValue private constructor(
                 urlExtractionMode = urlExtractionMode,
             )
                 ?: if (jsSandbox?.lastError != null) {
-                    throw JsExecutionException("JS 规则执行失败：${jsSandbox.lastError}")
+                    throw jsSandbox.newJsExecutionException()
                 } else {
                     return null
                 }
@@ -392,7 +394,7 @@ internal class NodeValue private constructor(
                 listInput = true,
             )
                 ?: if (jsSandbox?.lastError != null) {
-                    throw JsExecutionException("JS 规则执行失败：${jsSandbox.lastError}")
+                    throw jsSandbox.newJsExecutionException()
                 } else {
                     return null
                 }
@@ -537,7 +539,7 @@ internal class NodeValue private constructor(
         if (jsSandbox == null) return rawBody
         val evaluated = evalJsObject(jsSandbox, chain.jsCode, inputValue, sourceValue, baseUrl)
             ?: if (jsSandbox.lastError != null) {
-                throw JsExecutionException("JS 规则执行失败：${jsSandbox.lastError}")
+                throw jsSandbox.newJsExecutionException()
             } else {
                 return null
             }
@@ -613,7 +615,7 @@ internal class NodeValue private constructor(
             strictNullResult && evaluated == NULL_LIST_SENTINEL -> null
             evaluated != null -> evaluated
             jsSandbox.lastError != null -> {
-                throw JsExecutionException("JS 规则执行失败：${jsSandbox.lastError}")
+                throw jsSandbox.newJsExecutionException()
             }
             else -> null
         }
@@ -659,7 +661,11 @@ internal class NodeValue private constructor(
         val chain = splitJavaScriptChain(rule.trim()) ?: return null
         if (chain.postRule.isNotBlank() || chain.regexRule != null) return null
         val selected = if (chain.rule.isBlank()) jsValue else valuePlain(chain.rule, rawBody, variables)
-        return evalJsObject(sandbox, chain.jsCode, selected, sourceValue, baseUrl)
+        val evaluated = evalJsObject(sandbox, chain.jsCode, selected, sourceValue, baseUrl)
+        if (evaluated == null && sandbox.lastError != null) {
+            throw sandbox.newJsExecutionException()
+        }
+        return evaluated
     }
 
     private fun evalJsObject(
@@ -839,7 +845,7 @@ internal class NodeValue private constructor(
                 ),
                 null,
             )
-            json != null -> unwrapJsonValue(readJson(if (inner.startsWith("$") || inner.startsWith("..")) inner else "$.$inner"))
+            json != null -> unwrapJsonValue(readJsonOrNull(if (inner.startsWith("$") || inner.startsWith("..")) inner else "$.$inner"))
             else -> ""
         } ?: ""
     }
@@ -1629,14 +1635,21 @@ internal class NodeValue private constructor(
 
     /**
      * Android 的 AnalyzeByJSonPath.getString/getStringList 把 `ctx.read` 的异常吞掉后返回空值：
-     * 缺少可选字段（如 D012/D055 的 `$.last_update_chapter_name||$..intro`）不能中止整条搜索。
+     * 缺少可选字段（如 D012/D055 的 `$.last_update_chapter_name||$..intro`）或合法函数作用于空数组
+     * （如 `$.list.first()` 抛 `IndexOutOfBoundsException`、`$.list.last()`/`min()`/`avg()` 抛
+     * 非语法类 `JsonPathException`）不能中止整条搜索。
      *
-     * 只吞 PathNotFoundException（字段/路径不存在）。语法错误是 InvalidPathException 的另一个分支，
-     * 仍要向上抛出，避免把写错的规则静默当成“无值”；JS、网络与解析错误也不在这里处理。
+     * 语法错误与未知函数名会抛出 `InvalidPathException`（`JsonPathException` 子类），
+     * 仍继续向上抛出，避免把写错的规则静默当成“无值”；JS、网络与解析错误也不在这里处理。
      */
     private fun readJsonOrNull(path: String): Any? = try {
         readJson(path)
     } catch (_: PathNotFoundException) {
+        null
+    } catch (_: IndexOutOfBoundsException) {
+        null
+    } catch (error: JsonPathException) {
+        if (error is InvalidPathException) throw error
         null
     }
 
@@ -1698,7 +1711,7 @@ internal fun translateSelector(selector: String): String {
     return value
 }
 
-open class RuleExecutionException(message: String) : RuntimeException(message)
+open class RuleExecutionException(message: String, cause: Throwable? = null) : RuntimeException(message, cause)
 
 /**
  * 书源 JS 规则执行失败。
@@ -1708,5 +1721,12 @@ open class RuleExecutionException(message: String) : RuntimeException(message)
  * 由取值层包装成本异常 —— 它继承 [RuleExecutionException]，因此所有既有
  * 「书源执行失败」处理路径（HTTP 502 / 失败计数 / 消息透出）行为不变，
  * 只有书源校验需要区分时才会捕获它。
+ *
+ * [isFatal] 为 true 表示底层触发了执行时限/指令限额或其他 JVM [Error]，
+ * 探测性空结果兜底不得吞掉此类错误。
  */
-class JsExecutionException(message: String) : RuleExecutionException(message)
+class JsExecutionException(
+    message: String,
+    cause: Throwable? = null,
+    val isFatal: Boolean = false,
+) : RuleExecutionException(message, cause)

@@ -175,48 +175,53 @@ internal fun RuleRunner.initRuleRoot(
     body: String,
     bookUrl: String,
     variables: MutableMap<String, String>,
+    stopOnMissingTail: Boolean = false,
 ): NodeValue? {
     val jsEnd = initRule.lastIndexOf("</js>")
     val initTail = if (jsEnd < 0) "" else initRule.substring(jsEnd + "</js>".length).trim()
     if (initTail.isBlank() && baseDoc.isRawJsRule(initRule)) {
         // Android `setContent(getElement(init))`：纯 JS 的 init 直接吃脚本返回值，
         // 对象/数组**不字符串化**（`JSON.parse(result)` 的 init 正是这种写法）。
-        // 脚本无返回值/求值失败时沿用原有宽松回退（初始内容原样），不再重复求值脚本。
-        val raw = runCatching { baseDoc.evalRawJsRule(initRule, jsSandbox, body, bookUrl, variables) }
-            .getOrNull()
+        // 脚本执行失败会抛出 JsExecutionException（由调用方按探测/正式路径区分处理），
+        // 仅在脚本正常执行但无返回值（undefined/null）时回退原始文档。
+        val raw = baseDoc.evalRawJsRule(initRule, jsSandbox, body, bookUrl, variables)
         return raw?.let { NodeValue.document(it) } ?: baseDoc
     }
     if (jsEnd < 0) {
         // 兜底：`@js:` / `js:` 之类前缀形式但带尾处理段，仍按文本链求值。
-        return runCatching { baseDoc.value(initRule, jsSandbox, body, bookUrl, unescape = false) }
-            .getOrNull()?.takeIf { it.isNotBlank() }?.let { NodeValue.document(it) }
+        return baseDoc.value(initRule, jsSandbox, body, bookUrl, variables, unescape = false)
+            ?.takeIf { it.isNotBlank() }
+            ?.let { NodeValue.document(it) }
     }
     val jsSegment = initRule.substring(0, jsEnd + "</js>".length)
     val tail = initTail
-    val jsText = runCatching { baseDoc.value(jsSegment, jsSandbox, body, bookUrl, unescape = false) }
-        .getOrNull()?.takeIf { it.isNotBlank() } ?: return null
+    val jsText = baseDoc.value(jsSegment, jsSandbox, body, bookUrl, variables, unescape = false)
+        ?.takeIf { it.isNotBlank() } ?: return null
     if (!tail.startsWith("$")) {
         return if (tail.isBlank()) {
             NodeValue.document(jsText)
         } else {
-            runCatching { baseDoc.value(initRule, jsSandbox, body, bookUrl, unescape = false) }
-                .getOrNull()?.takeIf { it.isNotBlank() }?.let { NodeValue.document(it) }
+            baseDoc.value(initRule, jsSandbox, body, bookUrl, variables, unescape = false)
+                ?.takeIf { it.isNotBlank() }
+                ?.let { NodeValue.document(it) }
         }
     }
     // JSON 路径段的原始值：字符串保持字符串（等同 setContent(String)），
     // 对象/数组保持结构（等同 setContent(Map/List)），后续 JS 规则才能按键取值。
-    val raw = runCatching {
-        NodeValue.json(NodeValue.document(jsText).rawNodeValue())
-            .selectRawNodes(
-                rule = tail,
-                forElement = true,
-                jsSandbox = jsSandbox,
-                rawBody = jsText,
-                baseUrl = bookUrl,
-                variables = variables,
-            ).singleValue
-    }.getOrNull()
-    return if (raw != null) NodeValue.document(raw) else NodeValue.document(jsText)
+    val raw = NodeValue.json(NodeValue.document(jsText).rawNodeValue())
+        .selectRawNodes(
+            rule = tail,
+            forElement = true,
+            jsSandbox = jsSandbox,
+            rawBody = jsText,
+            baseUrl = bookUrl,
+            variables = variables,
+        ).singleValue
+    return when {
+        raw != null -> NodeValue.document(raw)
+        stopOnMissingTail -> null
+        else -> NodeValue.document(jsText)
+    }
 }
 
 private fun RuleRunner.declarativeDetails(
@@ -246,6 +251,9 @@ private fun RuleRunner.declarativeDetails(
  * @param nameFallback 书名缺失时的占位；搜索的详情页直出分支要求「书名为空即无结果」，
  *   因此传空串（Android `BookList.getInfoItem` 用 `book.name.isNotBlank()` 判定）。
  */
+private fun RuleExecutionException.isFatalSpeculativeBlocker(): Boolean =
+    this is JsExecutionException && isFatal
+
 internal fun RuleRunner.detailsFromBody(
     source: JsonObject,
     bookUrl: String,
@@ -308,15 +316,26 @@ internal fun RuleRunner.parseDetailsFromBody(
     val root = try {
         when {
             initRule.isNullOrBlank() -> baseDoc
-            initRule.contains("<js>") || initRule.trimStart().startsWith("@js:") || initRule.trimStart().startsWith("js:") ->
-                initRuleRoot(initRule, baseDoc, jsSandbox, body, bookUrl, sharedVariables) ?: baseDoc
+            initRule.contains("<js>") || initRule.trimStart().startsWith("@js:") || initRule.trimStart().startsWith("js:") -> {
+                val resolved = initRuleRoot(
+                    initRule,
+                    baseDoc,
+                    jsSandbox,
+                    body,
+                    bookUrl,
+                    sharedVariables,
+                    stopOnMissingTail = speculative,
+                )
+                if (resolved == null && speculative) return null
+                resolved ?: baseDoc
+            }
             initRule.contains("@put:", ignoreCase = true) -> baseDoc.also {
                 sharedVariables.putAll(baseDoc.fieldVariables(initRule, jsSandbox, body, linkBase))
             }
             else -> baseDoc.at(initRule)
         }
     } catch (error: RuleExecutionException) {
-        if (speculative) return null
+        if (speculative && !error.isFatalSpeculativeBlocker()) return null
         throw error
     }
     fun optionalValue(key: String): String? =
@@ -326,7 +345,7 @@ internal fun RuleRunner.parseDetailsFromBody(
     val extractedName = try {
         formatBookName(criticalValue("name"))
     } catch (error: RuleExecutionException) {
-        if (speculative) return null
+        if (speculative && !error.isFatalSpeculativeBlocker()) return null
         throw error
     }
     val contextName = book?.name?.trim().orEmpty()
