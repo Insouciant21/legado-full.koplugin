@@ -581,7 +581,7 @@ export function BookManageModal({
   onToggleCompleted: () => void
   onUpdateInfo: (updated: BookshelfItem) => void
   onClearCache: () => void
-  onRemove: () => void
+  onRemove: () => Promise<boolean>
 }) {
   const { t } = useTranslation()
   const [editingInfo, setEditingInfo] = useState(false)
@@ -813,7 +813,15 @@ export function BookManageModal({
             {!isLocalBook(item) && (
               <ManageActionItem icon="trash" danger title={t('shelf.clearCache', '清除缓存')} onClick={onClearCache} />
             )}
-            <ManageActionItem icon="close" danger title={t('shelf.removeFromShelf', '移出书架')} onClick={() => { onClose(); onRemove() }} />
+            <ManageActionItem
+              icon="close"
+              danger
+              title={t('shelf.removeFromShelf', '移出书架')}
+              onClick={async () => {
+                const removed = await onRemove()
+                if (removed) onClose()
+              }}
+            />
           </M3List>
         </div>
       </M3Dialog>

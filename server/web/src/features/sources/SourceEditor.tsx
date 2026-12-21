@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { api, SourceRecord, SourceSummary } from '../../api'
-import { confirmDialog } from '../../ConfirmDialog'
+import { confirmDialog, isConfirmDialogOpen } from '../../ConfirmDialog'
 import { Icon } from '../../icons'
 import { toast } from '../../Toast'
 import {
@@ -272,11 +272,19 @@ export function SourceEditor({
     }
   }, [isCreating, onCreated, onSaved, rawText, record, saving, selected, t])
 
-  // Ctrl+S / Cmd+S 保存快捷键
+  // Ctrl+S / Cmd+S 保存快捷键（模态弹窗或确认框打开时暂停，防止穿透触发保存）
   useEffect(() => {
     if (!selected && !isCreating) return
+    const hasOpenModalDialog = () => {
+      if (isConfirmDialogOpen()) return true
+      for (const dlg of document.querySelectorAll('m-dialog')) {
+        if (dlg.shadowRoot?.querySelector('dialog[open]')) return true
+      }
+      return false
+    }
     const onKeyDown = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
+        if (hasOpenModalDialog()) return
         e.preventDefault()
         void save()
       }

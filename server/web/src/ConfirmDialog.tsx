@@ -124,14 +124,18 @@ function settleActive(value: boolean | string | null): void {
   }
 }
 
-function cancelAllPending(): void {
+function cancelAllPending(restoreFocus = false): void {
   const current = activeRequest
   const remaining = queue.splice(0, queue.length)
   activeRequest = null
+  emitChange()
   if (current && !current.settled) {
     current.settled = true
     if (current.kind === 'confirm') current.resolve(false)
     else current.resolve(null)
+    if (restoreFocus) {
+      restoreFocusIfLost(current.returnFocusEl)
+    }
   }
   for (const item of remaining) {
     if (!item.settled) {
@@ -140,6 +144,19 @@ function cancelAllPending(): void {
       else item.resolve(null)
     }
   }
+}
+
+export function isConfirmDialogOpen(): boolean {
+  return activeRequest !== null
+}
+
+/**
+ * Cancels any active and queued confirm/prompt dialogs (resolving to `false` / `null`).
+ * Used when navigation or history traversal must abort pending confirmation state.
+ */
+export function cancelAllConfirmDialogs(restoreFocus = true): void {
+  if (!activeRequest && queue.length === 0) return
+  cancelAllPending(restoreFocus)
 }
 
 /**
@@ -245,9 +262,25 @@ function PromptDialogView({ active }: { active: PromptRequest }) {
 export function ConfirmDialogHost() {
   const active = useSyncExternalStore(subscribe, getSnapshot, getServerSnapshot)
 
+  // Block global save shortcuts (Ctrl/Cmd+S) from leaking through an open
+  // confirmation or prompt modal to an underlying editor listener.
+  useEffect(() => {
+    if (!active) return undefined
+    const blockSaveShortcut = (event: KeyboardEvent) => {
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's') {
+        event.preventDefault()
+        event.stopImmediatePropagation()
+      }
+    }
+    window.addEventListener('keydown', blockSaveShortcut, true)
+    return () => {
+      window.removeEventListener('keydown', blockSaveShortcut, true)
+    }
+  }, [Boolean(active)])
+
   useEffect(() => {
     return () => {
-      cancelAllPending()
+      cancelAllPending(false)
     }
   }, [])
 

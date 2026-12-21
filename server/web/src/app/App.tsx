@@ -25,7 +25,7 @@ import { loadMediaReaderState, loadReaderSettings, ReaderSettings, saveReaderSet
 import { cleanAuthor, cleanTitle } from '../searchFilters'
 import { useSearchStore } from '../searchStore'
 import { applyThemeClasses } from '../theme'
-import { ConfirmDialogHost } from '../ConfirmDialog'
+import { cancelAllConfirmDialogs, ConfirmDialogHost, isConfirmDialogOpen } from '../ConfirmDialog'
 import { toast, ToastContainer } from '../Toast'
 import { M3Spinner } from '../ui/m3'
 import { VerificationPanel } from '../VerificationPanel'
@@ -112,6 +112,7 @@ export default function App() {
   }, [syncShelfTaskCount])
 
   const clearSessionState = useCallback(() => {
+    cancelAllConfirmDialogs(false)
     authCheckSeqRef.current += 1
     shelfItemsRef.current = []
     shelfRefreshRunningRef.current = false
@@ -185,7 +186,22 @@ export default function App() {
     })
   }, [clearSessionState])
 
+  const currentHistoryIdxRef = useRef<number>(0)
+  const ignoringPopRef = useRef<boolean>(false)
+
+  const pushHistoryUrl = (url: string) => {
+    const nextIdx = currentHistoryIdxRef.current + 1
+    history.pushState({ __legadoIdx: nextIdx }, '', url)
+    currentHistoryIdxRef.current = nextIdx
+  }
+
+  const replaceHistoryUrl = (url: string) => {
+    history.replaceState({ __legadoIdx: currentHistoryIdxRef.current }, '', url)
+  }
+
   useEffect(() => {
+    const initialIdx = typeof history.state?.__legadoIdx === 'number' ? history.state.__legadoIdx : 0
+    currentHistoryIdxRef.current = initialIdx
     const initial = pageFromPath(location.pathname, location.hash)
     if (initial === 'settings') {
       const nextTab = settingsTabFromLocation(location.pathname, location.search, location.hash)
@@ -193,17 +209,34 @@ export default function App() {
       setSettingsTab(nextTab)
       setDeviceTaskTab(nextDeviceTab)
       const targetUrl = pathForSettingsTab(nextTab, nextTab === 'devices' ? nextDeviceTab : undefined)
-      if (`${location.pathname}${location.search}` !== targetUrl || location.hash) {
-        history.replaceState(null, '', targetUrl)
-      }
+      replaceHistoryUrl(targetUrl)
     } else {
       const initialPath = pathForPage(initial)
-      if (location.pathname !== initialPath || location.hash) {
-        history.replaceState(null, '', `${initialPath}${location.search}`)
-      }
+      replaceHistoryUrl(`${initialPath}${location.search}`)
     }
 
-    const sync = () => {
+    const sync = (event: Event) => {
+      if (ignoringPopRef.current) {
+        ignoringPopRef.current = false
+        return
+      }
+      if (isConfirmDialogOpen()) {
+        cancelAllConfirmDialogs(true)
+        if (event.type === 'popstate') {
+          const targetIdx = typeof history.state?.__legadoIdx === 'number'
+            ? history.state.__legadoIdx
+            : currentHistoryIdxRef.current - 1
+          const delta = currentHistoryIdxRef.current - targetIdx
+          if (delta !== 0) {
+            ignoringPopRef.current = true
+            history.go(delta)
+            return
+          }
+        }
+      }
+      if (event.type === 'popstate' && typeof history.state?.__legadoIdx === 'number') {
+        currentHistoryIdxRef.current = history.state.__legadoIdx
+      }
       const routed = pageFromPath(location.pathname, location.hash)
       setPage(routed)
       if (routed === 'settings') {
@@ -213,10 +246,10 @@ export default function App() {
         setDeviceTaskTab(nextDeviceTab)
         const targetUrl = pathForSettingsTab(nextTab, nextTab === 'devices' ? nextDeviceTab : undefined)
         if (location.hash || location.pathname !== pathForPage('settings')) {
-          history.replaceState(null, '', targetUrl)
+          replaceHistoryUrl(targetUrl)
         }
       } else if (location.hash) {
-        history.replaceState(null, '', `${pathForPage(routed)}${location.search}`)
+        replaceHistoryUrl(`${pathForPage(routed)}${location.search}`)
       }
     }
     addEventListener('popstate', sync)
@@ -234,41 +267,45 @@ export default function App() {
   useEffect(() => {
     if (page !== 'reader' || reader) return
     const path = pathForPage('shelf')
-    history.replaceState(null, '', path)
+    replaceHistoryUrl(path)
     setPage('shelf')
   }, [page, reader])
 
   const navigate = (next: Page) => {
     if (next === 'reader' && !reader) return
+    cancelAllConfirmDialogs(false)
     const target = next === 'settings'
       ? pathForSettingsTab(settingsTab, settingsTab === 'devices' ? deviceTaskTab : undefined)
       : pathForPage(next)
-    if (`${location.pathname}${location.search}` !== target) history.pushState(null, '', target)
+    if (`${location.pathname}${location.search}` !== target) pushHistoryUrl(target)
     setPage(next)
     window.scrollTo({ top: 0, behavior: 'instant' })
   }
 
   const navigateSettings = (tab: SettingsTab, rssSourceId?: string, section?: DeviceTaskTab) => {
+    cancelAllConfirmDialogs(false)
     setSettingsTab(tab)
     if (rssSourceId !== undefined) setSelectedRssSourceId(rssSourceId)
     const nextSection = tab === 'devices' ? (section ?? 'devices') : undefined
     if (tab === 'devices') setDeviceTaskTab(nextSection ?? 'devices')
     const target = pathForSettingsTab(tab, nextSection)
-    if (`${location.pathname}${location.search}` !== target) history.pushState(null, '', target)
+    if (`${location.pathname}${location.search}` !== target) pushHistoryUrl(target)
     setPage('settings')
     window.scrollTo({ top: 0, behavior: 'instant' })
   }
 
   const changeSettingsTab = (tab: SettingsTab) => {
+    cancelAllConfirmDialogs(false)
     setSettingsTab(tab)
     const target = pathForSettingsTab(tab, tab === 'devices' ? deviceTaskTab : undefined)
-    if (`${location.pathname}${location.search}` !== target) history.replaceState(null, '', target)
+    if (`${location.pathname}${location.search}` !== target) replaceHistoryUrl(target)
   }
 
   const changeDeviceTaskTab = (section: DeviceTaskTab) => {
+    cancelAllConfirmDialogs(false)
     setDeviceTaskTab(section)
     const target = pathForSettingsTab('devices', section)
-    if (`${location.pathname}${location.search}` !== target) history.replaceState(null, '', target)
+    if (`${location.pathname}${location.search}` !== target) replaceHistoryUrl(target)
   }
 
   const rememberReader = (book: OpenBook, index: number) => {
@@ -282,10 +319,11 @@ export default function App() {
   }
 
   const openReader = (book: OpenBook, index: number, origin: Page = 'library') => {
+    cancelAllConfirmDialogs(false)
     rememberReader(book, index)
     setReaderReturnPage(origin)
     const path = pathForPage('reader')
-    if (location.pathname !== path) history.pushState(null, '', path)
+    if (location.pathname !== path) pushHistoryUrl(path)
     setPage('reader')
   }
 
@@ -372,6 +410,8 @@ export default function App() {
     authCheckSeqRef.current += 1
     try {
       await api.logout()
+    } catch {
+      // Clear local session even if the server returns 503 / network error.
     } finally {
       clearSessionState()
     }

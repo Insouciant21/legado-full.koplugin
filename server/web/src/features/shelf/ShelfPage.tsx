@@ -371,21 +371,23 @@ export default function ShelfPage({ onOpenBook, onOpenTasks, onShelfItemsChange,
     dispatchShelfModal({ type: 'syncSnapshot', items })
   }, [items])
 
-  const remove = async (item: BookshelfItem) => {
+  const remove = async (item: BookshelfItem): Promise<boolean> => {
     const confirmed = await confirmDialog({
       title: t('shelf.removeFromShelfTitle', '移出书架'),
       message: t('shelf.removeFromShelfConfirmDetailed', '移出“{{name}}”将清除书架、阅读进度和缓存封面，确定继续吗？', { name: item.name }),
       confirmLabel: t('shelf.removeAction', '移出'),
       tone: 'danger',
     })
-    if (!confirmed) return
+    if (!confirmed) return false
     try {
       await api.removeFromBookshelf(item.sourceId, item.bookUrl)
       setItems(values => values.filter(value => value.sourceId !== item.sourceId || value.bookUrl !== item.bookUrl))
       toast.info(t('shelf.bookRemoved', '《{{name}}》已移出书架', { name: item.name }))
       void load()
+      return true
     } catch (error) {
       toast.error(error instanceof Error ? error.message : t('shelf.removeFailed', '移出失败'))
+      return false
     }
   }
 
