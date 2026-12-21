@@ -221,35 +221,44 @@ internal fun RuleRunner.initRuleRoot(
     }
     val jsSegment = initRule.substring(0, jsEnd + "</js>".length)
     val tail = initTail
-    val jsText = baseDoc.value(jsSegment, jsSandbox, body, bookUrl, variables, unescape = false)
-        ?.takeIf { it.isNotBlank() } ?: return null
-    if (tail.isBlank()) return NodeValue.document(jsText)
+    val (jsDoc, jsText) = if (baseDoc.isRawJsRule(jsSegment)) {
+        val raw = baseDoc.evalRawJsRule(jsSegment, jsSandbox, body, bookUrl, variables)
+        if (raw === NodeValue.MISSING_INIT_ROOT || raw == null) return null
+        if (raw is String && raw.isBlank()) return null
+        val text = if (raw is String) raw else jsSandbox?.stringifyJsValue(raw).orEmpty()
+        NodeValue.document(raw) to text
+    } else {
+        val text = baseDoc.value(jsSegment, jsSandbox, body, bookUrl, variables, unescape = false)
+            ?.takeIf { it.isNotBlank() } ?: return null
+        NodeValue.document(text) to text
+    }
+    if (tail.isBlank()) return jsDoc
+
+    // 若尾部仍含 JS 链（如 `@json:$.alt@js:result`），直接在 jsDoc 上递归求值，
+    // 保持前导脚本只执行一次，并保留完整候选、@put 与正则语义。
+    if (jsDoc.hasJavaScriptChain(tail)) {
+        return initRuleRoot(tail, jsDoc, jsSandbox, jsText, bookUrl, variables, stopOnMissingTail)
+    }
 
     // 先在 jsResult 文档上求值尾部 @put（只执行一次，不回退到外层 baseDoc，也不重复执行 <js>）。
-    val jsDoc = NodeValue.document(jsText)
-    val tailWithoutPut = if (tail.contains("@put:", ignoreCase = true) && !jsDoc.hasJavaScriptChain(tail)) {
+    val tailWithoutPut = if (tail.contains("@put:", ignoreCase = true)) {
         jsDoc.extractPutRules(tail, jsSandbox, jsText, bookUrl, variables)
     } else {
         tail
     }
     if (tailWithoutPut.isBlank()) return jsDoc
 
-    // 若尾部是 JSON 选择器（$... / @json:... / JSON 简写），走强类型节点读取保留对象/数组结构。
-    val expandedTail = jsDoc.expandDynamicSelector(tailWithoutPut, jsSandbox, jsText, bookUrl, variables)
-    if (jsDoc.isJsonSelector(expandedTail.validationPath)) {
+    // 仅对单一纯 JSON 选择器（无组合符、无 `##` 正则、无 JS）走强类型节点读取保留对象/数组结构，
+    // 且先分类再展开模板，避免非 JSON 尾部（CSS/XPath 等）中的模板表达式被执行两次。
+    if (jsDoc.isSinglePlainJsonSelectorRule(tailWithoutPut)) {
+        val expandedTail = jsDoc.expandDynamicSelector(tailWithoutPut, jsSandbox, jsText, bookUrl, variables)
         if (expandedTail.hadMissingDynamicIndex) {
-            jsDoc.validateJsonSelector(expandedTail.validationPath)
+            jsDoc.validateJsonSelector(expandedTail.validationPath, forceJson = true)
             return if (stopOnMissingTail) null else jsDoc
         }
+        jsDoc.validateJsonSelector(expandedTail.value, forceJson = true)
         val raw = try {
-            jsDoc.selectRawNodes(
-                rule = expandedTail.value,
-                forElement = true,
-                jsSandbox = jsSandbox,
-                rawBody = jsText,
-                baseUrl = bookUrl,
-                variables = variables,
-            ).singleValue
+            jsDoc.readJsonTailValue(expandedTail.value)
         } catch (_: PathNotFoundException) {
             null
         } catch (error: IndexOutOfBoundsException) {
@@ -264,7 +273,7 @@ internal fun RuleRunner.initRuleRoot(
         }
     }
 
-    // 非 JSON 尾部（HTML/CSS/XPath/正则）：直接在 jsDoc 上求值（不再对 baseDoc 重跑 <js>）。
+    // 复合尾部（`||`/`&&`/`%%`、`##regex`）与非 JSON 尾部（HTML/CSS/XPath/正则）：直接在 jsDoc 上求值。
     return jsDoc.value(tailWithoutPut, jsSandbox, jsText, bookUrl, variables, unescape = false)
         ?.takeIf { it.isNotBlank() }
         ?.let { NodeValue.document(it) }
@@ -385,14 +394,15 @@ internal fun RuleRunner.parseDetailsFromBody(
                     resolved ?: baseDoc
                 }
                 speculative -> {
+                    val originalIsJson = baseDoc.isJsonSelectorBase(effectiveInit)
                     val expanded = baseDoc.expandDynamicSelector(effectiveInit, jsSandbox, body, linkBase, sharedVariables)
                     when {
                         expanded.value.isBlank() -> baseDoc
-                        expanded.hadMissingDynamicIndex && baseDoc.isJsonSelector(expanded.validationPath) -> {
-                            baseDoc.validateJsonSelector(expanded.validationPath)
+                        expanded.hadMissingDynamicIndex && (originalIsJson || baseDoc.isJsonSelector(expanded.validationPath)) -> {
+                            baseDoc.validateJsonSelector(expanded.validationPath, forceJson = originalIsJson)
                             null
                         }
-                        else -> baseDoc.atOrNull(expanded.value)
+                        else -> baseDoc.atOrNull(expanded.value, forceJson = originalIsJson)
                     }
                 }
                 else -> {

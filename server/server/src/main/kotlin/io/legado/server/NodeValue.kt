@@ -217,20 +217,70 @@ internal class NodeValue private constructor(
         return mode == SelectorMode.JSON && selector.isNotBlank()
     }
 
-    internal fun validateJsonSelector(rule: String) {
-        val (mode, selector) = selectorMode(rule.trim(), json != null)
-        if (mode == SelectorMode.JSON && selector.isNotBlank()) {
-            validateJsonPath(selector)
+    internal fun isJsonSelectorBase(rawBase: String?): Boolean {
+        val trimmed = rawBase?.trim().orEmpty()
+        if (trimmed.isBlank()) return false
+        val (mode, selector) = selectorMode(trimmed, json != null)
+        if (mode == SelectorMode.JSON && selector.isNotBlank()) return true
+        return json != null && trimmed.isShorthandDynamicJsonArraySelector()
+    }
+
+    internal fun isSinglePlainJsonSelectorRule(rule: String?): Boolean {
+        val trimmed = rule?.trim().orEmpty()
+        if (trimmed.isBlank()) return false
+        if (hasJavaScriptChain(trimmed) || findJsSegmentStartOutsideTemplates(trimmed) >= 0) return false
+        if (indexOfRegexSeparator(trimmed) >= 0) return false
+        if (firstCombinationSeparator(trimmed, setOf("&&", "||", "%%")) != null) return false
+        return isJsonSelectorBase(trimmed)
+    }
+
+    internal fun validateJsonSelector(rule: String, forceJson: Boolean = false) {
+        val trimmed = rule.trim()
+        val (mode, selector) = selectorMode(trimmed, json != null)
+        when {
+            mode == SelectorMode.JSON && selector.isNotBlank() -> validateJsonPath(selector)
+            forceJson && trimmed.isNotBlank() -> {
+                val stripped = if (trimmed.startsWith("@json:", ignoreCase = true)) {
+                    trimmed.substring(6).trim()
+                } else {
+                    trimmed
+                }
+                if (stripped.isNotBlank()) validateJsonPath(stripped)
+            }
         }
     }
 
-    internal fun atOrNull(rule: String?): NodeValue? {
+    internal fun readJsonTailValue(rule: String): Any? {
+        val trimmed = rule.trim()
+        val (mode, selector) = selectorMode(trimmed, json != null)
+        val effective = when {
+            mode == SelectorMode.JSON && selector.isNotBlank() -> selector
+            trimmed.startsWith("@json:", ignoreCase = true) -> trimmed.substring(6).trim()
+            else -> trimmed
+        }
+        if (effective.isBlank()) return null
+        return readJson(effective)
+    }
+
+    internal fun atOrNull(rule: String?, forceJson: Boolean = false): NodeValue? {
         if (rule.isNullOrBlank()) return this
-        val (mode, selector) = selectorMode(rule.trim(), json != null)
-        if (mode != SelectorMode.JSON || selector.isBlank()) return this
-        validateJsonPath(selector)
+        val trimmed = rule.trim()
+        val (mode, selector) = selectorMode(trimmed, json != null)
+        val effectiveSelector = when {
+            mode == SelectorMode.JSON && selector.isNotBlank() -> selector
+            forceJson -> {
+                if (trimmed.startsWith("@json:", ignoreCase = true)) {
+                    trimmed.substring(6).trim()
+                } else {
+                    trimmed
+                }
+            }
+            else -> return this
+        }
+        if (effectiveSelector.isBlank()) return this
+        validateJsonPath(effectiveSelector)
         if (json == null) return null
-        val raw = readJsonOrNull(selector) ?: return null
+        val raw = readJsonOrNull(effectiveSelector) ?: return null
         return NodeValue.json(raw)
     }
 
@@ -272,30 +322,46 @@ internal class NodeValue private constructor(
             val regexSuffix = getOnlyRule.groupValues[3]
             return if (regexSuffix.isBlank()) value else applyRegexReplace(value, regexSuffix)
         }
-        if (
-            tolerateEmptyJsonPath.get() &&
-            trimmedRule.contains('[') &&
-            trimmedRule.contains(']') &&
-            (trimmedRule.contains("@get:", ignoreCase = true) || (trimmedRule.contains("{{") && trimmedRule.contains("}}"))) &&
-            findJsSegmentStartOutsideTemplates(trimmedRule) < 0
+
+        // 先检测顶层组合符（|| / && / %%），确保单个候选的动态下标缺失只作用于自身，
+        // 不会提前截断前面的命中候选（如 `$.name||$.data[@get:{idx}].name`），同时保留
+        // `{{$.a}}||{{$.b}}` 这类字面模板的整体字面语义。
+        val rawJsStart = findJsSegmentStartOutsideTemplates(trimmedRule)
+        val prefixBeforeJs = if (rawJsStart >= 0) trimmedRule.substring(0, rawJsStart) else trimmedRule
+        if (firstCombinationSeparator(prefixBeforeJs, setOf("&&", "||", "%%")) != null &&
+            shouldSplitTopLevelCombinationBeforeTemplates(trimmedRule, prefixBeforeJs)
         ) {
-            val expanded = expandDynamicSelector(trimmedRule, jsSandbox, rawBody, baseUrl, variables)
-            if (expanded.hadMissingDynamicIndex && isJsonSelector(expanded.validationPath)) {
-                validateJsonSelector(expanded.validationPath)
-                return null
-            }
-            trimmedRule = expanded.value
-        } else {
-            trimmedRule = applyGetVariables(trimmedRule, variables)
+            return evaluateTopLevelCombination(trimmedRule, jsSandbox, rawBody, baseUrl, variables, urlExtractionMode)
         }
 
-        if (trimmedRule.contains("{{") && trimmedRule.contains("}}")) {
-            val rawJsStart = findJsSegmentStartOutsideTemplates(trimmedRule)
+        if (rawJsStart < 0) {
+            val regexIndex = indexOfRegexSeparator(trimmedRule)
+            val rawBase = (if (regexIndex >= 0) trimmedRule.substring(0, regexIndex) else trimmedRule).trim()
+            if (isJsonSelectorBase(rawBase) && hasOuterDynamicBracket(rawBase)) {
+                val prepared = prepareSingleSelector(trimmedRule, jsSandbox, rawBody, baseUrl, variables)
+                if (prepared.missingDynamicIndex && tolerateEmptyJsonPath.get()) {
+                    return null
+                }
+                return valuePlain(
+                    prepared.rule,
+                    rawBody,
+                    variables,
+                    urlExtractionMode,
+                    forceJson = prepared.forceJson,
+                )
+            }
+        } else {
             if (rawJsStart > 0) {
                 val rawBeforeJs = trimmedRule.substring(0, rawJsStart)
-                if (isLiteralTemplateRule(rawBeforeJs)) {
-                    val renderedPre = renderTemplate(rawBeforeJs, jsSandbox, rawBody, baseUrl, variables)
-                    val jsRest = trimmedRule.substring(rawJsStart)
+                if (isLiteralTemplatePreRule(rawBeforeJs)) {
+                    val renderedPre = renderTemplate(
+                        applyGetVariables(rawBeforeJs, variables),
+                        jsSandbox,
+                        rawBody,
+                        baseUrl,
+                        variables,
+                    )
+                    val jsRest = applyGetVariables(trimmedRule.substring(rawJsStart), variables)
                     val renderedJsRest = if (jsRest.contains("{{") && jsRest.contains("}}")) {
                         renderTemplate(jsRest, jsSandbox, rawBody, baseUrl, variables)
                     } else {
@@ -328,6 +394,37 @@ internal class NodeValue private constructor(
                     }
                 }
             }
+            val jsChain = splitJavaScriptChain(trimmedRule)
+            if (jsChain != null) {
+                val evaluated = evaluateJavaScriptChain(
+                    jsChain,
+                    jsSandbox,
+                    rawBody,
+                    baseUrl,
+                    variables,
+                    nodesAsResult = false,
+                    urlExtractionMode = urlExtractionMode,
+                )
+                    ?: if (jsSandbox?.lastError != null) {
+                        throw jsSandbox.newJsExecutionException()
+                    } else {
+                        return null
+                    }
+                if (jsChain.postRule.isNullOrBlank()) return evaluated.takeIf { it.isNotBlank() }
+                return document(evaluated, sourceValue).evaluate(
+                    jsChain.postRule,
+                    jsSandbox,
+                    evaluated,
+                    baseUrl,
+                    variables,
+                    urlExtractionMode,
+                )
+            }
+        }
+
+        trimmedRule = applyGetVariables(trimmedRule, variables)
+
+        if (trimmedRule.contains("{{") && trimmedRule.contains("}}")) {
             val isLiteralTemplate = isLiteralTemplateRule(trimmedRule)
             val rendered = renderTemplate(trimmedRule, jsSandbox, rawBody, baseUrl, variables)
             if (rawJsStart < 0 && isLiteralTemplate) {
@@ -523,7 +620,76 @@ internal class NodeValue private constructor(
     }
 
     private fun String.isShorthandJsonArraySelector(): Boolean =
-        matches(Regex("[A-Za-z_$][A-Za-z0-9_$.\\-]*(?:\\[(?:\\*|-?\\d+)\\](?:\\.[A-Za-z_$][A-Za-z0-9_$.\\-]*)*)"))
+        matches(Regex("[A-Za-z_$][A-Za-z0-9_$.\\-]*(?:\\[(?:\\*|-?\\d+)\\](?:\\.[A-Za-z_$][A-Za-z0-9_$.\\-]*)*)+"))
+
+    private fun String.isShorthandDynamicJsonArraySelector(): Boolean {
+        val text = trim()
+        if (text.isEmpty()) return false
+        val first = text[0]
+        if (first == '@' || first == ':' || first == '/' || first == '$' || first == '{') return false
+        if (!(first.isLetter() || first == '_')) return false
+        var index = 1
+        while (index < text.length && (text[index].isLetterOrDigit() || text[index] == '_' || text[index] == '.' || text[index] == '-')) {
+            index++
+        }
+        if (index >= text.length || text[index] != '[') return false
+        var hasDynamic = false
+        while (index < text.length) {
+            if (text[index] != '[') return false
+            val bracketStart = index + 1
+            var cursor = bracketStart
+            var templateDepth = 0
+            var quote: Char? = null
+            var escaped = false
+            var closed = false
+            while (cursor < text.length) {
+                val ch = text[cursor]
+                if (templateDepth > 0) {
+                    when {
+                        text.startsWith("{{", cursor) -> { templateDepth++; cursor += 2 }
+                        text.startsWith("}}", cursor) -> { templateDepth--; cursor += 2 }
+                        else -> cursor++
+                    }
+                    continue
+                }
+                if (quote != null) {
+                    when {
+                        escaped -> escaped = false
+                        ch == '\\' -> escaped = true
+                        ch == quote -> quote = null
+                    }
+                    cursor++
+                    continue
+                }
+                when {
+                    text.startsWith("{{", cursor) -> { templateDepth++; cursor += 2 }
+                    ch == '\'' || ch == '"' -> { quote = ch; cursor++ }
+                    ch == ']' -> { closed = true; break }
+                    else -> cursor++
+                }
+            }
+            if (!closed) return false
+            val inner = text.substring(bracketStart, cursor).trim()
+            if (inner.isEmpty()) return false
+            val isStatic = inner == "*" || inner.matches(Regex("-?\\d+"))
+            val isDynamic = inner.contains("@get:", ignoreCase = true) ||
+                (inner.contains("{{") && inner.contains("}}"))
+            if (!isStatic && !isDynamic) return false
+            if (isDynamic) hasDynamic = true
+            index = cursor + 1
+            while (index < text.length && text[index] == '.') {
+                index++
+                val propStart = index
+                if (index >= text.length || !(text[index].isLetter() || text[index] == '_' || text[index] == '$')) return false
+                index++
+                while (index < text.length && (text[index].isLetterOrDigit() || text[index] == '_' || text[index] == '$' || text[index] == '-')) {
+                    index++
+                }
+                if (index == propStart) return false
+            }
+        }
+        return hasDynamic
+    }
 
     private fun splitJavaScriptChain(rule: String): JavaScriptChain? {
         val trimmed = rule.trim()
@@ -614,9 +780,13 @@ internal class NodeValue private constructor(
             variables,
             nodesAsResult,
             urlExtractionMode,
-        ) ?: return null
+        )
+        if (evaluated == null || evaluated === MISSING_INIT_ROOT) return null
         val evaluatedText = jsSandbox.stringifyJsValue(evaluated).orEmpty()
-        val replaced = chain.regexRule?.let { applyRegexReplace(evaluatedText, it) } ?: evaluatedText
+        val expandedRegexRule = chain.regexRule?.let {
+            expandRuleExpressions(it, jsSandbox, rawBody, baseUrl, variables)
+        }
+        val replaced = expandedRegexRule?.let { applyRegexReplace(evaluatedText, it) } ?: evaluatedText
         return replaced.takeIf { it.isNotBlank() }
     }
 
@@ -643,20 +813,31 @@ internal class NodeValue private constructor(
                 }
             }
             listInput -> preRuleStringList(chain.rule, rawBody, variables)
-            else -> valuePlain(chain.rule, rawBody, variables, urlExtractionMode)
+            else -> {
+                val prepared = prepareSingleSelector(chain.rule, jsSandbox, rawBody, baseUrl, variables)
+                if (prepared.missingDynamicIndex && tolerateEmptyJsonPath.get()) {
+                    return MISSING_INIT_ROOT
+                }
+                if (prepared.rule.isBlank()) {
+                    null
+                } else {
+                    valuePlain(prepared.rule, rawBody, variables, urlExtractionMode, forceJson = prepared.forceJson)
+                }
+            }
         }
         val result = if (chain.rule.isBlank()) jsValue else selected
-        val listScript = if (strictNullResult && JsSandbox.hasTopLevelReturn(chain.jsCode)) {
+        val expandedJsCode = expandRuleExpressions(chain.jsCode, jsSandbox, rawBody, baseUrl, variables)
+        val listScript = if (strictNullResult && JsSandbox.hasTopLevelReturn(expandedJsCode)) {
             val sentinel = NULL_LIST_SENTINEL
             """
                 var nextListValue = (function() {
-                    ${chain.jsCode}
+                    $expandedJsCode
                 })();
                 if (nextListValue === null || typeof nextListValue === 'undefined') return '$sentinel';
                 return nextListValue;
             """.trimIndent()
         } else {
-            chain.jsCode
+            expandedJsCode
         }
         val evaluated = evalJsObject(jsSandbox, listScript, result, sourceValue, baseUrl)
         return when {
@@ -807,17 +988,20 @@ internal class NodeValue private constructor(
         val cleanPreRule = executePutRules(chain.rule, jsSandbox, rawBody, baseUrl, variables)
         val selected = when {
             cleanPreRule.isBlank() -> jsValue
-            isLiteralTemplateRule(cleanPreRule) && !isRuleExpression(cleanPreRule.trim()) -> {
+            isLiteralTemplatePreRule(cleanPreRule) -> {
                 val rendered = expandRuleExpressions(cleanPreRule, jsSandbox, rawBody, baseUrl, variables)
                 applyRenderedTemplate(rendered, rawBody)
             }
             else -> {
-                val expandedPre = expandDynamicSelector(cleanPreRule, jsSandbox, rawBody, baseUrl, variables)
-                if (expandedPre.hadMissingDynamicIndex && isJsonSelector(expandedPre.validationPath)) {
-                    validateJsonSelector(expandedPre.validationPath)
-                    if (tolerateEmptyJsonPath.get()) return MISSING_INIT_ROOT
+                val prepared = prepareSingleSelector(cleanPreRule, jsSandbox, rawBody, baseUrl, variables)
+                if (prepared.missingDynamicIndex && tolerateEmptyJsonPath.get()) {
+                    return MISSING_INIT_ROOT
                 }
-                if (expandedPre.value.isBlank()) "" else valuePlain(expandedPre.value, rawBody, variables)
+                if (prepared.rule.isBlank()) {
+                    ""
+                } else {
+                    valuePlain(prepared.rule, rawBody, variables, forceJson = prepared.forceJson)
+                }
             }
         }
         val expandedJsCode = expandRuleExpressions(chain.jsCode, jsSandbox, rawBody, baseUrl, variables)
@@ -1006,7 +1190,15 @@ internal class NodeValue private constructor(
             jsSandbox != null -> jsSandbox.evalTemplateExpression(
                 inner,
                 mapOf(
-                    "result" to (valuePlain("$.$inner", rawBody, variables) ?: ""),
+                    "result" to (if (json != null) {
+                        try {
+                            valuePlain("$.$inner", rawBody, variables)
+                        } catch (_: JsonPathException) {
+                            null
+                        }
+                    } else {
+                        null
+                    } ?: ""),
                     "src" to (sourceValue ?: ""),
                     "baseUrl" to (baseUrl ?: ""),
                 ),
@@ -1028,6 +1220,153 @@ internal class NodeValue private constructor(
      * and treats the rendered template string as the literal result instead of
      * re-parsing it as a CSS/JSONPath selector.
      */
+    private data class PreparedSelector(
+        val rule: String,
+        val missingDynamicIndex: Boolean = false,
+        val forceJson: Boolean = false,
+    )
+
+    private fun prepareSingleSelector(
+        singleRule: String,
+        jsSandbox: JsSandbox?,
+        rawBody: String?,
+        baseUrl: String?,
+        variables: MutableMap<String, String>,
+    ): PreparedSelector {
+        val trimmed = singleRule.trim()
+        if (trimmed.isBlank()) return PreparedSelector("")
+        val regexIndex = indexOfRegexSeparator(trimmed)
+        val rawBase = (if (regexIndex >= 0) trimmed.substring(0, regexIndex) else trimmed).trim()
+        val rawRegex = if (regexIndex >= 0) trimmed.substring(regexIndex) else ""
+        val originalIsJson = isJsonSelectorBase(rawBase)
+        val expandedBase = expandDynamicSelector(rawBase, jsSandbox, rawBody, baseUrl, variables)
+        val isJson = originalIsJson || isJsonSelector(expandedBase.validationPath)
+        if (expandedBase.hadMissingDynamicIndex && isJson) {
+            validateJsonSelector(expandedBase.validationPath, forceJson = originalIsJson)
+            if (tolerateEmptyJsonPath.get()) {
+                return PreparedSelector("", missingDynamicIndex = true, forceJson = originalIsJson)
+            }
+        }
+        val expandedRegex = if (rawRegex.isNotEmpty()) {
+            expandRuleExpressions(rawRegex, jsSandbox, rawBody, baseUrl, variables)
+        } else {
+            ""
+        }
+        return PreparedSelector(
+            rule = expandedBase.value + expandedRegex,
+            missingDynamicIndex = false,
+            forceJson = originalIsJson,
+        )
+    }
+
+    private fun isLiteralTemplatePreRule(rawPreRule: String): Boolean {
+        val trimmed = rawPreRule.trim()
+        if (!isLiteralTemplateRule(trimmed)) return false
+        if (isRuleExpression(trimmed)) return false
+        val regexIndex = indexOfRegexSeparator(trimmed)
+        val base = (if (regexIndex >= 0) trimmed.substring(0, regexIndex) else trimmed).trim()
+        return !isJsonSelectorBase(base)
+    }
+
+    private fun shouldSplitTopLevelCombinationBeforeTemplates(fullRule: String, prefixBeforeJs: String): Boolean {
+        if (!isLiteralTemplateRule(prefixBeforeJs)) return true
+        val parts = splitCombination(fullRule).rules
+        if (parts.size <= 1) return false
+        return parts.all { part ->
+            val trimmed = part.trim()
+            if (!isLiteralTemplateRule(trimmed)) {
+                true
+            } else if (findJsSegmentStartOutsideTemplates(trimmed) >= 0) {
+                true
+            } else {
+                val regexIndex = indexOfRegexSeparator(trimmed)
+                val base = (if (regexIndex >= 0) trimmed.substring(0, regexIndex) else trimmed).trim()
+                isJsonSelectorBase(base) && hasOuterDynamicBracket(base)
+            }
+        }
+    }
+
+    private fun hasOuterDynamicBracket(rawBase: String): Boolean {
+        var index = 0
+        var quote: Char? = null
+        var escaped = false
+        var templateDepth = 0
+        var bracketDepth = 0
+        while (index < rawBase.length) {
+            val ch = rawBase[index]
+            if (templateDepth > 0) {
+                when {
+                    rawBase.startsWith("{{", index) -> { templateDepth++; index += 2 }
+                    rawBase.startsWith("}}", index) -> { templateDepth--; index += 2 }
+                    else -> index++
+                }
+                continue
+            }
+            if (quote != null) {
+                when {
+                    escaped -> escaped = false
+                    ch == '\\' -> escaped = true
+                    ch == quote -> quote = null
+                }
+                index++
+                continue
+            }
+            when {
+                rawBase.startsWith("{{", index) -> {
+                    if (bracketDepth > 0) return true
+                    templateDepth++
+                    index += 2
+                }
+                ch == '\'' || ch == '"' -> { quote = ch; index++ }
+                ch == '[' -> { bracketDepth++; index++ }
+                ch == ']' -> { if (bracketDepth > 0) bracketDepth--; index++ }
+                bracketDepth > 0 && rawBase.startsWith("@get:", index, ignoreCase = true) -> return true
+                else -> index++
+            }
+        }
+        return false
+    }
+
+    private fun indexOfRegexSeparator(rule: String): Int {
+        var index = 0
+        var quote: Char? = null
+        var escaped = false
+        var templateDepth = 0
+        var bracketDepth = 0
+        var parenDepth = 0
+        while (index < rule.length) {
+            val ch = rule[index]
+            if (templateDepth > 0) {
+                when {
+                    rule.startsWith("{{", index) -> { templateDepth++; index += 2 }
+                    rule.startsWith("}}", index) -> { templateDepth--; index += 2 }
+                    else -> index++
+                }
+                continue
+            }
+            if (quote != null) {
+                when {
+                    escaped -> escaped = false
+                    ch == '\\' -> escaped = true
+                    ch == quote -> quote = null
+                }
+                index++
+                continue
+            }
+            when {
+                rule.startsWith("{{", index) -> { templateDepth++; index += 2 }
+                ch == '\'' || ch == '"' -> { quote = ch; index++ }
+                ch == '[' -> { bracketDepth++; index++ }
+                ch == ']' -> { if (bracketDepth > 0) bracketDepth--; index++ }
+                ch == '(' -> { parenDepth++; index++ }
+                ch == ')' -> { if (parenDepth > 0) parenDepth--; index++ }
+                bracketDepth == 0 && parenDepth == 0 && rule.startsWith("##", index) -> return index
+                else -> index++
+            }
+        }
+        return -1
+    }
+
     private fun isLiteralTemplateRule(rule: String): Boolean {
         val start = rule.indexOf("{{")
         if (start < 0 || rule.indexOf("}}", start + 2) < 0) return false
@@ -1085,11 +1424,20 @@ internal class NodeValue private constructor(
         rawBody: String?,
         variables: Map<String, String>,
         urlExtractionMode: UrlExtractionMode = UrlExtractionMode.JOINED,
+        forceJson: Boolean = false,
     ): String? {
         if (rule.isBlank()) return null
         val clean = applyGetVariables(rule, variables).trim()
-        val base = clean.substringBefore("##")
-        val (mode, selector) = selectorMode(base, json != null)
+        val regexIndex = indexOfRegexSeparator(clean)
+        val base = if (regexIndex >= 0) clean.substring(0, regexIndex) else clean
+        val (detectedMode, detectedSelector) = selectorMode(base, json != null)
+        val mode = if (forceJson && detectedMode != SelectorMode.JSON) SelectorMode.JSON else detectedMode
+        val selector = if (forceJson && detectedMode != SelectorMode.JSON) {
+            val trimmedBase = base.trim()
+            if (trimmedBase.startsWith("@json:", ignoreCase = true)) trimmedBase.substring(6).trim() else trimmedBase
+        } else {
+            detectedSelector
+        }
         // Android AnalyzeRule.getString: when the selector is empty (including `@@##...`,
         // `@XPath:##...`, `@Json:##...` after prefix stripping) and `##regex` is non-empty,
         // skip selector extraction and apply the regex directly to the current content.
