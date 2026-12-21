@@ -19,9 +19,9 @@ import {
   M3Alert,
   M3Button,
   M3Checkbox,
-  M3ChipSet,
   M3DropdownMenu,
   M3EmptyState,
+  M3FloatingToolbar,
   M3Select,
   M3Spinner,
   M3Switch,
@@ -359,33 +359,6 @@ export default function RssSourcesPanel({ selectedId, onSelectId }: Props) {
           />
         </div>
 
-        {isBatchMode && (
-          <div className="m3-stack" style={{ gap: 8, padding: 10, borderRadius: 12, background: 'var(--mtrl-sys-color-surface-container-low)' }}>
-            <div className="m3-between">
-              <span className="m3-body-xs">已选 {selectedIds.size} 条</span>
-              <div className="m3-row m3-gap-1">
-                <M3Button size="xs" variant="text" onClick={() => setSelectedIds(new Set(filtered.map(s => s.id)))}>
-                  全选当前
-                </M3Button>
-                <M3Button size="xs" variant="text" onClick={() => setSelectedIds(new Set())}>
-                  清空
-                </M3Button>
-              </div>
-            </div>
-            <M3ChipSet
-              selection="none"
-              aria-label="订阅源批量操作"
-              items={[
-                { key: 'enable', label: '启用', variant: 'assist', disabled: busyBatch, onClick: () => void handleBatchAction('enable') },
-                { key: 'disable', label: '禁用', variant: 'assist', disabled: busyBatch, onClick: () => void handleBatchAction('disable') },
-                { key: 'set_group', label: '设分组', variant: 'assist', disabled: busyBatch, onClick: () => void handleBatchAction('set_group') },
-                { key: 'top', label: '置顶', variant: 'assist', disabled: busyBatch, onClick: () => void handleBatchAction('top') },
-                { key: 'delete', label: '删除', variant: 'assist', disabled: busyBatch, onClick: () => void handleBatchAction('delete') },
-              ]}
-            />
-          </div>
-        )}
-
         <div className="m3-sources-list-scroll m3-stack m3-gap-2">
           {loading ? (
             <div className="m3-empty-state" style={{ minHeight: 200 }}>
@@ -426,17 +399,20 @@ export default function RssSourcesPanel({ selectedId, onSelectId }: Props) {
                   <div className="m3-between m3-gap-2">
                     <div className="m3-row m3-flex-1">
                       {isBatchMode && (
-                        <M3Checkbox
-                          checked={checked}
-                          onChange={() => {
-                            setSelectedIds(prev => {
-                              const next = new Set(prev)
-                              if (next.has(item.id)) next.delete(item.id)
-                              else next.add(item.id)
-                              return next
-                            })
-                          }}
-                        />
+                        <span onClick={e => e.stopPropagation()}>
+                          <M3Checkbox
+                            checked={checked}
+                            aria-label={`选择订阅源 ${item.sourceName}`}
+                            onChange={() => {
+                              setSelectedIds(prev => {
+                                const next = new Set(prev)
+                                if (next.has(item.id)) next.delete(item.id)
+                                else next.add(item.id)
+                                return next
+                              })
+                            }}
+                          />
+                        </span>
                       )}
                       <div className="m3-stack m3-flex-1 m3-gap-0-5">
                         <div className="m3-row m3-gap-1-5">
@@ -468,6 +444,7 @@ export default function RssSourcesPanel({ selectedId, onSelectId }: Props) {
                       <M3Switch
                         checked={item.enabled}
                         disabled={togglingIds.has(item.id)}
+                        aria-label={`启用订阅源 ${item.sourceName}`}
                         onChange={next => void handleToggleEnabled(item, next)}
                       />
                     </span>
@@ -610,6 +587,36 @@ export default function RssSourcesPanel({ selectedId, onSelectId }: Props) {
           />
         )}
       </section>
+
+      {isBatchMode && (
+        <M3FloatingToolbar className="legado-batch-affix" aria-label="订阅源批量操作工具栏">
+          <M3Tag tone="primary" variant="filled">已选 {selectedIds.size} / {filtered.length}</M3Tag>
+          <M3Button size="xs" variant="text" onClick={() => setSelectedIds(new Set(filtered.map(s => s.id)))}>
+            全选当前
+          </M3Button>
+          <M3Button size="xs" variant="text" onClick={() => setSelectedIds(new Set())}>
+            清空
+          </M3Button>
+          <M3Button size="xs" variant="outlined" tone="neutral" disabled={selectedIds.size === 0 || busyBatch} onClick={() => void handleBatchAction('enable')}>
+            启用
+          </M3Button>
+          <M3Button size="xs" variant="outlined" tone="neutral" disabled={selectedIds.size === 0 || busyBatch} onClick={() => void handleBatchAction('disable')}>
+            禁用
+          </M3Button>
+          <M3Button size="xs" variant="outlined" tone="neutral" disabled={selectedIds.size === 0 || busyBatch} onClick={() => void handleBatchAction('set_group')}>
+            设分组
+          </M3Button>
+          <M3Button size="xs" variant="outlined" tone="neutral" disabled={selectedIds.size === 0 || busyBatch} onClick={() => void handleBatchAction('top')}>
+            置顶
+          </M3Button>
+          <M3Button size="xs" variant="tonal" tone="danger" disabled={selectedIds.size === 0 || busyBatch} onClick={() => void handleBatchAction('delete')}>
+            删除
+          </M3Button>
+          <M3Button size="xs" variant="filled" className="m3-batch-toolbar-done" onClick={() => { setIsBatchMode(false); setSelectedIds(new Set()) }}>
+            完成
+          </M3Button>
+        </M3FloatingToolbar>
+      )}
 
       {(showNetworkImport || localPreview) && (
         <NetworkImportModal

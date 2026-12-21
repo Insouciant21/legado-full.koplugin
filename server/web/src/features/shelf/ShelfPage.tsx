@@ -160,6 +160,37 @@ export default function ShelfPage({ onOpenBook, onOpenTasks, onShelfItemsChange,
   const [onlyFinishedRefresh, setOnlyFinishedRefresh] = useState(() => readOnlyFinishedPreference('all'))
   const [updatingRefreshSettingKey, setUpdatingRefreshSettingKey] = useState<string | null>(null)
   const [removingBookKeys, setRemovingBookKeys] = useState<Set<string>>(() => new Set())
+  const shelfModalOriginRef = useRef<HTMLElement | null>(null)
+  const hadShelfBookModalRef = useRef(false)
+  const hasShelfBookModal = Boolean(managingItem || clearingCacheItem || detailItem || switchingItem || exportingItem)
+
+  const openManageFromShelf = useCallback((item: BookshelfItem, triggerEl?: HTMLElement | null) => {
+    shelfModalOriginRef.current = triggerEl ?? (document.activeElement instanceof HTMLElement ? document.activeElement : null)
+    dispatchShelfModal({ type: 'openManage', item })
+  }, [])
+
+  const openDetailFromShelf = useCallback((item: BookshelfItem, triggerEl?: HTMLElement | null) => {
+    shelfModalOriginRef.current = triggerEl ?? (document.activeElement instanceof HTMLElement ? document.activeElement : null)
+    setDetailItem(item)
+  }, [])
+
+  useEffect(() => {
+    const hadModal = hadShelfBookModalRef.current
+    hadShelfBookModalRef.current = hasShelfBookModal
+    if (!hadModal || hasShelfBookModal) return
+    const originEl = shelfModalOriginRef.current
+    shelfModalOriginRef.current = null
+    if (!originEl || typeof window === 'undefined') return
+    const frame = window.requestAnimationFrame(() => {
+      if (!originEl.isConnected) return
+      if (document.querySelector('m-dialog[open]')) return
+      const active = document.activeElement
+      if (!active || active === document.body || active === document.documentElement) {
+        originEl.focus({ preventScroll: true })
+      }
+    })
+    return () => window.cancelAnimationFrame(frame)
+  }, [hasShelfBookModal])
 
   const sourceNameById = useMemo(
     () => new Map(sources.map(s => [s.id, s.name])),
@@ -1091,7 +1122,11 @@ export default function ShelfPage({ onOpenBook, onOpenTasks, onShelfItemsChange,
                 <div className="m3-row" style={{ alignItems: 'flex-start', gap: 14 }}>
                   {batchMode && (
                     <span onClick={e => e.stopPropagation()} style={{ paddingTop: 2 }}>
-                      <M3Checkbox checked={isSelected} onChange={() => toggleSelectKey(itemKey)} />
+                      <M3Checkbox
+                        checked={isSelected}
+                        aria-label={`选择《${item.name}》`}
+                        onChange={() => toggleSelectKey(itemKey)}
+                      />
                     </span>
                   )}
 
@@ -1159,10 +1194,10 @@ export default function ShelfPage({ onOpenBook, onOpenTasks, onShelfItemsChange,
                       <M3Button size="xs" variant="tonal" onClick={() => onOpenBook(item)}>
                         {item.isReading ? '继续' : '阅读'}
                       </M3Button>
-                      <M3IconButton size="sm" onClick={() => setDetailItem(item)} title="书籍详情">
+                      <M3IconButton size="sm" onClick={e => openDetailFromShelf(item, e.currentTarget)} title="书籍详情">
                         <Icon name="file" size={16} />
                       </M3IconButton>
-                      <M3IconButton size="sm" onClick={() => dispatchShelfModal({ type: 'openManage', item })} title="书籍管理">
+                      <M3IconButton size="sm" onClick={e => openManageFromShelf(item, e.currentTarget)} title="书籍管理">
                         <Icon name="more" size={16} />
                       </M3IconButton>
                     </div>
@@ -1230,7 +1265,11 @@ export default function ShelfPage({ onOpenBook, onOpenTasks, onShelfItemsChange,
 
                   {batchMode && (
                     <div style={{ position: 'absolute', top: 6, left: 6, zIndex: 3 }} onClick={e => e.stopPropagation()}>
-                      <M3Checkbox checked={isSelected} onChange={() => toggleSelectKey(itemKey)} />
+                      <M3Checkbox
+                        checked={isSelected}
+                        aria-label={`选择《${item.name}》`}
+                        onChange={() => toggleSelectKey(itemKey)}
+                      />
                     </div>
                   )}
 
@@ -1372,10 +1411,10 @@ export default function ShelfPage({ onOpenBook, onOpenTasks, onShelfItemsChange,
                     <M3Button size="xs" variant="tonal" className="legado-book-card-read-btn" onClick={openItem}>
                       {item.isReading ? '继续阅读' : '阅读'}
                     </M3Button>
-                    <M3IconButton size="sm" onClick={() => setDetailItem(item)} title="书籍详情">
+                    <M3IconButton size="sm" onClick={e => openDetailFromShelf(item, e.currentTarget)} title="书籍详情">
                       <Icon name="file" size={15} />
                     </M3IconButton>
-                    <M3IconButton size="sm" onClick={() => dispatchShelfModal({ type: 'openManage', item })} title="书籍管理">
+                    <M3IconButton size="sm" onClick={e => openManageFromShelf(item, e.currentTarget)} title="书籍管理">
                       <Icon name="more" size={15} />
                     </M3IconButton>
                   </div>

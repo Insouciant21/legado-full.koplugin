@@ -367,7 +367,11 @@ export function SourceGroupManagerModal({ mode = 'book', groups, onChanged, onCl
                     onClick={() => toggleSelect(source.id)}
                     icon={
                       <span onClick={e => e.stopPropagation()}>
-                        <M3Checkbox checked={checked} onChange={() => toggleSelect(source.id)} />
+                        <M3Checkbox
+                          checked={checked}
+                          aria-label={`选择书源 ${source.name}`}
+                          onChange={() => toggleSelect(source.id)}
+                        />
                       </span>
                     }
                     endIcon={

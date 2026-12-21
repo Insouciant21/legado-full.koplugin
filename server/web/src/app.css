@@ -1422,7 +1422,7 @@ mark.legado-highlight {
   user-select: none;
   -webkit-user-select: none;
   touch-action: manipulation;
-  transition: background-color 140ms var(--m3-spring-effects-default), transform 120ms var(--m3-spring-spatial-fast), opacity 120ms ease;
+  transition: background-color 140ms var(--m3-spring-effects-default), opacity 120ms ease;
 }
 
 /* Expand vertical hit target to 48dp (38px padding-box + 5px top/bottom = 48px,
@@ -1452,7 +1452,6 @@ mark.legado-highlight {
     var(--mtrl-sys-color-on-secondary-container) 12%,
     var(--mtrl-sys-color-secondary-container)
   );
-  transform: scale(0.98);
 }
 
 .m3-login-fillet-btn:disabled {
