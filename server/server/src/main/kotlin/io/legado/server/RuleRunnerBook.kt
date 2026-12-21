@@ -335,7 +335,7 @@ internal fun RuleRunner.parseDetailsFromBody(
                 else -> initRule
             }
             when {
-                effectiveInit.isBlank() -> baseDoc
+                effectiveInit.isBlank() || baseDoc.isBlankJsPrefixRule(effectiveInit) -> baseDoc
                 baseDoc.hasJavaScriptChain(effectiveInit) -> {
                     val resolved = initRuleRoot(
                         effectiveInit,

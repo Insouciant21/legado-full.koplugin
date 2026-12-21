@@ -5,6 +5,10 @@ import com.jayway.jsonpath.JsonPath
 import com.jayway.jsonpath.JsonPathException
 import com.jayway.jsonpath.PathNotFoundException
 import com.jayway.jsonpath.internal.function.PathFunctionFactory
+import com.jayway.jsonpath.internal.path.CompiledPath
+import com.jayway.jsonpath.internal.path.FunctionPathToken
+import com.jayway.jsonpath.internal.path.PathCompiler
+import com.jayway.jsonpath.internal.path.PathToken
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -209,16 +213,11 @@ internal class NodeValue private constructor(
      */
     internal fun atOrNull(rule: String?): NodeValue? {
         if (rule.isNullOrBlank()) return this
-        val trimmed = rule.trimStart()
-        val jsonPath = when {
-            trimmed.startsWith("@json:", ignoreCase = true) -> trimmed.substring(6).trim()
-            trimmed.startsWith("$") -> trimmed
-            else -> return this
-        }
-        if (jsonPath.isBlank()) return this
-        validateJsonPath(jsonPath)
+        val (mode, selector) = selectorMode(rule.trim(), json != null)
+        if (mode != SelectorMode.JSON || selector.isBlank()) return this
+        validateJsonPath(selector)
         if (json == null) return null
-        val raw = readJsonOrNull(jsonPath) ?: return null
+        val raw = readJsonOrNull(selector) ?: return null
         return NodeValue.json(raw)
     }
 
@@ -702,7 +701,8 @@ internal class NodeValue private constructor(
         val sandbox = jsSandbox ?: return null
         val chain = splitJavaScriptChain(rule.trim()) ?: return null
         if (chain.postRule.isNotBlank() || chain.regexRule != null) return null
-        val selected = if (chain.rule.isBlank()) jsValue else valuePlain(chain.rule, rawBody, variables)
+        val cleanPreRule = executePutRules(chain.rule, jsSandbox, rawBody, baseUrl, variables)
+        val selected = if (cleanPreRule.isBlank()) jsValue else valuePlain(cleanPreRule, rawBody, variables)
         val evaluated = evalJsObject(sandbox, chain.jsCode, selected, sourceValue, baseUrl)
         if (evaluated == null && sandbox.lastError != null) {
             throw sandbox.newJsExecutionException()
@@ -1668,12 +1668,17 @@ internal class NodeValue private constructor(
     private fun validateJsonPath(path: String) {
         val clean = path.trim()
         val normalized = if (clean.startsWith("$")) clean else if (clean.startsWith("..")) "$.$clean" else "$.$clean"
-        val compiled = JsonPath.compile(normalized)
-        // Jayway 2.9 仅在求值时解析函数名；编译后的规范路径已将属性名写成 ['...']、过滤器写成 [?]，
-        // 去掉单引号字面量后的 `.name(` 即函数调用，提前校验以保证非 JSON（HTML）响应也保留未知函数诊断。
-        val withoutQuoted = compiled.path.replace(Regex("'(?:\\\\.|[^'\\\\])*'"), "")
-        Regex("\\.([A-Za-z_][A-Za-z0-9_]*)\\(").findAll(withoutQuoted).forEach { match ->
-            PathFunctionFactory.newFunction(match.groupValues[1])
+        val compiled = PathCompiler.compile(normalized)
+        // Jayway 2.9 仅在求值时解析函数名；直接遍历已编译的 AST PathToken，
+        // 精准校验 FunctionPathToken 函数名而不受单/双引号或转义属性名干扰。
+        if (compiled is CompiledPath) {
+            var token: PathToken? = compiled.root
+            while (token != null) {
+                if (token is FunctionPathToken) {
+                    PathFunctionFactory.newFunction(token.functionName)
+                }
+                token = token.next
+            }
         }
     }
 
