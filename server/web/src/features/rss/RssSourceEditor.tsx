@@ -408,15 +408,15 @@ export function RssSourceEditor({
 
             <div className="m3-row-wrap" style={{ gap: 18, paddingTop: 4 }}>
               <label className="m3-row">
-                <M3Switch checked={getBool('enabled', true)} onChange={checked => setField('enabled', checked)} />
+                <M3Switch checked={getBool('enabled', true)} aria-label="启用订阅源" onChange={checked => setField('enabled', checked)} />
                 <span className="m3-body-sm">启用订阅源</span>
               </label>
               <label className="m3-row">
-                <M3Switch checked={getBool('singleUrl', false)} onChange={checked => setField('singleUrl', checked)} />
+                <M3Switch checked={getBool('singleUrl', false)} aria-label="单 URL 入口 (singleUrl)" onChange={checked => setField('singleUrl', checked)} />
                 <span className="m3-body-sm">单 URL 入口 (singleUrl)</span>
               </label>
               <label className="m3-row">
-                <M3Switch checked={getBool('enabledCookieJar', true)} onChange={checked => setField('enabledCookieJar', checked)} />
+                <M3Switch checked={getBool('enabledCookieJar', true)} aria-label="自动 CookieJar" onChange={checked => setField('enabledCookieJar', checked)} />
                 <span className="m3-body-sm">自动 CookieJar</span>
               </label>
             </div>
@@ -472,11 +472,11 @@ export function RssSourceEditor({
             <M3TextField label="公共 JS 库 (jsLib)" rows={2} autosize value={getStr('jsLib')} onChange={v => setField('jsLib', v)} />
             <div className="m3-row-wrap" style={{ gap: 18 }}>
               <label className="m3-row">
-                <M3Switch checked={getBool('enableJs', true)} onChange={checked => setField('enableJs', checked)} />
+                <M3Switch checked={getBool('enableJs', true)} aria-label="页面启用 JS" onChange={checked => setField('enableJs', checked)} />
                 <span className="m3-body-sm">页面启用 JS (enableJs，WebUI 阅读器将按沙盒安全策略降级)</span>
               </label>
               <label className="m3-row">
-                <M3Switch checked={getBool('loadWithBaseUrl', true)} onChange={checked => setField('loadWithBaseUrl', checked)} />
+                <M3Switch checked={getBool('loadWithBaseUrl', true)} aria-label="loadWithBaseUrl" onChange={checked => setField('loadWithBaseUrl', checked)} />
                 <span className="m3-body-sm">loadWithBaseUrl</span>
               </label>
             </div>

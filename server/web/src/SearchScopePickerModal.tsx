@@ -187,6 +187,7 @@ export function SearchScopePickerModal({
                         <M3Checkbox
                           checked={checked}
                           disabled={pendingSourceId !== null}
+                          aria-label={`选择搜索书源 ${item.name}`}
                           onChange={() => void toggleSource(item)}
                         />
                       </span>

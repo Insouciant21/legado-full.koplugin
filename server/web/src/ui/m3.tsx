@@ -1887,15 +1887,16 @@ export interface M3SwitchProps {
   onChange: (checked: boolean) => void
   disabled?: boolean
   label?: string
+  'aria-label'?: string
   className?: string
 }
 
-export function M3Switch({ checked, onChange, disabled, label, className }: M3SwitchProps) {
+export function M3Switch({ checked, onChange, disabled, label, 'aria-label': ariaLabel, className }: M3SwitchProps) {
   const control = (
     <Switch
       checked={checked}
       disabled={disabled || undefined}
-      aria-label={label}
+      aria-label={ariaLabel ?? label}
       className={className}
       onChange={event => {
         const next = (event as CustomEvent<{ checked: boolean }>).detail?.checked ?? !checked

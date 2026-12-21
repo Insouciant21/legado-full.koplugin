@@ -457,7 +457,11 @@ export default function SourcesPage({
                     icon={
                       isBatchMode ? (
                         <span onClick={e => e.stopPropagation()}>
-                          <M3Checkbox checked={isChecked} onChange={() => toggleSelect(source.id)} />
+                          <M3Checkbox
+                            checked={isChecked}
+                            aria-label={`选择书源 ${source.name}`}
+                            onChange={() => toggleSelect(source.id)}
+                          />
                         </span>
                       ) : undefined
                     }
@@ -473,6 +477,7 @@ export default function SourcesPage({
                             <M3Switch
                               checked={source.enabled}
                               disabled={isToggling}
+                              aria-label={`启用书源 ${source.name}`}
                               onChange={next => void handleInlineToggle(source, next)}
                             />
                           </span>
