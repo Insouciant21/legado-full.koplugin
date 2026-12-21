@@ -48,6 +48,12 @@ const SNACKBAR_OVERRIDE_CSS = `
   overflow-y: auto;
   overscroll-behavior: contain;
   scrollbar-width: thin;
+  scrollbar-color: color-mix(in srgb, var(--mtrl-sys-color-inverse-on-surface) 75%, transparent) transparent;
+}
+@media (forced-colors: active) {
+  .mtrl-snackbar__text {
+    scrollbar-color: auto;
+  }
 }
 .mtrl-snackbar .mtrl-icon-button.mtrl-snackbar__close {
   margin-top: 2px;
