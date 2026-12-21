@@ -505,7 +505,7 @@ internal class NodeValue private constructor(
             if (jsCode.isBlank()) return null
             return JavaScriptChain("", jsCode, "", regexRule)
         }
-        val jsOpen = trimmed.indexOf("<js>", ignoreCase = true)
+        val jsOpen = findJsTagOutsidePut(trimmed)
         if (jsOpen >= 0) {
             val jsClose = trimmed.indexOf("</js>", jsOpen + 4, ignoreCase = true)
             if (jsClose >= 0) {
@@ -679,17 +679,32 @@ internal class NodeValue private constructor(
         variables: MutableMap<String, String>,
     ): String = executePutRules(rule, jsSandbox, rawBody, baseUrl, variables)
 
+    internal fun expandRuleExpressions(
+        rule: String,
+        jsSandbox: JsSandbox?,
+        rawBody: String?,
+        baseUrl: String?,
+        variables: MutableMap<String, String>,
+    ): String {
+        if (rule.isBlank()) return rule
+        var expanded = applyGetVariables(rule, variables)
+        if (expanded.contains("{{") && expanded.contains("}}")) {
+            expanded = renderTemplate(expanded, jsSandbox, rawBody, baseUrl, variables)
+        }
+        return expanded
+    }
+
     internal fun isRawJsRule(rule: String?): Boolean {
         val chain = splitJavaScriptChain(rule?.trim().orEmpty()) ?: return false
-        return chain.postRule.isBlank() && chain.regexRule == null
+        return chain.postRule.isBlank()
     }
 
     /**
-     * 求值「单一 JS 段」并返回**未字符串化**的结果（Android `evalJS` 的返回对象）。
+     * 求值「单一 JS 段（可带尾部 `##正则`）」并返回结果。
      *
-     * 与 [evaluate] 的文本链不同：JSON 对象保持对象，后续 JS 规则才能写 `result.book_id`
-     * 这类取值；字符串仍是字符串（`JSON.parse(result)` 这类写法才成立）。
-     * 规则不是单一 JS 段、没有沙箱或脚本无返回值时返回 null，调用方回退到文本链。
+     * 无正则后缀时返回**未字符串化**的原始对象/数组（Android `evalJS` 语义）；
+     * 带正则后缀时仅对前置选择器段执行 `@put`（保护 JS 脚本字面量中的 `@put`），
+     * 再对脚本返回文本应用正则替换。
      */
     internal fun evalRawJsRule(
         rule: String,
@@ -700,14 +715,19 @@ internal class NodeValue private constructor(
     ): Any? {
         val sandbox = jsSandbox ?: return null
         val chain = splitJavaScriptChain(rule.trim()) ?: return null
-        if (chain.postRule.isNotBlank() || chain.regexRule != null) return null
+        if (chain.postRule.isNotBlank()) return null
         val cleanPreRule = executePutRules(chain.rule, jsSandbox, rawBody, baseUrl, variables)
-        val selected = if (cleanPreRule.isBlank()) jsValue else valuePlain(cleanPreRule, rawBody, variables)
-        val evaluated = evalJsObject(sandbox, chain.jsCode, selected, sourceValue, baseUrl)
+        val expandedPreRule = expandRuleExpressions(cleanPreRule, jsSandbox, rawBody, baseUrl, variables)
+        val selected = if (expandedPreRule.isBlank()) jsValue else valuePlain(expandedPreRule, rawBody, variables)
+        val expandedJsCode = expandRuleExpressions(chain.jsCode, jsSandbox, rawBody, baseUrl, variables)
+        val evaluated = evalJsObject(sandbox, expandedJsCode, selected, sourceValue, baseUrl)
         if (evaluated == null && sandbox.lastError != null) {
             throw sandbox.newJsExecutionException()
         }
-        return evaluated
+        val regexRule = chain.regexRule ?: return evaluated
+        if (evaluated == null) return null
+        val evaluatedText = sandbox.stringifyJsValue(evaluated).orEmpty()
+        return applyRegexReplace(evaluatedText, regexRule).takeIf { it.isNotBlank() }
     }
 
     private fun evalJsObject(
@@ -1546,6 +1566,43 @@ internal class NodeValue private constructor(
         return -1
     }
 
+    private fun completePutDirectiveEnd(rule: String, start: Int): Int {
+        if (!rule.startsWith("@put:{", start, ignoreCase = true)) return -1
+        val close = rule.indexOf('}', start + 6)
+        if (close < 0) return -1
+        val nestedOpen = rule.indexOf('{', start + 6)
+        return if (nestedOpen in 0 until close) -1 else close
+    }
+
+    private fun findJsTagOutsidePut(rule: String): Int {
+        var index = 0
+        var quote: Char? = null
+        var escaped = false
+        while (index < rule.length) {
+            val char = rule[index]
+            if (quote != null) {
+                when {
+                    escaped -> escaped = false
+                    char == '\\' -> escaped = true
+                    char == quote -> quote = null
+                }
+                index++
+                continue
+            }
+            val putEnd = completePutDirectiveEnd(rule, index)
+            if (putEnd >= 0) {
+                index = putEnd + 1
+                continue
+            }
+            when {
+                char == '\'' || char == '"' -> quote = char
+                rule.startsWith("<js>", index, ignoreCase = true) -> return index
+            }
+            index++
+        }
+        return -1
+    }
+
     private fun findJsPostProcessor(rule: String): Int {
         var index = 0
         var quote: Char? = null
@@ -1559,6 +1616,11 @@ internal class NodeValue private constructor(
                     char == quote -> quote = null
                 }
                 index++
+                continue
+            }
+            val putEnd = completePutDirectiveEnd(rule, index)
+            if (putEnd >= 0) {
+                index = putEnd + 1
                 continue
             }
             when {

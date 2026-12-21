@@ -182,9 +182,10 @@ internal fun RuleRunner.initRuleRoot(
 ): NodeValue? {
     val jsEnd = initRule.lastIndexOf("</js>")
     val initTail = if (jsEnd < 0) "" else initRule.substring(jsEnd + "</js>".length).trim()
-    if (initTail.isBlank() && baseDoc.isRawJsRule(initRule)) {
-        // Android `setContent(getElement(init))`：纯 JS 的 init 直接吃脚本返回值，
-        // 对象/数组**不字符串化**（`JSON.parse(result)` 的 init 正是这种写法）。
+    if ((initTail.isBlank() || initTail.startsWith("##")) && baseDoc.isRawJsRule(initRule)) {
+        // Android `setContent(getElement(init))`：单一 JS 段的 init 直接吃脚本返回值，
+        // 无正则后缀时对象/数组**不字符串化**（`JSON.parse(result)` 正是这种写法），
+        // 带正则后缀时仅对前置段执行 `@put`（不误破坏 JS 字符串里的 `@put` 字面量）。
         // 脚本执行失败会抛出 JsExecutionException（由调用方按探测/正式路径区分处理），
         // 仅在脚本正常执行但无返回值（undefined/null）时回退原始文档。
         val raw = baseDoc.evalRawJsRule(initRule, jsSandbox, body, bookUrl, variables)
@@ -349,8 +350,14 @@ internal fun RuleRunner.parseDetailsFromBody(
                     if (resolved == null && speculative) return@withToleratedEmptyJsonPath null
                     resolved ?: baseDoc
                 }
-                speculative -> baseDoc.atOrNull(effectiveInit)
-                else -> baseDoc.at(effectiveInit)
+                speculative -> {
+                    val expanded = baseDoc.expandRuleExpressions(effectiveInit, jsSandbox, body, linkBase, sharedVariables)
+                    if (expanded.isBlank()) baseDoc else baseDoc.atOrNull(expanded)
+                }
+                else -> {
+                    val expanded = baseDoc.expandRuleExpressions(effectiveInit, jsSandbox, body, linkBase, sharedVariables)
+                    if (expanded.isBlank()) baseDoc else baseDoc.at(expanded)
+                }
             }
         }
     } catch (error: RuleExecutionException) {
