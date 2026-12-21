@@ -22,6 +22,11 @@
 import type { BookshelfItem } from './api'
 import { isLocalBook } from './localBook'
 
+/** 书架书籍的稳定唯一键，用于把异步弹窗回调严格限定到对应书籍。 */
+export function shelfItemKey(item: Pick<BookshelfItem, 'sourceId' | 'bookUrl'>): string {
+  return `${item.sourceId}\u0000${item.bookUrl}`
+}
+
 /** 当前可见的弹窗层级：书架 / 一级（书籍管理）/ 二级（清除缓存范围选择）。 */
 export type ShelfModalLayer = 'shelf' | 'manage' | 'clearCacheScope'
 
@@ -43,8 +48,8 @@ export type ShelfModalAction =
   | { type: 'openClearCacheScope' }
   /** 二级的取消 / ESC / 点遮罩 / 清理执行完 → **只退一级**，回到书籍管理。 */
   | { type: 'closeClearCacheScope' }
-  /** 关闭一级 → 回书架。 */
-  | { type: 'closeManage' }
+  /** 关闭一级 → 回书架；传入 `itemKey` 时仅当当前弹窗仍属于同一本书才关闭。 */
+  | { type: 'closeManage'; itemKey?: string }
   /** 一级里的编辑 / 缓存状态回写。 */
   | { type: 'updateItem'; item: BookshelfItem }
   /** 书架列表轮询回灌进度（只同步进度相关字段，不动书名/封面等可编辑字段）。 */
@@ -74,10 +79,15 @@ export function shelfModalReducer(state: ShelfModalState, action: ShelfModalActi
       return state.layer === 'clearCacheScope' ? { layer: 'manage', item: state.item } : state
 
     case 'closeManage':
+      if (action.itemKey && (state.layer === 'shelf' || shelfItemKey(state.item) !== action.itemKey)) {
+        return state
+      }
       return SHELF_MODAL_SHELF
 
     case 'updateItem':
-      return state.layer === 'shelf' ? state : { layer: state.layer, item: action.item }
+      if (state.layer === 'shelf') return state
+      if (shelfItemKey(state.item) !== shelfItemKey(action.item)) return state
+      return { layer: state.layer, item: action.item }
 
     case 'syncSnapshot': {
       if (state.layer === 'shelf') return state

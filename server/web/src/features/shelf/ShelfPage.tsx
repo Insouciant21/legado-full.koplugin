@@ -23,7 +23,7 @@ import { ReaderTheme } from '../../readerSettings'
 import { cleanAuthor, cleanTitle } from '../../searchFilters'
 import { ClearCacheScope, stepsForScope } from '../../shelfClearCache'
 import { ShelfKindTag } from '../../ShelfKindTag'
-import { SHELF_MODAL_SHELF, shelfModalReducer } from '../../shelfModalStack'
+import { SHELF_MODAL_SHELF, shelfItemKey, shelfModalReducer } from '../../shelfModalStack'
 import { SourceSwitchModal } from '../../SourceSwitchModal'
 import { toast } from '../../Toast'
 import {
@@ -159,6 +159,7 @@ export default function ShelfPage({ onOpenBook, onOpenTasks, onShelfItemsChange,
   const [refreshStarting, setRefreshStarting] = useState(false)
   const [onlyFinishedRefresh, setOnlyFinishedRefresh] = useState(() => readOnlyFinishedPreference('all'))
   const [updatingRefreshSettingKey, setUpdatingRefreshSettingKey] = useState<string | null>(null)
+  const [removingBookKeys, setRemovingBookKeys] = useState<Set<string>>(() => new Set())
 
   const sourceNameById = useMemo(
     () => new Map(sources.map(s => [s.id, s.name])),
@@ -379,6 +380,13 @@ export default function ShelfPage({ onOpenBook, onOpenTasks, onShelfItemsChange,
       tone: 'danger',
     })
     if (!confirmed) return false
+    const itemKey = shelfItemKey(item)
+    setRemovingBookKeys(prev => {
+      if (prev.has(itemKey)) return prev
+      const next = new Set(prev)
+      next.add(itemKey)
+      return next
+    })
     try {
       await api.removeFromBookshelf(item.sourceId, item.bookUrl)
       setItems(values => values.filter(value => value.sourceId !== item.sourceId || value.bookUrl !== item.bookUrl))
@@ -388,6 +396,13 @@ export default function ShelfPage({ onOpenBook, onOpenTasks, onShelfItemsChange,
     } catch (error) {
       toast.error(error instanceof Error ? error.message : t('shelf.removeFailed', '移出失败'))
       return false
+    } finally {
+      setRemovingBookKeys(prev => {
+        if (!prev.has(itemKey)) return prev
+        const next = new Set(prev)
+        next.delete(itemKey)
+        return next
+      })
     }
   }
 
@@ -1438,43 +1453,48 @@ export default function ShelfPage({ onOpenBook, onOpenTasks, onShelfItemsChange,
         />
       )}
 
-      {managingItem && (
-        <BookManageModal
-          item={managingItem}
-          groups={groups}
-          onClose={() => dispatchShelfModal({ type: 'closeManage' })}
-          onOpenDetail={() => {
-            const target = managingItem
-            dispatchShelfModal({ type: 'closeManage' })
-            setDetailItem(target)
-          }}
-          onExport={() => {
-            const target = managingItem
-            dispatchShelfModal({ type: 'closeManage' })
-            setExportingItem(target)
-          }}
-          onSwitchSource={() => {
-            const target = managingItem
-            dispatchShelfModal({ type: 'closeManage' })
-            setSwitchingItem(target)
-          }}
-          onCache={chapterConcurrency => cache(managingItem, chapterConcurrency)}
-          onCancelCache={() => {
-            void cancelCache(managingItem)
-            dispatchShelfModal({ type: 'updateItem', item: { ...managingItem, cacheState: 'failed', cacheError: '已取消缓存' } })
-          }}
-          onSetCanUpdate={canUpdate => setCanUpdate(managingItem, canUpdate)}
-          updateSettingBusy={updatingRefreshSettingKey === `${managingItem.sourceId}\u0000${managingItem.bookUrl}`}
-          onToggleCompleted={() => setCompleted(managingItem, !managingItem.completed)}
-          onUpdateInfo={updated => {
-            setItems(values => values.map(v => v.sourceId === updated.sourceId && v.bookUrl === updated.bookUrl ? updated : v))
-            dispatchShelfModal({ type: 'updateItem', item: updated })
-            void load()
-          }}
-          onClearCache={() => dispatchShelfModal({ type: 'openClearCacheScope' })}
-          onRemove={() => remove(managingItem)}
-        />
-      )}
+      {managingItem && (() => {
+        const managingItemKey = shelfItemKey(managingItem)
+        return (
+          <BookManageModal
+            key={managingItemKey}
+            item={managingItem}
+            groups={groups}
+            onClose={() => dispatchShelfModal({ type: 'closeManage', itemKey: managingItemKey })}
+            onOpenDetail={() => {
+              const target = managingItem
+              dispatchShelfModal({ type: 'closeManage', itemKey: managingItemKey })
+              setDetailItem(target)
+            }}
+            onExport={() => {
+              const target = managingItem
+              dispatchShelfModal({ type: 'closeManage', itemKey: managingItemKey })
+              setExportingItem(target)
+            }}
+            onSwitchSource={() => {
+              const target = managingItem
+              dispatchShelfModal({ type: 'closeManage', itemKey: managingItemKey })
+              setSwitchingItem(target)
+            }}
+            onCache={chapterConcurrency => cache(managingItem, chapterConcurrency)}
+            onCancelCache={() => {
+              void cancelCache(managingItem)
+              dispatchShelfModal({ type: 'updateItem', item: { ...managingItem, cacheState: 'failed', cacheError: '已取消缓存' } })
+            }}
+            onSetCanUpdate={canUpdate => setCanUpdate(managingItem, canUpdate)}
+            updateSettingBusy={updatingRefreshSettingKey === managingItemKey}
+            onToggleCompleted={() => setCompleted(managingItem, !managingItem.completed)}
+            onUpdateInfo={updated => {
+              setItems(values => values.map(v => v.sourceId === updated.sourceId && v.bookUrl === updated.bookUrl ? updated : v))
+              dispatchShelfModal({ type: 'updateItem', item: updated })
+              void load()
+            }}
+            onClearCache={() => dispatchShelfModal({ type: 'openClearCacheScope' })}
+            removeBusy={removingBookKeys.has(managingItemKey)}
+            onRemove={() => remove(managingItem)}
+          />
+        )
+      })()}
 
       {clearingCacheItem && (
         <ClearCacheScopeModal

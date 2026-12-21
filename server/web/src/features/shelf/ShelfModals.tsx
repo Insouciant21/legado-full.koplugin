@@ -566,6 +566,7 @@ export function BookManageModal({
   onToggleCompleted,
   onUpdateInfo,
   onClearCache,
+  removeBusy,
   onRemove,
 }: {
   item: BookshelfItem
@@ -581,6 +582,7 @@ export function BookManageModal({
   onToggleCompleted: () => void
   onUpdateInfo: (updated: BookshelfItem) => void
   onClearCache: () => void
+  removeBusy?: boolean
   onRemove: () => Promise<boolean>
 }) {
   const { t } = useTranslation()
@@ -816,6 +818,7 @@ export function BookManageModal({
             <ManageActionItem
               icon="close"
               danger
+              busy={removeBusy}
               title={t('shelf.removeFromShelf', '移出书架')}
               onClick={async () => {
                 const removed = await onRemove()
