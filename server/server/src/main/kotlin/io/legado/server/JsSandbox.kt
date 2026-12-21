@@ -550,6 +550,22 @@ class JsSandbox(private val runner: RuleRunner? = null) {
         get() = threadLastError.get()
 
     /**
+     * 探测性解析返回 null 时还原线程与上下文的 lastError，
+     * 避免空搜索结果的详情兜底探测把残留异常泄漏给同线程后续规则。
+     */
+    internal fun <T> isolateErrorWhenNull(block: () -> T?): T? {
+        val prevThreadError = threadLastError.get()
+        val ctx = threadContext.get()
+        val prevCtxError = ctx?.lastError
+        val result = block()
+        if (result == null) {
+            threadLastError.set(prevThreadError)
+            if (ctx != null) ctx.lastError = prevCtxError
+        }
+        return result
+    }
+
+    /**
      * 取得本次求值用的 Rhino Context。
      *
      * [previousBudget] 非空表示这是**嵌套**求值：Rhino 只允许线程上有一个活动 Context

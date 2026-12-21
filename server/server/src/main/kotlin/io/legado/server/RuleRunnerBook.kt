@@ -254,9 +254,44 @@ internal fun RuleRunner.detailsFromBody(
     book: BookContext?,
     canReName: Boolean,
     nameFallback: String = "未命名书籍",
-): BookDetails {
+): BookDetails = requireNotNull(
+    parseDetailsFromBody(
+        source = source,
+        bookUrl = bookUrl,
+        responseBase = responseBase,
+        body = body,
+        book = book,
+        canReName = canReName,
+        nameFallback = nameFallback,
+        requireName = false,
+        speculative = false,
+    ),
+)
+
+/**
+ * 解析详情正文的可空版本：供搜索/发现的「详情页解析」分支使用。
+ *
+ * @param requireName 为 true 时要求书名非空：若 `ruleBookInfo` 缺失或书名为空，
+ *   立即返回 null，不再继续求值 `author`/`downloadUrls`/`tocUrl` 等依赖详情页结构的规则
+ *   （避免空搜索响应触发 `tocUrl` JS 模板缺值报错、自定义脚本抛错或文件源 `DownloadUrlsEmptyException`）。
+ * @param speculative 为 true 时表示这是「`bookList` 正常执行但结果为空」后的兜底探测
+ *   （Android `BookList.kt:100`）：若 `init` / `name` 在非详情页响应上抛出 [RuleExecutionException]，
+ *   视为响应并非详情页并返回 null，而不是把空搜索结果误报为 502 / 规则失败。
+ */
+internal fun RuleRunner.parseDetailsFromBody(
+    source: JsonObject,
+    bookUrl: String,
+    responseBase: String,
+    body: String,
+    book: BookContext?,
+    canReName: Boolean,
+    nameFallback: String = "未命名书籍",
+    requireName: Boolean = false,
+    speculative: Boolean = false,
+): BookDetails? {
     val sourceKey = sourceId(source)
-    val rule = source.objectValue("ruleBookInfo") ?: throw RuleExecutionException("该书源未配置 ruleBookInfo")
+    val rule = source.objectValue("ruleBookInfo")
+        ?: if (requireName) return null else throw RuleExecutionException("该书源未配置 ruleBookInfo")
     val initRule = rule.string("init")
     // **必须**用 document(String)：它按首字符自动识别 JSON/HTML；
     // `NodeValue.json(String)` 会把字符串当作已解析值，JSONPath 规则一律取不到值
@@ -270,29 +305,41 @@ internal fun RuleRunner.detailsFromBody(
     // 变量（如 `author@put:{id:$.book_id}`）既是同一份详情各字段共享的，也要落进 Book 变量，
     // 后续目录/正文步骤才能用 `@get:{id}` 读到。这里直接用书籍变量表本身当求值变量表。
     val sharedVariables = book?.variables ?: mutableMapOf()
-    val root = when {
-        initRule.isNullOrBlank() -> baseDoc
-        initRule.contains("<js>") || initRule.trimStart().startsWith("@js:") || initRule.trimStart().startsWith("js:") ->
-            initRuleRoot(initRule, baseDoc, jsSandbox, body, bookUrl, sharedVariables) ?: baseDoc
-        initRule.contains("@put:", ignoreCase = true) -> baseDoc.also {
-            sharedVariables.putAll(baseDoc.fieldVariables(initRule, jsSandbox, body, linkBase))
+    val root = try {
+        when {
+            initRule.isNullOrBlank() -> baseDoc
+            initRule.contains("<js>") || initRule.trimStart().startsWith("@js:") || initRule.trimStart().startsWith("js:") ->
+                initRuleRoot(initRule, baseDoc, jsSandbox, body, bookUrl, sharedVariables) ?: baseDoc
+            initRule.contains("@put:", ignoreCase = true) -> baseDoc.also {
+                sharedVariables.putAll(baseDoc.fieldVariables(initRule, jsSandbox, body, linkBase))
+            }
+            else -> baseDoc.at(initRule)
         }
-        else -> baseDoc.at(initRule)
+    } catch (error: RuleExecutionException) {
+        if (speculative) return null
+        throw error
     }
     fun optionalValue(key: String): String? =
         runCatching { root.value(rule.string(key), jsSandbox, body, linkBase, sharedVariables) }.getOrNull()
     fun criticalValue(key: String): String? = root.value(rule.string(key), jsSandbox, body, linkBase, sharedVariables)
     // Android BookInfo：书名/作者走 BookHelp 的格式化，简介走 HtmlFormatter（或前缀透传）。
-    val extractedName = formatBookName(criticalValue("name"))
-    val extractedAuthor = formatBookAuthor(criticalValue("author")).takeIf { it.isNotBlank() }
+    val extractedName = try {
+        formatBookName(criticalValue("name"))
+    } catch (error: RuleExecutionException) {
+        if (speculative) return null
+        throw error
+    }
     val contextName = book?.name?.trim().orEmpty()
-    val contextAuthor = book?.author?.trim().orEmpty()
     val allowRename = canReName && !rule.string("canReName").isNullOrBlank()
     val name = when {
         extractedName.isNotBlank() && (contextName.isBlank() || allowRename) -> extractedName
         contextName.isNotBlank() -> contextName
         else -> extractedName
     }
+    if (requireName && name.isBlank()) return null
+
+    val extractedAuthor = formatBookAuthor(criticalValue("author")).takeIf { it.isNotBlank() }
+    val contextAuthor = book?.author?.trim().orEmpty()
     val author = when {
         extractedAuthor != null && (contextAuthor.isBlank() || allowRename) -> extractedAuthor
         contextAuthor.isNotBlank() -> contextAuthor

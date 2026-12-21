@@ -147,11 +147,24 @@ class RuleRunner(
                 val items = if (listRule.isBlank()) emptyList()
                 else if (isJsRule(listRule)) jsListNodes(response.body, listRule, response.body, response.url)
                 else nodes(response.body, listRule, response.url)
+                // Android BookList.kt:100 —— 列表为空且**没有** bookUrlPattern 时同样按详情页解析：
+                // 部分书源的搜索地址直接返回一本书的详情页（没有列表节点）。
+                if (items.isEmpty() && bookUrlPattern == null) {
+                    return@withSourceContext listOfNotNull(
+                        detailPageSearchResult(
+                            source,
+                            response.body,
+                            response.url,
+                            book = null,
+                            speculative = listRule.isNotBlank(),
+                        ),
+                    )
+                }
                 // 相对链接一律按**真实响应**的最终 URL（重定向后）补全，而不是书源 ID。
                 val responseBase = resolutionBase(source, response.url)
                 // Android `BookList.analyzeBookList`：整份响应共用同一个 AnalyzeRule 变量表。
                 val resultVariables = mutableMapOf<String, String>()
-                val results = items.mapNotNull { item ->
+                items.mapNotNull { item ->
                     searchItemFromNode(
                         source = source,
                         sourceKey = sourceKey,
@@ -163,13 +176,6 @@ class RuleRunner(
                         fallbackBookUrl = response.url,
                         variables = resultVariables,
                     )
-                }
-                // Android BookList.kt:100 —— 列表为空且**没有** bookUrlPattern 时同样按详情页解析：
-                // 部分书源的搜索地址直接返回一本书的详情页（没有列表节点）。
-                if (results.isEmpty() && bookUrlPattern == null) {
-                    listOfNotNull(detailPageSearchResult(source, response.body, response.url, book = null))
-                } else {
-                    results
                 }
             }
         } catch (error: Throwable) {
@@ -192,16 +198,21 @@ class RuleRunner(
         body: String,
         responseUrl: String,
         book: BookContext?,
+        speculative: Boolean = false,
     ): SearchResult? {
-        val details = detailsFromBody(
-            source = source,
-            bookUrl = responseUrl,
-            responseBase = responseUrl,
-            body = body,
-            book = book,
-            canReName = true,
-            nameFallback = "",
-        )
+        val details = jsSandbox.isolateErrorWhenNull {
+            parseDetailsFromBody(
+                source = source,
+                bookUrl = responseUrl,
+                responseBase = responseUrl,
+                body = body,
+                book = book,
+                canReName = true,
+                nameFallback = "",
+                requireName = true,
+                speculative = speculative,
+            )
+        } ?: return null
         if (details.name.isBlank()) return null
         return SearchResult(
             sourceId = details.sourceId,
@@ -412,25 +423,32 @@ class RuleRunner(
             val items = if (listRule.isBlank()) emptyList()
             else if (isJsRule(listRule)) jsListNodes(NodeValue.document(body), listRule, body, responseBase)
             else nodes(body, listRule)
-            val resultVariables = mutableMapOf<String, String>()
-            val results = items.mapNotNull { item ->
-                searchItemFromNode(
-                    source = source,
-                    sourceKey = sourceKey,
-                    rule = rule,
-                    item = item,
-                    body = body,
-                    responseBase = responseBase,
-                    // Android `BookList.getSearchItem`：书链为空时兜底用响应地址。
-                    fallbackBookUrl = response.url,
-                    variables = resultVariables,
-                )
-            }
             // Android 对搜索与发现一视同仁：列表为空且没有 bookUrlPattern 时按详情页解析单本。
-            if (results.isEmpty() && bookUrlPattern == null) {
-                listOfNotNull(detailPageSearchResult(source, body, response.url, book = null))
+            if (items.isEmpty() && bookUrlPattern == null) {
+                listOfNotNull(
+                    detailPageSearchResult(
+                        source,
+                        body,
+                        response.url,
+                        book = null,
+                        speculative = listRule.isNotBlank(),
+                    ),
+                )
             } else {
-                results
+                val resultVariables = mutableMapOf<String, String>()
+                items.mapNotNull { item ->
+                    searchItemFromNode(
+                        source = source,
+                        sourceKey = sourceKey,
+                        rule = rule,
+                        item = item,
+                        body = body,
+                        responseBase = responseBase,
+                        // Android `BookList.getSearchItem`：书链为空时兜底用响应地址。
+                        fallbackBookUrl = response.url,
+                        variables = resultVariables,
+                    )
+                }
             }
         }
         if (infoMap == null && effectiveInfoMap != beforeSnapshot) {
