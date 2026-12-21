@@ -13,6 +13,10 @@
   --font-mono: "Google Sans Mono", "Roboto Mono", "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   --font-serif: "Noto Serif SC", "Songti SC", "PingFang SC", Georgia, serif;
 
+  /* Inherited MD3e scrollbar color: transparent track + outline thumb (>= 3.4:1
+     non-text contrast on surfaces/dialogs across light, paper, and dark). */
+  scrollbar-color: var(--mtrl-sys-color-outline) transparent;
+
   /* Elevated surface token: lowest container in light/paper; lifted to low in dark
      so cards/headers sit cleanly above surface (#0D0E12) rather than tone-0 black. */
   --legado-surface-elevated: var(--mtrl-sys-color-surface-container-lowest);
@@ -63,10 +67,17 @@ html.theme-dark {
   --legado-surface-elevated: var(--mtrl-sys-color-surface-container-low);
 }
 
+@media (forced-colors: active) {
+  :root {
+    scrollbar-color: auto;
+  }
+}
+
 *,
 *::before,
 *::after {
   box-sizing: border-box;
+  scrollbar-width: thin;
 }
 
 html,
@@ -2336,6 +2347,24 @@ mark.legado-highlight {
      extending 4px past 40px buttons/sliders) and 3px focus rings do not
      trigger a spurious scrollbar on short dialogs. */
   padding-block: 8px;
+}
+
+m-side-sheet::part(content),
+m-text-field::part(input) {
+  scrollbar-width: thin;
+}
+
+m-menu::part(list),
+m-select::part(list) {
+  scrollbar-width: thin;
+  scrollbar-color: var(--mtrl-sys-color-outline) transparent;
+}
+
+@media (forced-colors: active) {
+  m-menu::part(list),
+  m-select::part(list) {
+    scrollbar-color: auto;
+  }
 }
 
 /* Tabs scrolling viewport: trim default 52px inline padding and hide scrollbar */
