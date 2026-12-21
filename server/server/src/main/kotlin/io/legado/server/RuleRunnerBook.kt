@@ -1,6 +1,9 @@
 package io.legado.server
 
+import com.jayway.jsonpath.InvalidPathException
 import com.jayway.jsonpath.JsonPath
+import com.jayway.jsonpath.JsonPathException
+import com.jayway.jsonpath.PathNotFoundException
 import kotlinx.serialization.json.Json
 import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.json.JsonArray
@@ -208,15 +211,23 @@ internal fun RuleRunner.initRuleRoot(
     }
     // JSON 路径段的原始值：字符串保持字符串（等同 setContent(String)），
     // 对象/数组保持结构（等同 setContent(Map/List)），后续 JS 规则才能按键取值。
-    val raw = NodeValue.json(NodeValue.document(jsText).rawNodeValue())
-        .selectRawNodes(
-            rule = tail,
-            forElement = true,
-            jsSandbox = jsSandbox,
-            rawBody = jsText,
-            baseUrl = bookUrl,
-            variables = variables,
-        ).singleValue
+    val raw = try {
+        NodeValue.json(NodeValue.document(jsText).rawNodeValue())
+            .selectRawNodes(
+                rule = tail,
+                forElement = true,
+                jsSandbox = jsSandbox,
+                rawBody = jsText,
+                baseUrl = bookUrl,
+                variables = variables,
+            ).singleValue
+    } catch (_: PathNotFoundException) {
+        null
+    } catch (error: IndexOutOfBoundsException) {
+        if (stopOnMissingTail) null else throw error
+    } catch (error: JsonPathException) {
+        if (stopOnMissingTail && error !is InvalidPathException) null else throw error
+    }
     return when {
         raw != null -> NodeValue.document(raw)
         stopOnMissingTail -> null
@@ -314,36 +325,41 @@ internal fun RuleRunner.parseDetailsFromBody(
     // 后续目录/正文步骤才能用 `@get:{id}` 读到。这里直接用书籍变量表本身当求值变量表。
     val sharedVariables = book?.variables ?: mutableMapOf()
     val root = try {
-        when {
-            initRule.isNullOrBlank() -> baseDoc
-            initRule.contains("<js>") || initRule.trimStart().startsWith("@js:") || initRule.trimStart().startsWith("js:") -> {
-                val resolved = initRuleRoot(
-                    initRule,
-                    baseDoc,
-                    jsSandbox,
-                    body,
-                    bookUrl,
-                    sharedVariables,
-                    stopOnMissingTail = speculative,
-                )
-                if (resolved == null && speculative) return null
-                resolved ?: baseDoc
+        NodeValue.withToleratedEmptyJsonPath(speculative) {
+            when {
+                initRule.isNullOrBlank() -> baseDoc
+                initRule.contains("<js>") || initRule.trimStart().startsWith("@js:") || initRule.trimStart().startsWith("js:") -> {
+                    val resolved = initRuleRoot(
+                        initRule,
+                        baseDoc,
+                        jsSandbox,
+                        body,
+                        bookUrl,
+                        sharedVariables,
+                        stopOnMissingTail = speculative,
+                    )
+                    if (resolved == null && speculative) return@withToleratedEmptyJsonPath null
+                    resolved ?: baseDoc
+                }
+                initRule.contains("@put:", ignoreCase = true) -> baseDoc.also {
+                    sharedVariables.putAll(baseDoc.fieldVariables(initRule, jsSandbox, body, linkBase))
+                }
+                speculative -> baseDoc.atOrNull(initRule)
+                else -> baseDoc.at(initRule)
             }
-            initRule.contains("@put:", ignoreCase = true) -> baseDoc.also {
-                sharedVariables.putAll(baseDoc.fieldVariables(initRule, jsSandbox, body, linkBase))
-            }
-            else -> baseDoc.at(initRule)
         }
     } catch (error: RuleExecutionException) {
         if (speculative && !error.isFatalSpeculativeBlocker()) return null
         throw error
-    }
+    } ?: return null
     fun optionalValue(key: String): String? =
         runCatching { root.value(rule.string(key), jsSandbox, body, linkBase, sharedVariables) }.getOrNull()
     fun criticalValue(key: String): String? = root.value(rule.string(key), jsSandbox, body, linkBase, sharedVariables)
     // Android BookInfo：书名/作者走 BookHelp 的格式化，简介走 HtmlFormatter（或前缀透传）。
     val extractedName = try {
-        formatBookName(criticalValue("name"))
+        NodeValue.withToleratedEmptyJsonPath(speculative) {
+            formatBookName(criticalValue("name"))
+        }
     } catch (error: RuleExecutionException) {
         if (speculative && !error.isFatalSpeculativeBlocker()) return null
         throw error

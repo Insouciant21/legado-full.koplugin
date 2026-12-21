@@ -406,7 +406,12 @@ class JsSandbox(private val runner: RuleRunner? = null) {
                 else -> value
             }
         }.trim()
-        if (rawScript.isBlank()) return null
+        if (rawScript.isBlank()) {
+            setThreadLastError(null, null)
+            context?.lastError = null
+            context?.lastThrowable = null
+            return null
+        }
         // Android evalJS 先 getShareScope()：jsLib 文件下载失败会直接抛出，
         // 规则脚本一行都不会执行。这里以「整体失败 + lastError」保持同一可见语义。
         context?.jsLibError?.let { failure ->
@@ -601,7 +606,7 @@ class JsSandbox(private val runner: RuleRunner? = null) {
         return JsExecutionException(
             message = "$prefix$message",
             cause = cause,
-            isFatal = cause is Error,
+            isFatal = cause is Error || (cause is JsExecutionException && cause.isFatal),
         )
     }
 
@@ -2622,7 +2627,10 @@ class JsSandbox(private val runner: RuleRunner? = null) {
         ScriptableObject.putProperty(api, "setContent", object : BaseFunction() {
             override fun call(cx: Context, scope: Scriptable, thisObj: Scriptable, args: Array<out Any?>): Any {
                 val arg = args.firstOrNull()?.takeIf { it !== Context.getUndefinedValue() }
-                    ?: throw normalizeScriptThrowable(AssertionError("内容不可空（Content cannot be null）"))
+                    ?: throw normalizeScriptThrowable(
+                        AssertionError("内容不可空（Content cannot be null）"),
+                        normalizeErrorToJs = true,
+                    )
                 val content = if (arg is JsStrResponse) arg.body ?: "" else arg.toString()
                 contentOverride = content
                 // Android `setContent(content, baseUrl)` 顺带 setBaseUrl(baseUrl)。

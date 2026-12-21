@@ -170,7 +170,7 @@ internal class NodeValue private constructor(
         return when (mode) {
             SelectorMode.JSON -> RawNodeSelection(
                 nodes,
-                singleValue = if (forElement) readJsonOrNull(selector) else null,
+                singleValue = if (forElement) readJson(selector) else null,
                 singleValueMode = true,
             )
             SelectorMode.REGEX -> RawNodeSelection(
@@ -199,6 +199,28 @@ internal class NodeValue private constructor(
     fun at(rule: String?): NodeValue {
         if (json == null || rule.isNullOrBlank() || !rule.trimStart().startsWith("$")) return this
         return runCatching { NodeValue.json(readJson(rule)) }.getOrDefault(this)
+    }
+
+    /**
+     * 供空搜索探测的纯 JSONPath `init` 使用：
+     * 路径缺失或空数组求值返回 null（避免回退到搜索外层信封并抽出假书籍），
+     * 同时保留 [InvalidPathException] 语法/未知函数诊断。
+     */
+    internal fun atOrNull(rule: String?): NodeValue? {
+        if (rule.isNullOrBlank()) return this
+        val trimmed = rule.trimStart()
+        val jsonPath = when {
+            trimmed.startsWith("@json:", ignoreCase = true) -> trimmed.substring(6).trim()
+            trimmed.startsWith("$") -> trimmed
+            else -> return this
+        }
+        if (jsonPath.isBlank()) return this
+        if (json == null) {
+            readJson(jsonPath)
+            return null
+        }
+        val raw = readJsonOrNull(jsonPath) ?: return null
+        return NodeValue.json(raw)
     }
 
     fun fieldVariables(
@@ -845,7 +867,7 @@ internal class NodeValue private constructor(
                 ),
                 null,
             )
-            json != null -> unwrapJsonValue(readJsonOrNull(if (inner.startsWith("$") || inner.startsWith("..")) inner else "$.$inner"))
+            json != null -> unwrapJsonValue(readJson(if (inner.startsWith("$") || inner.startsWith("..")) inner else "$.$inner"))
             else -> ""
         } ?: ""
     }
@@ -1635,22 +1657,22 @@ internal class NodeValue private constructor(
 
     /**
      * Android 的 AnalyzeByJSonPath.getString/getStringList 把 `ctx.read` 的异常吞掉后返回空值：
-     * 缺少可选字段（如 D012/D055 的 `$.last_update_chapter_name||$..intro`）或合法函数作用于空数组
-     * （如 `$.list.first()` 抛 `IndexOutOfBoundsException`、`$.list.last()`/`min()`/`avg()` 抛
-     * 非语法类 `JsonPathException`）不能中止整条搜索。
+     * 缺少可选字段（如 D012/D055 的 `$.last_update_chapter_name||$..intro`）不能中止整条搜索。
      *
-     * 语法错误与未知函数名会抛出 `InvalidPathException`（`JsonPathException` 子类），
-     * 仍继续向上抛出，避免把写错的规则静默当成“无值”；JS、网络与解析错误也不在这里处理。
+     * 默认只吞 PathNotFoundException（字段/路径不存在）；仅在空搜索探测的 `init`/`name` 作用域
+     * （[withToleratedEmptyJsonPath]）内额外将合法路径在空数组上的求值失败
+     * （`first()`/`index()` 抛 `IndexOutOfBoundsException`、`last()`/`min()`/`avg()` 抛非语法类
+     * `JsonPathException`）归一为空值。语法错误与未知函数（`InvalidPathException`）及确认书名后
+     * 的越界诊断始终原样上抛。
      */
     private fun readJsonOrNull(path: String): Any? = try {
         readJson(path)
     } catch (_: PathNotFoundException) {
         null
-    } catch (_: IndexOutOfBoundsException) {
-        null
+    } catch (error: IndexOutOfBoundsException) {
+        if (tolerateEmptyJsonPath.get()) null else throw error
     } catch (error: JsonPathException) {
-        if (error is InvalidPathException) throw error
-        null
+        if (tolerateEmptyJsonPath.get() && error !is InvalidPathException) null else throw error
     }
 
     private data class JavaScriptChain(
@@ -1671,6 +1693,18 @@ internal class NodeValue private constructor(
     companion object {
         private const val NULL_LIST_SENTINEL = "__legado-next-list-null__"
         private val TEXT_FIELD_NAMES = setOf("text", "textNodes", "textNode", "ownText", "html", "all")
+        private val tolerateEmptyJsonPath = ThreadLocal.withInitial { false }
+
+        internal fun <T> withToleratedEmptyJsonPath(enabled: Boolean, block: () -> T): T {
+            if (!enabled) return block()
+            val previous = tolerateEmptyJsonPath.get()
+            tolerateEmptyJsonPath.set(true)
+            try {
+                return block()
+            } finally {
+                tolerateEmptyJsonPath.set(previous)
+            }
+        }
 
         fun html(element: Element) = NodeValue(element, null, element)
         fun document(body: String, source: Any? = body): NodeValue {

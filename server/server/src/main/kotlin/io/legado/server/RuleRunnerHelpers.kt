@@ -439,8 +439,18 @@ internal fun formatWordCount(raw: String?): String? {
  * 未被捕获时行为不变：消息照样冒泡到路由层转成 502「source_execution_failed」提示；
  * `RuleExecutionException` 的文案本身就是给人看的中文提示，因此不再加类名前缀。
  */
-internal fun normalizeScriptThrowable(error: Throwable): Nothing {
-    // 全部归一成 Rhino 错误（`EcmaError`）：Android 侧这些异常都来自 Java 方法调用，
+internal fun normalizeScriptThrowable(
+    error: Throwable,
+    normalizeErrorToJs: Boolean = false,
+): Nothing {
+    // 协程取消与致命错误（指令/时限超限的 fatal JsExecutionException 或非显式归一的 JVM Error）
+    // 绝不能降级成普通 JS EcmaError：否则会被脚本 try/catch 或空搜索探测兜底静默吞掉。
+    if (error is CancellationException) throw error
+    if (error is JsExecutionException && error.isFatal) {
+        throw error.cause ?: error
+    }
+    if (error is Error && !normalizeErrorToJs) throw error
+    // 其余异常统一归一成 Rhino 错误（`EcmaError`）：Android 侧这些异常都来自 Java 方法调用，
     // Rhino 的 `MemberBox` 会把它们包装成 `WrappedException`（RhinoException），因此
     // 书源的 `try { java.getString(...) } catch (e) { ... }` 能捕获。服务端桥接是 native
     // 函数，异常原样抛出会直接穿过解释器（实测 `java.getString('<js>坏脚本</js>')` 在
