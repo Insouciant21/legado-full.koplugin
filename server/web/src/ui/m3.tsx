@@ -999,8 +999,14 @@ export function M3Select({
     }
   }, [])
 
+  const showSelectClear = Boolean(clearable && value !== '' && !disabled)
+
   return (
-    <div ref={wrapRef} className={['m3-select-wrap', className || ''].filter(Boolean).join(' ')} style={style}>
+    <div
+      ref={wrapRef}
+      className={['m3-select-wrap', showSelectClear ? 'm3-select-wrap-clearable' : '', className || ''].filter(Boolean).join(' ')}
+      style={style}
+    >
       <Select
         variant={variant}
         density={density}
@@ -1038,7 +1044,7 @@ export function M3Select({
           )
         })}
       </Select>
-      {clearable && value !== '' && !disabled && (
+      {showSelectClear && (
         <button
           type="button"
           className="m3-select-clear-btn"
@@ -2034,6 +2040,7 @@ export function M3DropdownMenu({
 }: M3DropdownMenuProps) {
   const triggerRef = useRef<HTMLSpanElement | null>(null)
   const menuRef = useRef<HTMLElement | null>(null)
+  const escapeDismissRef = useRef(false)
   const [open, setOpen] = useState(false)
   const [anchorEl, setAnchorEl] = useState<HTMLElement | null>(null)
 
@@ -2041,6 +2048,29 @@ export function M3DropdownMenu({
     const host = menuRef.current
     if (!host) return
     host.inert = !open
+  }, [open])
+
+  useIsomorphicLayoutEffect(() => {
+    if (!open || typeof document === 'undefined') {
+      escapeDismissRef.current = false
+      return
+    }
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        escapeDismissRef.current = true
+      } else if (event.key === 'Tab') {
+        escapeDismissRef.current = false
+      }
+    }
+    const handlePointerDown = () => {
+      escapeDismissRef.current = false
+    }
+    document.addEventListener('keydown', handleKeyDown, true)
+    document.addEventListener('pointerdown', handlePointerDown, true)
+    return () => {
+      document.removeEventListener('keydown', handleKeyDown, true)
+      document.removeEventListener('pointerdown', handlePointerDown, true)
+    }
   }, [open])
 
   const toggle = useCallback((event: React.MouseEvent<HTMLElement>) => {
@@ -2068,16 +2098,32 @@ export function M3DropdownMenu({
         dense
         onOpen={event => {
           event.stopPropagation()
+          escapeDismissRef.current = false
           if (menuRef.current) menuRef.current.inert = false
           setOpen(true)
         }}
         onClose={event => {
           event.stopPropagation()
-          if (menuRef.current) menuRef.current.inert = true
+          const closedByEscape = escapeDismissRef.current
+          escapeDismissRef.current = false
+          const menuHost = menuRef.current
+          if (menuHost) menuHost.inert = true
           setOpen(false)
+          if (closedByEscape) {
+            const triggerControl = triggerRef.current?.querySelector<HTMLElement>(
+              'm-icon-button:not([disabled]), m-button:not([disabled]), button:not([disabled]), [tabindex]:not([tabindex="-1"])',
+            )
+            window.requestAnimationFrame(() => {
+              const now = document.activeElement
+              if (!now || now === document.body || now === document.documentElement || now === menuHost) {
+                triggerControl?.focus({ preventScroll: true })
+              }
+            })
+          }
         }}
         onSelect={event => {
           event.stopPropagation()
+          escapeDismissRef.current = false
           const key = (event as CustomEvent<{ value: string }>).detail?.value
           const matched = items.find(item => item.key === key)
           if (menuRef.current) menuRef.current.inert = true
@@ -2356,28 +2402,35 @@ export function M3ListItem({
   style?: CSSProperties
   children: ReactNode
 }) {
-  const Tag = clickable || onClick ? 'button' : 'div'
+  const isInteractive = Boolean(clickable || onClick)
   return (
-    <Tag
+    <div
       role="listitem"
-      type={Tag === 'button' ? 'button' : undefined}
       className={[
         'm3-list-item',
         active ? 'm3-list-item-active' : '',
         rounded ? 'm3-list-item-rounded' : '',
-        clickable || onClick ? 'm3-list-item-clickable' : '',
+        isInteractive ? 'm3-list-item-clickable' : '',
         className || '',
       ].filter(Boolean).join(' ')}
       style={style}
-      onClick={onClick}
     >
       {icon && <span className="m3-list-item-icon">{icon}</span>}
-      <span className="m3-list-item-content">
-        <span className="m3-list-item-headline">{children}</span>
-        {description && <span className="m3-list-item-desc">{description}</span>}
-      </span>
+      {isInteractive ? (
+        <button type="button" className="m3-list-item-trigger" onClick={onClick}>
+          <span className="m3-list-item-content">
+            <span className="m3-list-item-headline">{children}</span>
+            {description && <span className="m3-list-item-desc">{description}</span>}
+          </span>
+        </button>
+      ) : (
+        <span className="m3-list-item-content">
+          <span className="m3-list-item-headline">{children}</span>
+          {description && <span className="m3-list-item-desc">{description}</span>}
+        </span>
+      )}
       {endIcon && <span className="m3-list-item-end">{endIcon}</span>}
-    </Tag>
+    </div>
   )
 }
 

@@ -421,8 +421,8 @@ export function TextReaderScreen({ openBook, startIndex, onClose, onBookChange, 
 
       <footer
         style={{
-          backgroundColor: 'var(--surface)',
-          borderTop: '1px solid var(--line)',
+          backgroundColor: 'var(--legado-surface-elevated)',
+          borderTop: '1px solid var(--mtrl-sys-color-outline-variant)',
           paddingBottom: 'max(14px, var(--safe-bottom))',
         }}
       >

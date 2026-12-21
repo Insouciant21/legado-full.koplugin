@@ -264,7 +264,7 @@ export const SourceWebViewModal: React.FC<SourceWebViewModalProps> = ({
         </div>
       }
     >
-      <div style={{ position: 'relative', minHeight: 'min(62vh, 560px)', borderRadius: 12, overflow: 'hidden', border: '1px solid var(--line)' }}>
+      <div style={{ position: 'relative', minHeight: 'min(62vh, 560px)', borderRadius: 12, overflow: 'hidden', border: '1px solid var(--mtrl-sys-color-outline-variant)' }}>
         {error ? (
           <div style={{ padding: 24 }}>
             <M3Alert tone="error" icon={<Icon name="alert" size={18} />} title="无法打开内置浏览器">
@@ -283,7 +283,7 @@ export const SourceWebViewModal: React.FC<SourceWebViewModalProps> = ({
                   alignItems: 'center',
                   justifyContent: 'center',
                   gap: 10,
-                  background: 'color-mix(in srgb, var(--surface) 86%, transparent)',
+                  background: 'color-mix(in srgb, var(--legado-surface-elevated) 86%, transparent)',
                 }}
               >
                 <M3Spinner size={22} />

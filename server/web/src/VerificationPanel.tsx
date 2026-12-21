@@ -638,7 +638,7 @@ export function VerificationPanel() {
             >
               {/* Remote Viewport */}
               <div className="m3-surface-box" style={{ padding: 0, overflow: 'hidden', gridColumn: 'span 1' }}>
-                <div className="m3-row-wrap" style={{ padding: '6px 10px', borderBottom: '1px solid var(--line)', gap: 6 }}>
+                <div className="m3-row-wrap" style={{ padding: '6px 10px', borderBottom: '1px solid var(--mtrl-sys-color-outline-variant)', gap: 6 }}>
                   <M3IconButton size="sm" disabled={!canInteract} onClick={() => void runInteraction({ action: 'back' })} title="后退">
                     <Icon name="arrowLeft" size={15} />
                   </M3IconButton>
@@ -672,7 +672,7 @@ export function VerificationPanel() {
                   aria-label="网页画面"
                   tabIndex={interactive ? 0 : -1}
                   onKeyDown={handleScreenshotKeyDown}
-                  style={{ height: 'min(54dvh, 480px)', backgroundColor: 'var(--canvas)', overflow: 'hidden', position: 'relative' }}
+                  style={{ height: 'min(54dvh, 480px)', backgroundColor: 'var(--mtrl-sys-color-surface)', overflow: 'hidden', position: 'relative' }}
                 >
                   {currentShot?.loading && !currentShot.url && (
                     <div className="m3-row" style={{ padding: 14 }}>
