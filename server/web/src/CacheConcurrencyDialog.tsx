@@ -99,6 +99,7 @@ export function CacheConcurrencyDialog({
           disabled={busy}
           onChange={setChapterConcurrency}
           aria-label="章节并发数"
+          className="m3-concurrency-slider"
         />
 
         <M3Segmented

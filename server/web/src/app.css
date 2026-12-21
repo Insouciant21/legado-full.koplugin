@@ -516,6 +516,13 @@ m-button.m3-automation-problem-btn {
   gap: 8px;
 }
 
+/* Reserve headroom above the concurrency slider so its floating value bubble
+   renders completely unclipped and never overlaps the book title/tag row. */
+.m3-concurrency-slider {
+  display: block;
+  margin-top: 40px;
+}
+
 /* M3 Tabs — transparent container blended into workspace; single-line CJK labels */
 .m3-tabs {
   width: 100%;
