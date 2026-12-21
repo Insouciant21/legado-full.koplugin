@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { api, type RssStarRecord, type SourceGroupSummary } from '../../api'
+import { confirmDialog, promptDialog } from '../../ConfirmDialog'
 import { Icon } from '../../icons'
 import { toast } from '../../Toast'
 import {
@@ -82,7 +83,13 @@ export function RssStarsModal({ onClose, onChanged }: Props) {
   }
 
   const handleClearAll = async () => {
-    if (!window.confirm('确定清空全部订阅收藏吗？此操作不可撤销。')) return
+    const confirmed = await confirmDialog({
+      title: '清空全部收藏',
+      message: '确定清空全部订阅收藏吗？此操作不可撤销。',
+      confirmLabel: '清空',
+      tone: 'danger',
+    })
+    if (!confirmed) return
     try {
       await api.clearRssStars()
       toast.success('收藏已清空')
@@ -95,7 +102,14 @@ export function RssStarsModal({ onClose, onChanged }: Props) {
   }
 
   const handleRenameGroup = async (groupName: string) => {
-    const next = window.prompt(`重命名收藏分组「${groupName}」为：`, groupName)?.trim()
+    const raw = await promptDialog({
+      title: '重命名收藏分组',
+      message: `重命名收藏分组「${groupName}」为：`,
+      label: '新分组名称',
+      defaultValue: groupName,
+      confirmLabel: '重命名',
+    })
+    const next = raw?.trim()
     if (!next || next === groupName) return
     try {
       await api.renameRssStarGroup(groupName, next)
@@ -109,7 +123,13 @@ export function RssStarsModal({ onClose, onChanged }: Props) {
   }
 
   const handleDeleteGroup = async (groupName: string) => {
-    if (!window.confirm(`删除收藏分组「${groupName}」下的所有收藏文章吗？`)) return
+    const confirmed = await confirmDialog({
+      title: '删除收藏分组',
+      message: `删除收藏分组「${groupName}」下的所有收藏文章吗？`,
+      confirmLabel: '删除',
+      tone: 'danger',
+    })
+    if (!confirmed) return
     try {
       await api.deleteRssStarGroup(groupName)
       toast.success(`已删除分组「${groupName}」`)

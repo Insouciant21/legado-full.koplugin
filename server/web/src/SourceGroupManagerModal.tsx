@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { api, SourceGroupSummary, UNGROUPED_SOURCE_GROUP } from './api'
+import { confirmDialog } from './ConfirmDialog'
 import { i18n } from './i18n'
 import { Icon } from './icons'
 import { toast } from './Toast'
@@ -176,7 +177,13 @@ export function SourceGroupManagerModal({ mode = 'book', groups, onChanged, onCl
   }
 
   const handleDelete = async (group: SourceGroupSummary) => {
-    if (!window.confirm(groupDeleteConfirmMessage(group, t))) return
+    const confirmed = await confirmDialog({
+      title: '删除分组',
+      message: groupDeleteConfirmMessage(group, t),
+      confirmLabel: '删除',
+      tone: 'danger',
+    })
+    if (!confirmed) return
     setBusy(true)
     try {
       const resp = isRss

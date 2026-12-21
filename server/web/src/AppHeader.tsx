@@ -9,6 +9,7 @@ import {
 } from 'material/react'
 import { useTranslation } from 'react-i18next'
 import type { AppPage } from './appRoutes'
+import { confirmDialog } from './ConfirmDialog'
 import { Icon } from './icons'
 import { useKindleAutoStatus } from './kindleRealtimeStore'
 import { Logo } from './Logo'
@@ -91,8 +92,14 @@ export function AppHeader({
     onSettingsTaskCountChange?.(publishActive)
   }, [devicesAutoStatus, onSettingsTaskCountChange])
 
-  const handleLogout = () => {
-    if (window.confirm(t('header.logoutConfirm'))) {
+  const handleLogout = async () => {
+    const confirmed = await confirmDialog({
+      title: t('header.logout', '退出登录'),
+      message: t('header.logoutConfirm'),
+      confirmLabel: t('header.logout', '退出登录'),
+      tone: 'danger',
+    })
+    if (confirmed) {
       onLogout()
     }
   }

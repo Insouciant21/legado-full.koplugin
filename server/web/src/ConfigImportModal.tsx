@@ -6,6 +6,7 @@ import {
   type ExternalWebDavBackup,
   type ExternalWebDavConfig,
 } from './api'
+import { confirmDialog } from './ConfirmDialog'
 import { Icon } from './icons'
 import {
   M3Alert,
@@ -109,7 +110,12 @@ export function ConfigImportModal({ onClose, onImported }: Props) {
       setError('备份 ZIP 超过 256 MiB')
       return
     }
-    if (!window.confirm(`导入“${selectedFile.name}”中的 Android 配置吗？现有数据会按合并规则更新。`)) return
+    const confirmed = await confirmDialog({
+      title: '导入 Android 配置',
+      message: `导入“${selectedFile.name}”中的 Android 配置吗？现有数据会按合并规则更新。`,
+      confirmLabel: '开始导入',
+    })
+    if (!confirmed) return
     setBusy('file')
     setSummary(null)
     setError('')
@@ -144,7 +150,12 @@ export function ConfigImportModal({ onClose, onImported }: Props) {
   }
 
   const importRemoteFile = async (file: ExternalWebDavBackup) => {
-    if (!window.confirm(`从 WebDAV 导入“${file.name}”吗？现有数据会按合并规则更新。`)) return
+    const confirmed = await confirmDialog({
+      title: '从 WebDAV 导入配置',
+      message: `从 WebDAV 导入“${file.name}”吗？现有数据会按合并规则更新。`,
+      confirmLabel: '开始导入',
+    })
+    if (!confirmed) return
     setBusy(file.href)
     setSummary(null)
     setError('')

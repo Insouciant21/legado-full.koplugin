@@ -2033,8 +2033,15 @@ export function M3DropdownMenu({
   className,
 }: M3DropdownMenuProps) {
   const triggerRef = useRef<HTMLSpanElement | null>(null)
+  const menuRef = useRef<HTMLElement | null>(null)
   const [open, setOpen] = useState(false)
   const [anchorEl, setAnchorEl] = useState<HTMLElement | null>(null)
+
+  useIsomorphicLayoutEffect(() => {
+    const host = menuRef.current
+    if (!host) return
+    host.inert = !open
+  }, [open])
 
   const toggle = useCallback((event: React.MouseEvent<HTMLElement>) => {
     event.stopPropagation()
@@ -2052,21 +2059,33 @@ export function M3DropdownMenu({
         {trigger}
       </span>
       <Menu
+        ref={menuRef as never}
         open={open}
         anchor={anchorEl ?? undefined}
         position={placement === 'auto' ? 'bottom-end' : placement}
         variant="vertical"
         color="standard"
         dense
+        onOpen={event => {
+          event.stopPropagation()
+          if (menuRef.current) menuRef.current.inert = false
+          setOpen(true)
+        }}
         onClose={event => {
           event.stopPropagation()
+          if (menuRef.current) menuRef.current.inert = true
           setOpen(false)
         }}
         onSelect={event => {
           event.stopPropagation()
           const key = (event as CustomEvent<{ value: string }>).detail?.value
           const matched = items.find(item => item.key === key)
+          if (menuRef.current) menuRef.current.inert = true
           setOpen(false)
+          const triggerControl = triggerRef.current?.querySelector<HTMLElement>(
+            'm-icon-button:not([disabled]), m-button:not([disabled]), button:not([disabled]), [tabindex]:not([tabindex="-1"])',
+          )
+          triggerControl?.focus()
           if (matched && !matched.disabled) {
             matched.onClick()
           }

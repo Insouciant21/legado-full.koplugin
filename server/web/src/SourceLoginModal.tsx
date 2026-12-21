@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react'
 import { api, SourceLoginUiItem, SourceLoginUiResponse } from './api'
 import type { SourceLoginBookRefresh, SourceLoginContext } from './api'
+import { confirmDialog } from './ConfirmDialog'
 import { Icon } from './icons'
 import { NetworkImportModal } from './NetworkImportModal'
 import { isInlineBrowserTarget } from './sourceSettingsResult'
@@ -428,7 +429,13 @@ export const SourceLoginModal: React.FC<SourceLoginModalProps> = ({
   }
 
   const handleDeleteLoginHeader = async () => {
-    if (!confirm('确定删除此书源保存的登录头吗？')) return
+    const confirmed = await confirmDialog({
+      title: '删除登录头',
+      message: '确定删除此书源保存的登录头吗？',
+      confirmLabel: '删除',
+      tone: 'danger',
+    })
+    if (!confirmed) return
     try {
       await (isRss ? api.clearRssLoginHeader(sourceId) : api.clearSourceLoginHeader(sourceId))
       onToast('登录头已删除', 'success')
@@ -439,7 +446,13 @@ export const SourceLoginModal: React.FC<SourceLoginModalProps> = ({
   }
 
   const handleClearLoginInfo = async () => {
-    if (!confirm('确定清空此书源的所有登录输入信息吗？')) return
+    const confirmed = await confirmDialog({
+      title: '清空登录信息',
+      message: '确定清空此书源的所有登录输入信息吗？',
+      confirmLabel: '清空',
+      tone: 'danger',
+    })
+    if (!confirmed) return
     try {
       await (isRss ? api.clearRssLoginInfo(sourceId) : api.clearSourceLoginInfo(sourceId))
       hasChangeRef.current = false

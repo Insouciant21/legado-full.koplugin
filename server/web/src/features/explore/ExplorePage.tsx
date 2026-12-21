@@ -7,6 +7,8 @@ import {
   UNGROUPED_SOURCE_GROUP,
 } from '../../api'
 import { BookCover } from '../../BookCover'
+import { pushHistoryUrl, replaceHistoryUrl } from '../../appHistory'
+import { confirmDialog } from '../../ConfirmDialog'
 import { Icon } from '../../icons'
 import type { OpenBook } from '../../openBook'
 import { cleanAuthor, cleanTitle } from '../../searchFilters'
@@ -62,8 +64,8 @@ function syncUrlSelection(sourceId: string | null, catId: string | null, replace
   const nextUrl = `/explore/${params.toString() ? `?${params.toString()}` : ''}`
   const current = `${window.location.pathname}${window.location.search}`
   if (current === nextUrl) return
-  if (replace) window.history.replaceState(null, '', nextUrl)
-  else window.history.pushState(null, '', nextUrl)
+  if (replace) replaceHistoryUrl(nextUrl)
+  else pushHistoryUrl(nextUrl)
 }
 
 function shelfKey(name: string, author?: string): string {
@@ -505,7 +507,13 @@ export default function ExplorePage({
   }
 
   const handleDisableExplore = async (source: SourceSummary) => {
-    if (!confirm(`关闭“${source.name}”的发现功能？（不影响搜书启用状态，可在书源编辑中重新开启）`)) return
+    const confirmed = await confirmDialog({
+      title: '关闭发现功能',
+      message: `关闭“${source.name}”的发现功能？（不影响搜书启用状态，可在书源编辑中重新开启）`,
+      confirmLabel: '关闭',
+      tone: 'danger',
+    })
+    if (!confirmed) return
     try {
       await api.updateExploreSettings(source.id, { enabledExplore: false })
       toast.success(`已关闭“${source.name}”的发现`)

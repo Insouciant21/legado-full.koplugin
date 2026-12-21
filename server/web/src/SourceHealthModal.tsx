@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { api, SourceHealthCheckItem, SourceSummary } from './api'
+import { confirmDialog } from './ConfirmDialog'
 import { Icon } from './icons'
 import {
   M3Button,
@@ -132,7 +133,13 @@ export function SourceHealthModal({
       return
     }
     const names = failedItems.slice(0, 3).map(i => i.name).join('、') + (failedItems.length > 3 ? ` 等共 ${failedItems.length} 个` : '')
-    if (!confirm(`确定彻底删除以下 ${failedItems.length} 个失效书源吗？\n（${names}）\n删除后不可恢复！`)) return
+    const confirmed = await confirmDialog({
+      title: '彻底删除失效书源',
+      message: `确定彻底删除以下 ${failedItems.length} 个失效书源吗？\n（${names}）\n删除后不可恢复！`,
+      confirmLabel: '彻底删除',
+      tone: 'danger',
+    })
+    if (!confirmed) return
     setBusyAction('delete_failed')
     try {
       const resp = await api.batchSources('delete', failedItems.map(i => i.id))

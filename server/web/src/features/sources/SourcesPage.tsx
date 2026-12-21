@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { api, NetworkImportPreview, SourceGroupSummary, SourceRecord, SourceSummary, UNGROUPED_SOURCE_GROUP } from '../../api'
+import { confirmDialog } from '../../ConfirmDialog'
 import { Icon } from '../../icons'
 import { NetworkImportModal } from '../../NetworkImportModal'
 import { SourceGroupManagerModal } from '../../SourceGroupManagerModal'
@@ -129,29 +130,34 @@ export default function SourcesPage({
     })
   }, [sources, statusFilter, groupFilter, query])
 
-  const confirmDiscardIfDirty = () => {
+  const confirmDiscardIfDirty = async () => {
     if (!editorDirty) return true
-    return confirm('当前书源有未保存的修改，确定放弃吗？')
+    return confirmDialog({
+      title: '放弃未保存修改',
+      message: '当前书源有未保存的修改，确定放弃吗？',
+      confirmLabel: '放弃',
+      tone: 'danger',
+    })
   }
 
-  const handleSelectSource = (source: SourceSummary) => {
+  const handleSelectSource = async (source: SourceSummary) => {
     if (!isCreating && selected?.id === source.id) return
-    if (!confirmDiscardIfDirty()) return
+    if (!(await confirmDiscardIfDirty())) return
     setIsCreating(false)
     onSelect(source)
   }
 
-  const handleStartCreate = () => {
+  const handleStartCreate = async () => {
     if (isCreating) return
-    if (!confirmDiscardIfDirty()) return
+    if (!(await confirmDiscardIfDirty())) return
     setIsBatchMode(false)
     setSelectedIds(new Set())
     onSelect(null)
     setIsCreating(true)
   }
 
-  const handleBackToList = () => {
-    if (!confirmDiscardIfDirty()) return
+  const handleBackToList = async () => {
+    if (!(await confirmDiscardIfDirty())) return
     setIsCreating(false)
     onSelect(null)
   }
@@ -223,7 +229,13 @@ export default function SourcesPage({
     if (selectedIds.size === 0) return
     const selectedSources = sources.filter(s => selectedIds.has(s.id))
     const namesSummary = selectedSources.slice(0, 3).map(s => s.name).join('、') + (selectedSources.length > 3 ? ` 等共 ${selectedSources.length} 项` : '')
-    if (!confirm(`确定要彻底删除选中的 ${selectedIds.size} 个书源吗？\n（${namesSummary}）\n删除后不可恢复！`)) return
+    const confirmed = await confirmDialog({
+      title: '彻底删除书源',
+      message: `确定要彻底删除选中的 ${selectedIds.size} 个书源吗？\n（${namesSummary}）\n删除后不可恢复！`,
+      confirmLabel: '彻底删除',
+      tone: 'danger',
+    })
+    if (!confirmed) return
     setBusyBatch(true)
     try {
       const resp = await api.batchSources('delete', Array.from(selectedIds))

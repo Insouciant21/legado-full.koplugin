@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { api, SourceRecord, SourceSummary } from '../../api'
+import { confirmDialog, isConfirmDialogOpen } from '../../ConfirmDialog'
 import { Icon } from '../../icons'
 import { toast } from '../../Toast'
 import {
@@ -271,11 +272,19 @@ export function SourceEditor({
     }
   }, [isCreating, onCreated, onSaved, rawText, record, saving, selected, t])
 
-  // Ctrl+S / Cmd+S 保存快捷键
+  // Ctrl+S / Cmd+S 保存快捷键（模态弹窗或确认框打开时暂停，防止穿透触发保存）
   useEffect(() => {
     if (!selected && !isCreating) return
+    const hasOpenModalDialog = () => {
+      if (isConfirmDialogOpen()) return true
+      for (const dlg of document.querySelectorAll('m-dialog')) {
+        if (dlg.shadowRoot?.querySelector('dialog[open]')) return true
+      }
+      return false
+    }
     const onKeyDown = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
+        if (hasOpenModalDialog()) return
         e.preventDefault()
         void save()
       }
@@ -341,7 +350,13 @@ export function SourceEditor({
         toast.error(`剪贴板不是有效书源 JSON：${check.error}`)
         return
       }
-      if (!confirm('确认用剪贴板中的书源 JSON 覆盖当前编辑内容？')) return
+      const confirmed = await confirmDialog({
+        title: '覆盖当前编辑内容',
+        message: '确认用剪贴板中的书源 JSON 覆盖当前编辑内容？',
+        confirmLabel: '覆盖',
+        tone: 'danger',
+      })
+      if (!confirmed) return
       const nextObj = { ...check.obj }
       if (!isCreating && selected) {
         nextObj.bookSourceUrl = selected.id
@@ -367,7 +382,14 @@ export function SourceEditor({
   }
 
   const handleDelete = async () => {
-    if (!selected || !confirm(`确定删除“${selected.name}”？`)) return
+    if (!selected) return
+    const confirmed = await confirmDialog({
+      title: '删除书源',
+      message: `确定删除“${selected.name}”？`,
+      confirmLabel: '删除',
+      tone: 'danger',
+    })
+    if (!confirmed) return
     try {
       await api.remove(selected.id)
       toast.success(`已删除“${selected.name}”`)

@@ -8,6 +8,7 @@ import {
   splitSourceGroups,
   UNGROUPED_SOURCE_GROUP,
 } from '../../api'
+import { replaceHistoryUrl } from '../../appHistory'
 import { Icon } from '../../icons'
 import { SourceLoginModal } from '../../SourceLoginModal'
 import { toast } from '../../Toast'
@@ -265,7 +266,7 @@ export default function RssPage({ onManageRssSources }: Props) {
     try {
       const url = new URL(window.location.href)
       url.searchParams.set('source', source.id)
-      history.replaceState(null, '', `${url.pathname}${url.search}`)
+      replaceHistoryUrl(`${url.pathname}${url.search}`)
     } catch {
       // ignore history errors
     }
