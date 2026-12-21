@@ -7,6 +7,7 @@ import {
   UNGROUPED_SOURCE_GROUP,
 } from '../../api'
 import { BookCover } from '../../BookCover'
+import { pushHistoryUrl, replaceHistoryUrl } from '../../appHistory'
 import { confirmDialog } from '../../ConfirmDialog'
 import { Icon } from '../../icons'
 import type { OpenBook } from '../../openBook'
@@ -63,8 +64,8 @@ function syncUrlSelection(sourceId: string | null, catId: string | null, replace
   const nextUrl = `/explore/${params.toString() ? `?${params.toString()}` : ''}`
   const current = `${window.location.pathname}${window.location.search}`
   if (current === nextUrl) return
-  if (replace) window.history.replaceState(null, '', nextUrl)
-  else window.history.pushState(null, '', nextUrl)
+  if (replace) replaceHistoryUrl(nextUrl)
+  else pushHistoryUrl(nextUrl)
 }
 
 function shelfKey(name: string, author?: string): string {

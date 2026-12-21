@@ -25,6 +25,7 @@ import { loadMediaReaderState, loadReaderSettings, ReaderSettings, saveReaderSet
 import { cleanAuthor, cleanTitle } from '../searchFilters'
 import { useSearchStore } from '../searchStore'
 import { applyThemeClasses } from '../theme'
+import { initAppHistory, pushHistoryUrl, replaceHistoryUrl } from '../appHistory'
 import { cancelAllConfirmDialogs, ConfirmDialogHost, isConfirmDialogOpen } from '../ConfirmDialog'
 import { toast, ToastContainer } from '../Toast'
 import { M3Spinner } from '../ui/m3'
@@ -186,22 +187,8 @@ export default function App() {
     })
   }, [clearSessionState])
 
-  const currentHistoryIdxRef = useRef<number>(0)
-  const ignoringPopRef = useRef<boolean>(false)
-
-  const pushHistoryUrl = (url: string) => {
-    const nextIdx = currentHistoryIdxRef.current + 1
-    history.pushState({ __legadoIdx: nextIdx }, '', url)
-    currentHistoryIdxRef.current = nextIdx
-  }
-
-  const replaceHistoryUrl = (url: string) => {
-    history.replaceState({ __legadoIdx: currentHistoryIdxRef.current }, '', url)
-  }
-
   useEffect(() => {
-    const initialIdx = typeof history.state?.__legadoIdx === 'number' ? history.state.__legadoIdx : 0
-    currentHistoryIdxRef.current = initialIdx
+    initAppHistory()
     const initial = pageFromPath(location.pathname, location.hash)
     if (initial === 'settings') {
       const nextTab = settingsTabFromLocation(location.pathname, location.search, location.hash)
@@ -215,27 +202,9 @@ export default function App() {
       replaceHistoryUrl(`${initialPath}${location.search}`)
     }
 
-    const sync = (event: Event) => {
-      if (ignoringPopRef.current) {
-        ignoringPopRef.current = false
-        return
-      }
+    const sync = () => {
       if (isConfirmDialogOpen()) {
         cancelAllConfirmDialogs(true)
-        if (event.type === 'popstate') {
-          const targetIdx = typeof history.state?.__legadoIdx === 'number'
-            ? history.state.__legadoIdx
-            : currentHistoryIdxRef.current - 1
-          const delta = currentHistoryIdxRef.current - targetIdx
-          if (delta !== 0) {
-            ignoringPopRef.current = true
-            history.go(delta)
-            return
-          }
-        }
-      }
-      if (event.type === 'popstate' && typeof history.state?.__legadoIdx === 'number') {
-        currentHistoryIdxRef.current = history.state.__legadoIdx
       }
       const routed = pageFromPath(location.pathname, location.hash)
       setPage(routed)

@@ -1,4 +1,5 @@
 import { useEffect, useState, useSyncExternalStore } from 'react'
+import { installConfirmDialogHistoryGuard } from './appHistory'
 import { M3Button, M3Dialog, M3TextField } from './ui/m3'
 
 export interface ConfirmDialogOptions {
@@ -277,6 +278,10 @@ export function ConfirmDialogHost() {
       window.removeEventListener('keydown', blockSaveShortcut, true)
     }
   }, [Boolean(active)])
+
+  useEffect(() => {
+    return installConfirmDialogHistoryGuard(isConfirmDialogOpen, () => cancelAllConfirmDialogs(true))
+  }, [])
 
   useEffect(() => {
     return () => {
