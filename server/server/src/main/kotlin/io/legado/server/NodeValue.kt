@@ -211,6 +211,19 @@ internal class NodeValue private constructor(
      * 路径缺失或空数组求值返回 null（避免回退到搜索外层信封并抽出假书籍），
      * 同时保留 [InvalidPathException] 语法/未知函数诊断。
      */
+    internal fun isJsonSelector(rule: String?): Boolean {
+        if (rule.isNullOrBlank()) return false
+        val (mode, selector) = selectorMode(rule.trim(), json != null)
+        return mode == SelectorMode.JSON && selector.isNotBlank()
+    }
+
+    internal fun validateJsonSelector(rule: String) {
+        val (mode, selector) = selectorMode(rule.trim(), json != null)
+        if (mode == SelectorMode.JSON && selector.isNotBlank()) {
+            validateJsonPath(selector)
+        }
+    }
+
     internal fun atOrNull(rule: String?): NodeValue? {
         if (rule.isNullOrBlank()) return this
         val (mode, selector) = selectorMode(rule.trim(), json != null)
@@ -259,7 +272,22 @@ internal class NodeValue private constructor(
             val regexSuffix = getOnlyRule.groupValues[3]
             return if (regexSuffix.isBlank()) value else applyRegexReplace(value, regexSuffix)
         }
-        trimmedRule = applyGetVariables(trimmedRule, variables)
+        if (
+            tolerateEmptyJsonPath.get() &&
+            trimmedRule.contains('[') &&
+            trimmedRule.contains(']') &&
+            (trimmedRule.contains("@get:", ignoreCase = true) || (trimmedRule.contains("{{") && trimmedRule.contains("}}"))) &&
+            findJsSegmentStartOutsideTemplates(trimmedRule) < 0
+        ) {
+            val expanded = expandDynamicSelector(trimmedRule, jsSandbox, rawBody, baseUrl, variables)
+            if (expanded.hadMissingDynamicIndex && isJsonSelector(expanded.validationPath)) {
+                validateJsonSelector(expanded.validationPath)
+                return null
+            }
+            trimmedRule = expanded.value
+        } else {
+            trimmedRule = applyGetVariables(trimmedRule, variables)
+        }
 
         if (trimmedRule.contains("{{") && trimmedRule.contains("}}")) {
             val rawJsStart = findJsSegmentStartOutsideTemplates(trimmedRule)
@@ -681,7 +709,8 @@ internal class NodeValue private constructor(
 
     internal data class ExpandedSelector(
         val value: String,
-        val hadMissingDynamicValue: Boolean,
+        val validationPath: String,
+        val hadMissingDynamicIndex: Boolean,
     )
 
     internal fun expandDynamicSelector(
@@ -691,24 +720,47 @@ internal class NodeValue private constructor(
         baseUrl: String?,
         variables: MutableMap<String, String>,
     ): ExpandedSelector {
-        if (rule.isBlank()) return ExpandedSelector(rule, hadMissingDynamicValue = false)
-        var missing = false
-        var expanded = Regex("@get:(?:\\{([^{}]+)\\}|([^{}@\\s]+))", RegexOption.IGNORE_CASE).replace(rule) { match ->
+        if (rule.isBlank()) return ExpandedSelector(rule, rule, hadMissingDynamicIndex = false)
+        val sentinel = "\uE000"
+        var marked = Regex("@get:(?:\\{([^{}]+)\\}|([^{}@\\s]+))", RegexOption.IGNORE_CASE).replace(rule) { match ->
             val key = (match.groupValues[1].takeIf { it.isNotBlank() } ?: match.groupValues[2]).trim()
             val value = variables[key]
-            if (value.isNullOrEmpty()) {
-                missing = true
-                ""
-            } else {
-                value
-            }
+            if (value.isNullOrEmpty()) sentinel else value
         }
-        if (expanded.contains("{{") && expanded.contains("}}")) {
-            expanded = renderTemplate(expanded, jsSandbox, rawBody, baseUrl, variables) { rendered ->
-                if (rendered.isEmpty()) missing = true
-            }
+        if (marked.contains("{{") && marked.contains("}}")) {
+            marked = renderTemplate(marked, jsSandbox, rawBody, baseUrl, variables, emptyReplacement = sentinel)
         }
-        return ExpandedSelector(expanded, hadMissingDynamicValue = missing)
+        val emptyDynamicBracket = Regex("\\[\\s*$sentinel+\\s*]")
+        val hadMissingDynamicIndex = emptyDynamicBracket.containsMatchIn(marked)
+        val validationPath = if (hadMissingDynamicIndex) {
+            emptyDynamicBracket.replace(marked, "[0]").replace(sentinel, "")
+        } else {
+            marked.replace(sentinel, "")
+        }
+        val value = marked.replace(sentinel, "")
+        return ExpandedSelector(
+            value = value,
+            validationPath = validationPath,
+            hadMissingDynamicIndex = hadMissingDynamicIndex,
+        )
+    }
+
+    internal fun hasTopLevelCombinationBeforeJs(rule: String?): Boolean {
+        val trimmed = rule?.trim().orEmpty()
+        if (trimmed.isBlank()) return false
+        val jsProcessorIndex = listOf(
+            findJsTagOutsidePut(trimmed),
+            findJsPostProcessor(trimmed),
+        ).filter { it > 0 }.minOrNull() ?: return false
+        return firstCombinationSeparator(
+            trimmed.substring(0, jsProcessorIndex),
+            setOf("&&", "||", "%%"),
+        ) != null
+    }
+
+    internal fun splitTopLevelAlternatives(rule: String): Pair<String?, List<String>> {
+        val split = splitCombination(rule)
+        return split.separator to split.rules
     }
 
     internal fun expandRuleExpressions(
@@ -727,7 +779,9 @@ internal class NodeValue private constructor(
     }
 
     internal fun isRawJsRule(rule: String?): Boolean {
-        val chain = splitJavaScriptChain(rule?.trim().orEmpty()) ?: return false
+        val trimmed = rule?.trim().orEmpty()
+        if (hasTopLevelCombinationBeforeJs(trimmed)) return false
+        val chain = splitJavaScriptChain(trimmed) ?: return false
         return chain.postRule.isBlank()
     }
 
@@ -746,7 +800,9 @@ internal class NodeValue private constructor(
         variables: MutableMap<String, String>,
     ): Any? {
         val sandbox = jsSandbox ?: return null
-        val chain = splitJavaScriptChain(rule.trim()) ?: return null
+        val trimmed = rule.trim()
+        if (hasTopLevelCombinationBeforeJs(trimmed)) return null
+        val chain = splitJavaScriptChain(trimmed) ?: return null
         if (chain.postRule.isNotBlank()) return null
         val cleanPreRule = executePutRules(chain.rule, jsSandbox, rawBody, baseUrl, variables)
         val selected = when {
@@ -757,15 +813,11 @@ internal class NodeValue private constructor(
             }
             else -> {
                 val expandedPre = expandDynamicSelector(cleanPreRule, jsSandbox, rawBody, baseUrl, variables)
-                if (expandedPre.value.isBlank()) {
-                    ""
-                } else {
-                    try {
-                        valuePlain(expandedPre.value, rawBody, variables)
-                    } catch (error: InvalidPathException) {
-                        if (tolerateEmptyJsonPath.get() && expandedPre.hadMissingDynamicValue) "" else throw error
-                    }
+                if (expandedPre.hadMissingDynamicIndex && isJsonSelector(expandedPre.validationPath)) {
+                    validateJsonSelector(expandedPre.validationPath)
+                    if (tolerateEmptyJsonPath.get()) return MISSING_INIT_ROOT
                 }
+                if (expandedPre.value.isBlank()) "" else valuePlain(expandedPre.value, rawBody, variables)
             }
         }
         val expandedJsCode = expandRuleExpressions(chain.jsCode, jsSandbox, rawBody, baseUrl, variables)
@@ -940,12 +992,11 @@ internal class NodeValue private constructor(
         rawBody: String?,
         baseUrl: String?,
         variables: MutableMap<String, String>,
-        onSegmentRendered: ((String) -> Unit)? = null,
+        emptyReplacement: String = "",
     ): String = Regex("\\{\\{(.*?)}}", RegexOption.DOT_MATCHES_ALL).replace(rule) { match ->
         val inner = match.groupValues[1].trim()
         if (inner.isBlank()) {
-            onSegmentRendered?.invoke("")
-            return@replace ""
+            return@replace emptyReplacement
         }
         val rendered = when {
             isRuleExpression(inner) -> evaluate(inner, jsSandbox, rawBody, baseUrl, variables)
@@ -964,8 +1015,7 @@ internal class NodeValue private constructor(
             json != null -> unwrapJsonValue(readJson(if (inner.startsWith("$") || inner.startsWith("..")) inner else "$.$inner"))
             else -> ""
         } ?: ""
-        onSegmentRendered?.invoke(rendered)
-        rendered
+        if (rendered.isEmpty()) emptyReplacement else rendered
     }
 
     private fun isRuleExpression(rule: String): Boolean = rule.startsWith("@") ||
@@ -1847,6 +1897,7 @@ internal class NodeValue private constructor(
 
     companion object {
         private const val NULL_LIST_SENTINEL = "__legado-next-list-null__"
+        internal val MISSING_INIT_ROOT = Any()
         private val TEXT_FIELD_NAMES = setOf("text", "textNodes", "textNode", "ownText", "html", "all")
         private val tolerateEmptyJsonPath = ThreadLocal.withInitial { false }
 

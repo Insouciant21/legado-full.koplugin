@@ -180,6 +180,27 @@ internal fun RuleRunner.initRuleRoot(
     variables: MutableMap<String, String>,
     stopOnMissingTail: Boolean = false,
 ): NodeValue? {
+    if (baseDoc.hasTopLevelCombinationBeforeJs(initRule)) {
+        val (separator, parts) = baseDoc.splitTopLevelAlternatives(initRule)
+        if (separator == "||") {
+            for (part in parts) {
+                val trimmedPart = part.trim()
+                if (trimmedPart.isBlank()) continue
+                val candidate = if (baseDoc.hasJavaScriptChain(trimmedPart)) {
+                    initRuleRoot(trimmedPart, baseDoc, jsSandbox, body, bookUrl, variables, stopOnMissingTail)
+                } else {
+                    baseDoc.value(trimmedPart, jsSandbox, body, bookUrl, variables, unescape = false)
+                        ?.takeIf { it.isNotBlank() }
+                        ?.let { NodeValue.document(it) }
+                }
+                if (candidate != null) return candidate
+            }
+            return null
+        }
+        return baseDoc.value(initRule, jsSandbox, body, bookUrl, variables, unescape = false)
+            ?.takeIf { it.isNotBlank() }
+            ?.let { NodeValue.document(it) }
+    }
     val jsEnd = initRule.lastIndexOf("</js>")
     val initTail = if (jsEnd < 0) "" else initRule.substring(jsEnd + "</js>".length).trim()
     if ((initTail.isBlank() || initTail.startsWith("##")) && baseDoc.isRawJsRule(initRule)) {
@@ -187,8 +208,9 @@ internal fun RuleRunner.initRuleRoot(
         // 无正则后缀时对象/数组**不字符串化**（`JSON.parse(result)` 正是这种写法），
         // 带正则后缀时仅对前置段执行 `@put`（不误破坏 JS 字符串里的 `@put` 字面量）。
         // 脚本执行失败会抛出 JsExecutionException（由调用方按探测/正式路径区分处理），
-        // 仅在脚本正常执行但无返回值（undefined/null）时回退原始文档。
+        // 前置动态下标缺失返回 MISSING_INIT_ROOT 立即停探；仅在脚本正常执行但无返回值时回退原始文档。
         val raw = baseDoc.evalRawJsRule(initRule, jsSandbox, body, bookUrl, variables)
+        if (raw === NodeValue.MISSING_INIT_ROOT) return null
         return raw?.let { NodeValue.document(it) } ?: baseDoc
     }
     if (jsEnd < 0) {
@@ -201,49 +223,51 @@ internal fun RuleRunner.initRuleRoot(
     val tail = initTail
     val jsText = baseDoc.value(jsSegment, jsSandbox, body, bookUrl, variables, unescape = false)
         ?.takeIf { it.isNotBlank() } ?: return null
-    if (!tail.startsWith("$")) {
-        return if (tail.isBlank()) {
-            NodeValue.document(jsText)
-        } else {
-            baseDoc.value(initRule, jsSandbox, body, bookUrl, variables, unescape = false)
-                ?.takeIf { it.isNotBlank() }
-                ?.let { NodeValue.document(it) }
-        }
-    }
-    // JSON 路径段的原始值：先对 jsResult 文档与共享变量展开尾部动态表达式（@put/@get/{{...}}），
-    // 对象/数组保持结构（等同 setContent(Map/List)），后续 JS 规则才能按键取值。
-    val jsDoc = NodeValue.json(NodeValue.document(jsText).rawNodeValue())
-    val tailWithoutPut = if (tail.contains("@put:", ignoreCase = true)) {
+    if (tail.isBlank()) return NodeValue.document(jsText)
+
+    // 先在 jsResult 文档上求值尾部 @put（只执行一次，不回退到外层 baseDoc，也不重复执行 <js>）。
+    val jsDoc = NodeValue.document(jsText)
+    val tailWithoutPut = if (tail.contains("@put:", ignoreCase = true) && !jsDoc.hasJavaScriptChain(tail)) {
         jsDoc.extractPutRules(tail, jsSandbox, jsText, bookUrl, variables)
     } else {
         tail
     }
+    if (tailWithoutPut.isBlank()) return jsDoc
+
+    // 若尾部是 JSON 选择器（$... / @json:... / JSON 简写），走强类型节点读取保留对象/数组结构。
     val expandedTail = jsDoc.expandDynamicSelector(tailWithoutPut, jsSandbox, jsText, bookUrl, variables)
-    val effectiveTail = expandedTail.value
-    if (effectiveTail.isBlank()) return NodeValue.document(jsText)
-    val raw = try {
-        jsDoc.selectRawNodes(
-            rule = effectiveTail,
-            forElement = true,
-            jsSandbox = jsSandbox,
-            rawBody = jsText,
-            baseUrl = bookUrl,
-            variables = variables,
-        ).singleValue
-    } catch (_: PathNotFoundException) {
-        null
-    } catch (error: IndexOutOfBoundsException) {
-        if (stopOnMissingTail) null else throw error
-    } catch (error: InvalidPathException) {
-        if (stopOnMissingTail && expandedTail.hadMissingDynamicValue) null else throw error
-    } catch (error: JsonPathException) {
-        if (stopOnMissingTail) null else throw error
+    if (jsDoc.isJsonSelector(expandedTail.validationPath)) {
+        if (expandedTail.hadMissingDynamicIndex) {
+            jsDoc.validateJsonSelector(expandedTail.validationPath)
+            return if (stopOnMissingTail) null else jsDoc
+        }
+        val raw = try {
+            jsDoc.selectRawNodes(
+                rule = expandedTail.value,
+                forElement = true,
+                jsSandbox = jsSandbox,
+                rawBody = jsText,
+                baseUrl = bookUrl,
+                variables = variables,
+            ).singleValue
+        } catch (_: PathNotFoundException) {
+            null
+        } catch (error: IndexOutOfBoundsException) {
+            if (stopOnMissingTail) null else throw error
+        } catch (error: JsonPathException) {
+            if (stopOnMissingTail && error !is InvalidPathException) null else throw error
+        }
+        return when {
+            raw != null -> NodeValue.document(raw)
+            stopOnMissingTail -> null
+            else -> jsDoc
+        }
     }
-    return when {
-        raw != null -> NodeValue.document(raw)
-        stopOnMissingTail -> null
-        else -> NodeValue.document(jsText)
-    }
+
+    // 非 JSON 尾部（HTML/CSS/XPath/正则）：直接在 jsDoc 上求值（不再对 baseDoc 重跑 <js>）。
+    return jsDoc.value(tailWithoutPut, jsSandbox, jsText, bookUrl, variables, unescape = false)
+        ?.takeIf { it.isNotBlank() }
+        ?.let { NodeValue.document(it) }
 }
 
 private fun RuleRunner.declarativeDetails(
@@ -362,14 +386,13 @@ internal fun RuleRunner.parseDetailsFromBody(
                 }
                 speculative -> {
                     val expanded = baseDoc.expandDynamicSelector(effectiveInit, jsSandbox, body, linkBase, sharedVariables)
-                    if (expanded.value.isBlank()) {
-                        baseDoc
-                    } else {
-                        try {
-                            baseDoc.atOrNull(expanded.value)
-                        } catch (error: InvalidPathException) {
-                            if (expanded.hadMissingDynamicValue) null else throw error
+                    when {
+                        expanded.value.isBlank() -> baseDoc
+                        expanded.hadMissingDynamicIndex && baseDoc.isJsonSelector(expanded.validationPath) -> {
+                            baseDoc.validateJsonSelector(expanded.validationPath)
+                            null
                         }
+                        else -> baseDoc.atOrNull(expanded.value)
                     }
                 }
                 else -> {
