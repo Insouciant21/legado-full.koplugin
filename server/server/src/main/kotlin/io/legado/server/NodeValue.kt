@@ -191,6 +191,8 @@ internal class NodeValue private constructor(
     /** 节点的原始载体；不做字符串化（HTML→Element，JSON→plain 值，其余→节点自值）。 */
     internal fun rawNodeValue(): Any? = html ?: json ?: jsValue
 
+    internal fun originalSourceValue(): Any? = sourceValue
+
     /**
      * [selectRawNodes] 结果：`nodes` 为完整原始命中（getElements），
      * `singleValue`/`singleValueMode` 对应 Android `AnalyzeRule.getElement` 的单值边界。
@@ -217,12 +219,12 @@ internal class NodeValue private constructor(
         return mode == SelectorMode.JSON && selector.isNotBlank()
     }
 
-    internal fun isJsonSelectorBase(rawBase: String?): Boolean {
+    internal fun isJsonSelectorBase(rawBase: String?, allowDynamicProperty: Boolean = false): Boolean {
         val trimmed = rawBase?.trim().orEmpty()
         if (trimmed.isBlank()) return false
         val (mode, selector) = selectorMode(trimmed, json != null)
         if (mode == SelectorMode.JSON && selector.isNotBlank()) return true
-        return json != null && trimmed.isShorthandDynamicJsonArraySelector()
+        return json != null && trimmed.isShorthandDynamicJsonSelector(requireDynamicBracket = !allowDynamicProperty)
     }
 
     internal fun isSinglePlainJsonSelectorRule(rule: String?): Boolean {
@@ -231,7 +233,31 @@ internal class NodeValue private constructor(
         if (hasJavaScriptChain(trimmed) || findJsSegmentStartOutsideTemplates(trimmed) >= 0) return false
         if (indexOfRegexSeparator(trimmed) >= 0) return false
         if (firstCombinationSeparator(trimmed, setOf("&&", "||", "%%")) != null) return false
-        return isJsonSelectorBase(trimmed)
+        return isJsonSelectorBase(trimmed, allowDynamicProperty = true)
+    }
+
+    internal fun splitRegexSuffixOutsideSyntax(rule: String): Pair<String, String> {
+        val index = indexOfRegexSeparator(rule)
+        return if (index >= 0) {
+            rule.substring(0, index).trim() to rule.substring(index)
+        } else {
+            rule.trim() to ""
+        }
+    }
+
+    internal fun applyRegexSuffix(
+        target: NodeValue,
+        regexSuffix: String,
+        jsSandbox: JsSandbox?,
+        rawBody: String?,
+        baseUrl: String?,
+        variables: MutableMap<String, String>,
+    ): NodeValue? {
+        if (regexSuffix.isBlank()) return target
+        val expandedRegex = expandRuleExpressions(regexSuffix, jsSandbox, rawBody, baseUrl, variables)
+        val input = target.rawContentForRegex(if (target === this) rawBody else null)
+        val replaced = applyRegexReplace(input, expandedRegex)
+        return replaced.takeIf { it.isNotBlank() }?.let { NodeValue.document(it) }
     }
 
     internal fun validateJsonSelector(rule: String, forceJson: Boolean = false) {
@@ -376,12 +402,7 @@ internal class NodeValue private constructor(
                             jsSandbox,
                             rawBody,
                             baseUrl,
-                        )
-                            ?: if (jsSandbox?.lastError != null) {
-                                throw jsSandbox.newJsExecutionException()
-                            } else {
-                                return null
-                            }
+                        ) ?: return null
                         if (jsChain.postRule.isNullOrBlank()) return evaluated.takeIf { it.isNotBlank() }
                         return document(evaluated, sourceValue).evaluate(
                             jsChain.postRule,
@@ -404,12 +425,7 @@ internal class NodeValue private constructor(
                     variables,
                     nodesAsResult = false,
                     urlExtractionMode = urlExtractionMode,
-                )
-                    ?: if (jsSandbox?.lastError != null) {
-                        throw jsSandbox.newJsExecutionException()
-                    } else {
-                        return null
-                    }
+                ) ?: return null
                 if (jsChain.postRule.isNullOrBlank()) return evaluated.takeIf { it.isNotBlank() }
                 return document(evaluated, sourceValue).evaluate(
                     jsChain.postRule,
@@ -443,15 +459,7 @@ internal class NodeValue private constructor(
         // candidate (including any `<js>` post-processing on that candidate). If a `<js>`
         // appears only later in the rule, treating the whole composite as one JS chain is wrong:
         // `selector||fallback<js>...</js>` would skip the valid first selector.
-        val jsProcessorIndex = listOf(
-            trimmedRule.indexOf("<js>", ignoreCase = true),
-            findJsPostProcessor(trimmedRule),
-        ).filter { it > 0 }.minOrNull()
-        if (jsProcessorIndex != null && firstCombinationSeparator(
-                trimmedRule.substring(0, jsProcessorIndex),
-                setOf("&&", "||", "%%"),
-            ) != null
-        ) {
+        if (hasTopLevelCombinationBeforeJs(trimmedRule)) {
             return evaluateTopLevelCombination(trimmedRule, jsSandbox, rawBody, baseUrl, variables, urlExtractionMode)
         }
 
@@ -465,12 +473,7 @@ internal class NodeValue private constructor(
                 variables,
                 nodesAsResult = false,
                 urlExtractionMode = urlExtractionMode,
-            )
-                ?: if (jsSandbox?.lastError != null) {
-                    throw jsSandbox.newJsExecutionException()
-                } else {
-                    return null
-                }
+            ) ?: return null
             if (jsChain.postRule.isNullOrBlank()) return evaluated.takeIf { it.isNotBlank() }
             return document(evaluated, sourceValue).evaluate(
                 jsChain.postRule,
@@ -537,12 +540,8 @@ internal class NodeValue private constructor(
                 nodesAsResult = false,
                 strictNullResult = true,
                 listInput = true,
-            )
-                ?: if (jsSandbox?.lastError != null) {
-                    throw jsSandbox.newJsExecutionException()
-                } else {
-                    return null
-                }
+            ) ?: return null
+            if (evaluated === MISSING_INIT_ROOT) return null
             if (jsChain.postRule.isNullOrBlank()) {
                 return jsStringList(evaluated, jsChain.regexRule)
             }
@@ -622,73 +621,127 @@ internal class NodeValue private constructor(
     private fun String.isShorthandJsonArraySelector(): Boolean =
         matches(Regex("[A-Za-z_$][A-Za-z0-9_$.\\-]*(?:\\[(?:\\*|-?\\d+)\\](?:\\.[A-Za-z_$][A-Za-z0-9_$.\\-]*)*)+"))
 
-    private fun String.isShorthandDynamicJsonArraySelector(): Boolean {
+    private fun String.isShorthandDynamicJsonSelector(requireDynamicBracket: Boolean): Boolean {
         val text = trim()
         if (text.isEmpty()) return false
         val first = text[0]
         if (first == '@' || first == ':' || first == '/' || first == '$' || first == '{') return false
         if (!(first.isLetter() || first == '_')) return false
-        var index = 1
-        while (index < text.length && (text[index].isLetterOrDigit() || text[index] == '_' || text[index] == '.' || text[index] == '-')) {
-            index++
-        }
-        if (index >= text.length || text[index] != '[') return false
-        var hasDynamic = false
+        var index = 0
+        var hasDynamicBracket = false
+        var hasDynamicProperty = false
+        var expectingSegment = true
         while (index < text.length) {
-            if (text[index] != '[') return false
-            val bracketStart = index + 1
-            var cursor = bracketStart
-            var templateDepth = 0
-            var quote: Char? = null
-            var escaped = false
-            var closed = false
-            while (cursor < text.length) {
-                val ch = text[cursor]
-                if (templateDepth > 0) {
+            if (expectingSegment) {
+                var consumed = false
+                while (index < text.length) {
+                    val ch = text[index]
                     when {
-                        text.startsWith("{{", cursor) -> { templateDepth++; cursor += 2 }
-                        text.startsWith("}}", cursor) -> { templateDepth--; cursor += 2 }
-                        else -> cursor++
+                        ch.isLetterOrDigit() || ch == '_' || ch == '$' || ch == '-' -> {
+                            consumed = true
+                            index++
+                        }
+                        text.startsWith("{{", index) -> {
+                            val close = findClosingTemplate(text, index)
+                            if (close < 0) return false
+                            consumed = true
+                            hasDynamicProperty = true
+                            index = close
+                        }
+                        text.startsWith("@get:", index, ignoreCase = true) -> {
+                            val end = findGetPlaceholderEnd(text, index)
+                            if (end <= index) return false
+                            consumed = true
+                            hasDynamicProperty = true
+                            index = end
+                        }
+                        else -> break
                     }
-                    continue
                 }
-                if (quote != null) {
-                    when {
-                        escaped -> escaped = false
-                        ch == '\\' -> escaped = true
-                        ch == quote -> quote = null
-                    }
-                    cursor++
-                    continue
-                }
-                when {
-                    text.startsWith("{{", cursor) -> { templateDepth++; cursor += 2 }
-                    ch == '\'' || ch == '"' -> { quote = ch; cursor++ }
-                    ch == ']' -> { closed = true; break }
-                    else -> cursor++
-                }
+                if (!consumed) return false
+                expectingSegment = false
+                continue
             }
-            if (!closed) return false
-            val inner = text.substring(bracketStart, cursor).trim()
-            if (inner.isEmpty()) return false
-            val isStatic = inner == "*" || inner.matches(Regex("-?\\d+"))
-            val isDynamic = inner.contains("@get:", ignoreCase = true) ||
-                (inner.contains("{{") && inner.contains("}}"))
-            if (!isStatic && !isDynamic) return false
-            if (isDynamic) hasDynamic = true
-            index = cursor + 1
-            while (index < text.length && text[index] == '.') {
-                index++
-                val propStart = index
-                if (index >= text.length || !(text[index].isLetter() || text[index] == '_' || text[index] == '$')) return false
-                index++
-                while (index < text.length && (text[index].isLetterOrDigit() || text[index] == '_' || text[index] == '$' || text[index] == '-')) {
+            when (text[index]) {
+                '.' -> {
                     index++
+                    if (index >= text.length) return false
+                    expectingSegment = true
                 }
-                if (index == propStart) return false
+                '[' -> {
+                    val bracketStart = index + 1
+                    var cursor = bracketStart
+                    var templateDepth = 0
+                    var quote: Char? = null
+                    var escaped = false
+                    var closed = false
+                    while (cursor < text.length) {
+                        val ch = text[cursor]
+                        if (templateDepth > 0) {
+                            when {
+                                text.startsWith("{{", cursor) -> { templateDepth++; cursor += 2 }
+                                text.startsWith("}}", cursor) -> { templateDepth--; cursor += 2 }
+                                else -> cursor++
+                            }
+                            continue
+                        }
+                        if (quote != null) {
+                            when {
+                                escaped -> escaped = false
+                                ch == '\\' -> escaped = true
+                                ch == quote -> quote = null
+                            }
+                            cursor++
+                            continue
+                        }
+                        when {
+                            text.startsWith("{{", cursor) -> { templateDepth++; cursor += 2 }
+                            ch == '\'' || ch == '"' -> { quote = ch; cursor++ }
+                            ch == ']' -> { closed = true; break }
+                            else -> cursor++
+                        }
+                    }
+                    if (!closed) return false
+                    val inner = text.substring(bracketStart, cursor).trim()
+                    if (inner.isEmpty()) return false
+                    val isStatic = inner == "*" || inner.matches(Regex("-?\\d+"))
+                    val isDynamic = inner.contains("@get:", ignoreCase = true) ||
+                        (inner.contains("{{") && inner.contains("}}"))
+                    if (!isStatic && !isDynamic) return false
+                    if (isDynamic) hasDynamicBracket = true
+                    index = cursor + 1
+                }
+                else -> return false
             }
         }
-        return hasDynamic
+        return if (requireDynamicBracket) hasDynamicBracket else (hasDynamicBracket || hasDynamicProperty)
+    }
+
+    private fun findClosingTemplate(text: String, start: Int): Int {
+        var cursor = start + 2
+        var depth = 1
+        while (cursor < text.length && depth > 0) {
+            when {
+                text.startsWith("{{", cursor) -> { depth++; cursor += 2 }
+                text.startsWith("}}", cursor) -> { depth--; cursor += 2 }
+                else -> cursor++
+            }
+        }
+        return if (depth == 0) cursor else -1
+    }
+
+    private fun findGetPlaceholderEnd(text: String, start: Int): Int {
+        val afterPrefix = start + 5
+        if (afterPrefix >= text.length) return -1
+        if (text[afterPrefix] == '{') {
+            val close = text.indexOf('}', afterPrefix + 1)
+            return if (close > afterPrefix + 1) close + 1 else -1
+        }
+        var cursor = afterPrefix
+        while (cursor < text.length && (text[cursor].isLetterOrDigit() || text[cursor] == '_' || text[cursor] == '-')) {
+            cursor++
+        }
+        return if (cursor > afterPrefix) cursor else -1
     }
 
     private fun splitJavaScriptChain(rule: String): JavaScriptChain? {
@@ -929,12 +982,16 @@ internal class NodeValue private constructor(
     internal fun hasTopLevelCombinationBeforeJs(rule: String?): Boolean {
         val trimmed = rule?.trim().orEmpty()
         if (trimmed.isBlank()) return false
-        val jsProcessorIndex = listOf(
+        if (trimmed.startsWith("@js:", ignoreCase = true) || trimmed.startsWith("js:", ignoreCase = true)) {
+            return false
+        }
+        val firstJsIndex = listOf(
             findJsTagOutsidePut(trimmed),
             findJsPostProcessor(trimmed),
-        ).filter { it > 0 }.minOrNull() ?: return false
+        ).filter { it >= 0 }.minOrNull() ?: return false
+        if (firstJsIndex <= 0) return false
         return firstCombinationSeparator(
-            trimmed.substring(0, jsProcessorIndex),
+            trimmed.substring(0, firstJsIndex),
             setOf("&&", "||", "%%"),
         ) != null
     }
@@ -1986,6 +2043,10 @@ internal class NodeValue private constructor(
      */
     private fun findJsSegmentStartOutsideTemplates(rule: String): Int {
         var index = 0
+        while (index < rule.length && rule[index].isWhitespace()) index++
+        if (rule.startsWith("@js:", index, ignoreCase = true) || rule.startsWith("js:", index, ignoreCase = true)) {
+            return index
+        }
         var quote: Char? = null
         var escaped = false
         var templateDepth = 0

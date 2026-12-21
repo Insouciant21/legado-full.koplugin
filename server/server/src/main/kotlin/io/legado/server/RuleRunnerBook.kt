@@ -221,21 +221,22 @@ internal fun RuleRunner.initRuleRoot(
     }
     val jsSegment = initRule.substring(0, jsEnd + "</js>".length)
     val tail = initTail
+    val originalSource = baseDoc.originalSourceValue()
     val (jsDoc, jsText) = if (baseDoc.isRawJsRule(jsSegment)) {
         val raw = baseDoc.evalRawJsRule(jsSegment, jsSandbox, body, bookUrl, variables)
         if (raw === NodeValue.MISSING_INIT_ROOT || raw == null) return null
         if (raw is String && raw.isBlank()) return null
         val text = if (raw is String) raw else jsSandbox?.stringifyJsValue(raw).orEmpty()
-        NodeValue.document(raw) to text
+        NodeValue.document(raw, originalSource) to text
     } else {
         val text = baseDoc.value(jsSegment, jsSandbox, body, bookUrl, variables, unescape = false)
             ?.takeIf { it.isNotBlank() } ?: return null
-        NodeValue.document(text) to text
+        NodeValue.document(text, originalSource) to text
     }
-    if (tail.isBlank()) return jsDoc
+    if (tail.isBlank()) return jsDoc.rawNodeValue()?.let { NodeValue.document(it) } ?: NodeValue.document(jsText)
 
     // 若尾部仍含 JS 链（如 `@json:$.alt@js:result`），直接在 jsDoc 上递归求值，
-    // 保持前导脚本只执行一次，并保留完整候选、@put 与正则语义。
+    // 保持前导脚本只执行一次，并沿用原始 `src` 绑定（Android AnalyzeRule.kt:835,839）。
     if (jsDoc.hasJavaScriptChain(tail)) {
         return initRuleRoot(tail, jsDoc, jsSandbox, jsText, bookUrl, variables, stopOnMissingTail)
     }
@@ -246,7 +247,7 @@ internal fun RuleRunner.initRuleRoot(
     } else {
         tail
     }
-    if (tailWithoutPut.isBlank()) return jsDoc
+    if (tailWithoutPut.isBlank()) return jsDoc.rawNodeValue()?.let { NodeValue.document(it) } ?: NodeValue.document(jsText)
 
     // 仅对单一纯 JSON 选择器（无组合符、无 `##` 正则、无 JS）走强类型节点读取保留对象/数组结构，
     // 且先分类再展开模板，避免非 JSON 尾部（CSS/XPath 等）中的模板表达式被执行两次。
@@ -254,7 +255,7 @@ internal fun RuleRunner.initRuleRoot(
         val expandedTail = jsDoc.expandDynamicSelector(tailWithoutPut, jsSandbox, jsText, bookUrl, variables)
         if (expandedTail.hadMissingDynamicIndex) {
             jsDoc.validateJsonSelector(expandedTail.validationPath, forceJson = true)
-            return if (stopOnMissingTail) null else jsDoc
+            return if (stopOnMissingTail) null else (jsDoc.rawNodeValue()?.let { NodeValue.document(it) } ?: NodeValue.document(jsText))
         }
         jsDoc.validateJsonSelector(expandedTail.value, forceJson = true)
         val raw = try {
@@ -269,7 +270,7 @@ internal fun RuleRunner.initRuleRoot(
         return when {
             raw != null -> NodeValue.document(raw)
             stopOnMissingTail -> null
-            else -> jsDoc
+            else -> jsDoc.rawNodeValue()?.let { NodeValue.document(it) } ?: NodeValue.document(jsText)
         }
     }
 
@@ -394,20 +395,36 @@ internal fun RuleRunner.parseDetailsFromBody(
                     resolved ?: baseDoc
                 }
                 speculative -> {
-                    val originalIsJson = baseDoc.isJsonSelectorBase(effectiveInit)
-                    val expanded = baseDoc.expandDynamicSelector(effectiveInit, jsSandbox, body, linkBase, sharedVariables)
-                    when {
-                        expanded.value.isBlank() -> baseDoc
-                        expanded.hadMissingDynamicIndex && (originalIsJson || baseDoc.isJsonSelector(expanded.validationPath)) -> {
-                            baseDoc.validateJsonSelector(expanded.validationPath, forceJson = originalIsJson)
-                            null
+                    val (initSelector, initRegex) = baseDoc.splitRegexSuffixOutsideSyntax(effectiveInit)
+                    val selected = if (initSelector.isBlank()) {
+                        baseDoc
+                    } else {
+                        val originalIsJson = baseDoc.isJsonSelectorBase(initSelector, allowDynamicProperty = true)
+                        val expanded = baseDoc.expandDynamicSelector(initSelector, jsSandbox, body, linkBase, sharedVariables)
+                        when {
+                            expanded.value.isBlank() -> baseDoc
+                            expanded.hadMissingDynamicIndex && (originalIsJson || baseDoc.isJsonSelector(expanded.validationPath)) -> {
+                                baseDoc.validateJsonSelector(expanded.validationPath, forceJson = originalIsJson)
+                                null
+                            }
+                            else -> baseDoc.atOrNull(expanded.value, forceJson = originalIsJson)
                         }
-                        else -> baseDoc.atOrNull(expanded.value, forceJson = originalIsJson)
+                    } ?: return@withToleratedEmptyJsonPath null
+                    if (initRegex.isBlank()) {
+                        selected
+                    } else {
+                        baseDoc.applyRegexSuffix(selected, initRegex, jsSandbox, body, linkBase, sharedVariables)
                     }
                 }
                 else -> {
-                    val expanded = baseDoc.expandRuleExpressions(effectiveInit, jsSandbox, body, linkBase, sharedVariables)
-                    if (expanded.isBlank()) baseDoc else baseDoc.at(expanded)
+                    val (initSelector, initRegex) = baseDoc.splitRegexSuffixOutsideSyntax(effectiveInit)
+                    val expanded = baseDoc.expandRuleExpressions(initSelector, jsSandbox, body, linkBase, sharedVariables)
+                    val selected = if (expanded.isBlank()) baseDoc else baseDoc.at(expanded)
+                    if (initRegex.isBlank()) {
+                        selected
+                    } else {
+                        baseDoc.applyRegexSuffix(selected, initRegex, jsSandbox, body, linkBase, sharedVariables) ?: selected
+                    }
                 }
             }
         }
