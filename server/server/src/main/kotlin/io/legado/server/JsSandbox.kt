@@ -336,23 +336,50 @@ class JsSandbox(private val runner: RuleRunner? = null) {
         val context = execContext ?: threadContext.get()
         val previousError = context?.lastError
         val previousThrowable = context?.lastThrowable
+        val previousThreadError = threadLastError.get()
+        val previousThreadThrowable = threadLastThrowable.get()
         if (context != null) {
             context.lastError = null
             context.lastThrowable = null
         }
-        val value = evalObjectInternal(
-            script,
-            bindings,
-            context,
-            stripJsPrefix = true,
-            fallbackToGlobalResult = false,
-            wrapTopLevelReturn = true,
-        )
-        val failed = context?.lastError != null
+        setThreadLastError(null, null)
+        val value = try {
+            evalObjectInternal(
+                script,
+                bindings,
+                context,
+                stripJsPrefix = true,
+                fallbackToGlobalResult = false,
+                wrapTopLevelReturn = true,
+            )
+        } catch (error: Throwable) {
+            if (context != null) {
+                context.lastError = previousError
+                context.lastThrowable = previousThrowable
+            }
+            setThreadLastError(previousThreadError, previousThreadThrowable)
+            throw error
+        }
+        val currentError = context?.lastError ?: threadLastError.get()
+        val currentThrowable = context?.lastThrowable ?: threadLastThrowable.get()
+        val failed = currentError != null
+        val fatalException = if (
+            failed && (currentThrowable is Error || (currentThrowable is JsExecutionException && currentThrowable.isFatal))
+        ) {
+            JsExecutionException(
+                message = "JS 规则执行失败：$currentError",
+                cause = currentThrowable,
+                isFatal = true,
+            )
+        } else {
+            null
+        }
         if (context != null) {
             context.lastError = previousError
             context.lastThrowable = previousThrowable
         }
+        setThreadLastError(previousThreadError, previousThreadThrowable)
+        if (fatalException != null) throw fatalException
         if (failed) return null
         return when (value) {
             null, Context.getUndefinedValue() -> ""

@@ -679,6 +679,38 @@ internal class NodeValue private constructor(
         variables: MutableMap<String, String>,
     ): String = executePutRules(rule, jsSandbox, rawBody, baseUrl, variables)
 
+    internal data class ExpandedSelector(
+        val value: String,
+        val hadMissingDynamicValue: Boolean,
+    )
+
+    internal fun expandDynamicSelector(
+        rule: String,
+        jsSandbox: JsSandbox?,
+        rawBody: String?,
+        baseUrl: String?,
+        variables: MutableMap<String, String>,
+    ): ExpandedSelector {
+        if (rule.isBlank()) return ExpandedSelector(rule, hadMissingDynamicValue = false)
+        var missing = false
+        var expanded = Regex("@get:(?:\\{([^{}]+)\\}|([^{}@\\s]+))", RegexOption.IGNORE_CASE).replace(rule) { match ->
+            val key = (match.groupValues[1].takeIf { it.isNotBlank() } ?: match.groupValues[2]).trim()
+            val value = variables[key]
+            if (value.isNullOrEmpty()) {
+                missing = true
+                ""
+            } else {
+                value
+            }
+        }
+        if (expanded.contains("{{") && expanded.contains("}}")) {
+            expanded = renderTemplate(expanded, jsSandbox, rawBody, baseUrl, variables) { rendered ->
+                if (rendered.isEmpty()) missing = true
+            }
+        }
+        return ExpandedSelector(expanded, hadMissingDynamicValue = missing)
+    }
+
     internal fun expandRuleExpressions(
         rule: String,
         jsSandbox: JsSandbox?,
@@ -704,7 +736,7 @@ internal class NodeValue private constructor(
      *
      * 无正则后缀时返回**未字符串化**的原始对象/数组（Android `evalJS` 语义）；
      * 带正则后缀时仅对前置选择器段执行 `@put`（保护 JS 脚本字面量中的 `@put`），
-     * 再对脚本返回文本应用正则替换。
+     * 并对正则后缀本身展开 `@get`/`{{...}}` 后再对脚本输出应用正则替换。
      */
     internal fun evalRawJsRule(
         rule: String,
@@ -717,8 +749,25 @@ internal class NodeValue private constructor(
         val chain = splitJavaScriptChain(rule.trim()) ?: return null
         if (chain.postRule.isNotBlank()) return null
         val cleanPreRule = executePutRules(chain.rule, jsSandbox, rawBody, baseUrl, variables)
-        val expandedPreRule = expandRuleExpressions(cleanPreRule, jsSandbox, rawBody, baseUrl, variables)
-        val selected = if (expandedPreRule.isBlank()) jsValue else valuePlain(expandedPreRule, rawBody, variables)
+        val selected = when {
+            cleanPreRule.isBlank() -> jsValue
+            isLiteralTemplateRule(cleanPreRule) && !isRuleExpression(cleanPreRule.trim()) -> {
+                val rendered = expandRuleExpressions(cleanPreRule, jsSandbox, rawBody, baseUrl, variables)
+                applyRenderedTemplate(rendered, rawBody)
+            }
+            else -> {
+                val expandedPre = expandDynamicSelector(cleanPreRule, jsSandbox, rawBody, baseUrl, variables)
+                if (expandedPre.value.isBlank()) {
+                    ""
+                } else {
+                    try {
+                        valuePlain(expandedPre.value, rawBody, variables)
+                    } catch (error: InvalidPathException) {
+                        if (tolerateEmptyJsonPath.get() && expandedPre.hadMissingDynamicValue) "" else throw error
+                    }
+                }
+            }
+        }
         val expandedJsCode = expandRuleExpressions(chain.jsCode, jsSandbox, rawBody, baseUrl, variables)
         val evaluated = evalJsObject(sandbox, expandedJsCode, selected, sourceValue, baseUrl)
         if (evaluated == null && sandbox.lastError != null) {
@@ -726,8 +775,9 @@ internal class NodeValue private constructor(
         }
         val regexRule = chain.regexRule ?: return evaluated
         if (evaluated == null) return null
+        val expandedRegexRule = expandRuleExpressions(regexRule, jsSandbox, rawBody, baseUrl, variables)
         val evaluatedText = sandbox.stringifyJsValue(evaluated).orEmpty()
-        return applyRegexReplace(evaluatedText, regexRule).takeIf { it.isNotBlank() }
+        return applyRegexReplace(evaluatedText, expandedRegexRule).takeIf { it.isNotBlank() }
     }
 
     private fun evalJsObject(
@@ -890,10 +940,14 @@ internal class NodeValue private constructor(
         rawBody: String?,
         baseUrl: String?,
         variables: MutableMap<String, String>,
+        onSegmentRendered: ((String) -> Unit)? = null,
     ): String = Regex("\\{\\{(.*?)}}", RegexOption.DOT_MATCHES_ALL).replace(rule) { match ->
         val inner = match.groupValues[1].trim()
-        if (inner.isBlank()) return@replace ""
-        when {
+        if (inner.isBlank()) {
+            onSegmentRendered?.invoke("")
+            return@replace ""
+        }
+        val rendered = when {
             isRuleExpression(inner) -> evaluate(inner, jsSandbox, rawBody, baseUrl, variables)
             // Android `RuleAnalyzer.makeUpRule` 的 `{{}}` 段就是 evalJS + `?: ""`：
             // 无返回值替换成空串、整数值去掉 `.0`。走模板专用入口（不做全局 result 兜底，
@@ -910,6 +964,8 @@ internal class NodeValue private constructor(
             json != null -> unwrapJsonValue(readJson(if (inner.startsWith("$") || inner.startsWith("..")) inner else "$.$inner"))
             else -> ""
         } ?: ""
+        onSegmentRendered?.invoke(rendered)
+        rendered
     }
 
     private fun isRuleExpression(rule: String): Boolean = rule.startsWith("@") ||

@@ -210,24 +210,34 @@ internal fun RuleRunner.initRuleRoot(
                 ?.let { NodeValue.document(it) }
         }
     }
-    // JSON 路径段的原始值：字符串保持字符串（等同 setContent(String)），
+    // JSON 路径段的原始值：先对 jsResult 文档与共享变量展开尾部动态表达式（@put/@get/{{...}}），
     // 对象/数组保持结构（等同 setContent(Map/List)），后续 JS 规则才能按键取值。
+    val jsDoc = NodeValue.json(NodeValue.document(jsText).rawNodeValue())
+    val tailWithoutPut = if (tail.contains("@put:", ignoreCase = true)) {
+        jsDoc.extractPutRules(tail, jsSandbox, jsText, bookUrl, variables)
+    } else {
+        tail
+    }
+    val expandedTail = jsDoc.expandDynamicSelector(tailWithoutPut, jsSandbox, jsText, bookUrl, variables)
+    val effectiveTail = expandedTail.value
+    if (effectiveTail.isBlank()) return NodeValue.document(jsText)
     val raw = try {
-        NodeValue.json(NodeValue.document(jsText).rawNodeValue())
-            .selectRawNodes(
-                rule = tail,
-                forElement = true,
-                jsSandbox = jsSandbox,
-                rawBody = jsText,
-                baseUrl = bookUrl,
-                variables = variables,
-            ).singleValue
+        jsDoc.selectRawNodes(
+            rule = effectiveTail,
+            forElement = true,
+            jsSandbox = jsSandbox,
+            rawBody = jsText,
+            baseUrl = bookUrl,
+            variables = variables,
+        ).singleValue
     } catch (_: PathNotFoundException) {
         null
     } catch (error: IndexOutOfBoundsException) {
         if (stopOnMissingTail) null else throw error
+    } catch (error: InvalidPathException) {
+        if (stopOnMissingTail && expandedTail.hadMissingDynamicValue) null else throw error
     } catch (error: JsonPathException) {
-        if (stopOnMissingTail && error !is InvalidPathException) null else throw error
+        if (stopOnMissingTail) null else throw error
     }
     return when {
         raw != null -> NodeValue.document(raw)
@@ -351,8 +361,16 @@ internal fun RuleRunner.parseDetailsFromBody(
                     resolved ?: baseDoc
                 }
                 speculative -> {
-                    val expanded = baseDoc.expandRuleExpressions(effectiveInit, jsSandbox, body, linkBase, sharedVariables)
-                    if (expanded.isBlank()) baseDoc else baseDoc.atOrNull(expanded)
+                    val expanded = baseDoc.expandDynamicSelector(effectiveInit, jsSandbox, body, linkBase, sharedVariables)
+                    if (expanded.value.isBlank()) {
+                        baseDoc
+                    } else {
+                        try {
+                            baseDoc.atOrNull(expanded.value)
+                        } catch (error: InvalidPathException) {
+                            if (expanded.hadMissingDynamicValue) null else throw error
+                        }
+                    }
                 }
                 else -> {
                     val expanded = baseDoc.expandRuleExpressions(effectiveInit, jsSandbox, body, linkBase, sharedVariables)
