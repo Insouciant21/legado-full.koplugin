@@ -918,7 +918,7 @@ export default function ShelfPage({ onOpenBook, onOpenTasks, onShelfItemsChange,
         items={items}
         refreshStatus={refreshStatus}
         caching={caching}
-        onOpenBook={item => dispatchShelfModal({ type: 'openManage', item })}
+        onOpenBook={item => openManageFromShelf(item)}
         onOpenTasks={onOpenTasks}
       />
 
@@ -1380,7 +1380,7 @@ export default function ShelfPage({ onOpenBook, onOpenTasks, onShelfItemsChange,
                       icon={<Icon name="alert" size={13} />}
                       onClick={e => {
                         e.stopPropagation()
-                        dispatchShelfModal({ type: 'openManage', item })
+                        openManageFromShelf(item, e.currentTarget)
                       }}
                     >
                       {item.cacheError || '缓存中断'}

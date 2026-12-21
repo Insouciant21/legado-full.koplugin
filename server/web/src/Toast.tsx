@@ -31,7 +31,7 @@ const SNACKBAR_QUEUE_GAP_MS = 120
 // spring motion, and hover/focus pause timer.
 const SNACKBAR_OVERRIDE_CSS = `
 .mtrl-snackbar:where([popover]) {
-  bottom: max(18px, env(safe-area-inset-bottom, 0px));
+  bottom: var(--legado-snackbar-bottom, max(18px, env(safe-area-inset-bottom, 0px)));
 }
 .mtrl-snackbar {
   align-items: flex-start;
@@ -44,7 +44,7 @@ const SNACKBAR_OVERRIDE_CSS = `
   white-space: pre-wrap;
   word-break: break-word;
   overflow-wrap: anywhere;
-  max-height: 45dvh;
+  max-height: min(45dvh, max(120px, calc(100dvh - var(--legado-snackbar-bottom, 18px) - 32px)));
   overflow-y: auto;
   overscroll-behavior: contain;
   scrollbar-width: thin;

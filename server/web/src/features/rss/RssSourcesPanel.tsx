@@ -55,6 +55,9 @@ export default function RssSourcesPanel({ selectedId, onSelectId }: Props) {
   const [isBatchMode, setIsBatchMode] = useState(false)
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set())
   const [busyBatch, setBusyBatch] = useState(false)
+  const [isDesktop, setIsDesktop] = useState(() =>
+    typeof window !== 'undefined' ? window.matchMedia('(min-width: 840px)').matches : true,
+  )
   const [showNetworkImport, setShowNetworkImport] = useState(false)
   const [localPreview, setLocalPreview] = useState<NetworkImportPreview | null>(null)
   const [localLabel, setLocalLabel] = useState('')
@@ -64,6 +67,15 @@ export default function RssSourcesPanel({ selectedId, onSelectId }: Props) {
   const detailReqSeqRef = useRef(0)
   const editorDirtyRef = useRef(false)
   editorDirtyRef.current = editorDirty
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return
+    const mq = window.matchMedia('(min-width: 840px)')
+    const sync = () => setIsDesktop(mq.matches)
+    sync()
+    mq.addEventListener('change', sync)
+    return () => mq.removeEventListener('change', sync)
+  }, [])
 
   const loadList = useCallback(async (keepId?: string | null) => {
     setLoading(true)
@@ -205,6 +217,12 @@ export default function RssSourcesPanel({ selectedId, onSelectId }: Props) {
     }
   }
 
+  const visibleSelectedCount = useMemo(
+    () => filtered.reduce((acc, item) => acc + (selectedIds.has(item.id) ? 1 : 0), 0),
+    [filtered, selectedIds],
+  )
+  const hiddenSelectedCount = Math.max(0, selectedIds.size - visibleSelectedCount)
+
   const handleBatchAction = async (action: RssBatchAction) => {
     const ids = Array.from(selectedIds)
     if (ids.length === 0) {
@@ -223,9 +241,12 @@ export default function RssSourcesPanel({ selectedId, onSelectId }: Props) {
       if (next === null) return
       group = next.trim()
     } else if (action === 'delete') {
+      const hiddenNote = hiddenSelectedCount > 0
+        ? `\n其中包含 ${hiddenSelectedCount} 个当前筛选结果外已勾选的订阅源。`
+        : ''
       const confirmed = await confirmDialog({
         title: '删除订阅源',
-        message: `确定删除选中的 ${ids.length} 个订阅源吗？`,
+        message: `确定删除选中的 ${ids.length} 个订阅源吗？${hiddenNote}`,
         confirmLabel: '删除',
         tone: 'danger',
       })
@@ -249,6 +270,8 @@ export default function RssSourcesPanel({ selectedId, onSelectId }: Props) {
   }
 
   const editorOpen = isCreating || Boolean(activeId)
+  const listVisible = isDesktop ? !listCollapsed : !editorOpen
+  const showBatchToolbar = isBatchMode && listVisible
 
   return (
     <div
@@ -588,9 +611,13 @@ export default function RssSourcesPanel({ selectedId, onSelectId }: Props) {
         )}
       </section>
 
-      {isBatchMode && (
+      {showBatchToolbar && (
         <M3FloatingToolbar className="legado-batch-affix" aria-label="订阅源批量操作工具栏">
-          <M3Tag tone="primary" variant="filled">已选 {selectedIds.size} / {filtered.length}</M3Tag>
+          <M3Tag tone="primary" variant="filled">
+            {hiddenSelectedCount > 0
+              ? `共选 ${selectedIds.size} 条（当前可见 ${visibleSelectedCount} 条）`
+              : `已选 ${selectedIds.size} / ${filtered.length}`}
+          </M3Tag>
           <M3Button size="xs" variant="text" onClick={() => setSelectedIds(new Set(filtered.map(s => s.id)))}>
             全选当前
           </M3Button>
