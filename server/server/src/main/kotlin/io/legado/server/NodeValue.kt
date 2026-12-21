@@ -4,6 +4,7 @@ import com.jayway.jsonpath.InvalidPathException
 import com.jayway.jsonpath.JsonPath
 import com.jayway.jsonpath.JsonPathException
 import com.jayway.jsonpath.PathNotFoundException
+import com.jayway.jsonpath.internal.function.PathFunctionFactory
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -215,10 +216,8 @@ internal class NodeValue private constructor(
             else -> return this
         }
         if (jsonPath.isBlank()) return this
-        if (json == null) {
-            readJson(jsonPath)
-            return null
-        }
+        validateJsonPath(jsonPath)
+        if (json == null) return null
         val raw = readJsonOrNull(jsonPath) ?: return null
         return NodeValue.json(raw)
     }
@@ -660,6 +659,27 @@ internal class NodeValue private constructor(
      * 对应 Android `AnalyzeRule.getElement` 里 `Mode.Js -> evalJS(rule, result)` 那种一步到位的分支：
      * 脚本的返回值会**原样**成为下一个 `setContent` 的内容（对象/数组不字符串化）。
      */
+    internal fun hasJavaScriptChain(rule: String?): Boolean =
+        splitJavaScriptChain(rule?.trim().orEmpty()) != null
+
+    internal fun isBlankJsPrefixRule(rule: String?): Boolean {
+        val trimmed = rule?.trim().orEmpty()
+        val body = when {
+            trimmed.startsWith("@js:", ignoreCase = true) -> trimmed.substring(4)
+            trimmed.startsWith("js:", ignoreCase = true) -> trimmed.substring(3)
+            else -> return false
+        }
+        return body.isBlank()
+    }
+
+    internal fun extractPutRules(
+        rule: String,
+        jsSandbox: JsSandbox?,
+        rawBody: String?,
+        baseUrl: String?,
+        variables: MutableMap<String, String>,
+    ): String = executePutRules(rule, jsSandbox, rawBody, baseUrl, variables)
+
     internal fun isRawJsRule(rule: String?): Boolean {
         val chain = splitJavaScriptChain(rule?.trim().orEmpty()) ?: return false
         return chain.postRule.isBlank() && chain.regexRule == null
@@ -1645,6 +1665,18 @@ internal class NodeValue private constructor(
         else -> JsonPrimitive(value.toString())
     }
 
+    private fun validateJsonPath(path: String) {
+        val clean = path.trim()
+        val normalized = if (clean.startsWith("$")) clean else if (clean.startsWith("..")) "$.$clean" else "$.$clean"
+        val compiled = JsonPath.compile(normalized)
+        // Jayway 2.9 仅在求值时解析函数名；编译后的规范路径已将属性名写成 ['...']、过滤器写成 [?]，
+        // 去掉单引号字面量后的 `.name(` 即函数调用，提前校验以保证非 JSON（HTML）响应也保留未知函数诊断。
+        val withoutQuoted = compiled.path.replace(Regex("'(?:\\\\.|[^'\\\\])*'"), "")
+        Regex("\\.([A-Za-z_][A-Za-z0-9_]*)\\(").findAll(withoutQuoted).forEach { match ->
+            PathFunctionFactory.newFunction(match.groupValues[1])
+        }
+    }
+
     private fun readJson(path: String): Any? {
         val clean = path.trim()
         val normalized = if (clean.startsWith("$")) clean else if (clean.startsWith("..")) "$.$clean" else "$.$clean"
@@ -1696,9 +1728,9 @@ internal class NodeValue private constructor(
         private val tolerateEmptyJsonPath = ThreadLocal.withInitial { false }
 
         internal fun <T> withToleratedEmptyJsonPath(enabled: Boolean, block: () -> T): T {
-            if (!enabled) return block()
             val previous = tolerateEmptyJsonPath.get()
-            tolerateEmptyJsonPath.set(true)
+            if (previous == enabled) return block()
+            tolerateEmptyJsonPath.set(enabled)
             try {
                 return block()
             } finally {

@@ -507,7 +507,9 @@ class JsSandbox(private val runner: RuleRunner? = null) {
             var libraryThrowable: Throwable? = null
             if (library != null) {
                 try {
-                    compiledScript(cx, library, "jsLib.js").exec(cx, scope)
+                    NodeValue.withToleratedEmptyJsonPath(false) {
+                        compiledScript(cx, library, "jsLib.js").exec(cx, scope)
+                    }
                 } catch (e: Throwable) {
                     val unwrapped = unwrapJsFailure(e)
                     if (unwrapped is CancellationException || unwrapped is Error) throw unwrapped
@@ -517,7 +519,9 @@ class JsSandbox(private val runner: RuleRunner? = null) {
             }
             threadBudget.get()?.resetForMainScript()
 
-            val result = compiledScript(cx, executableScript, "rule.js").exec(cx, scope)
+            val result = NodeValue.withToleratedEmptyJsonPath(false) {
+                compiledScript(cx, executableScript, "rule.js").exec(cx, scope)
+            }
             // jsLib 失败不可被成功分支抹掉；主脚本错误在 catch 中覆盖。
             // 同步写进执行上下文：登录动作等调用方只读 context.lastError 判定成败。
             setThreadLastError(libraryError, libraryThrowable)

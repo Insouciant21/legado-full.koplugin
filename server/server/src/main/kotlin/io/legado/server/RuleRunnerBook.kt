@@ -326,11 +326,19 @@ internal fun RuleRunner.parseDetailsFromBody(
     val sharedVariables = book?.variables ?: mutableMapOf()
     val root = try {
         NodeValue.withToleratedEmptyJsonPath(speculative) {
+            val effectiveInit = when {
+                initRule.isNullOrBlank() -> ""
+                baseDoc.isBlankJsPrefixRule(initRule) -> ""
+                baseDoc.hasJavaScriptChain(initRule) -> initRule
+                initRule.contains("@put:", ignoreCase = true) ->
+                    baseDoc.extractPutRules(initRule, jsSandbox, body, linkBase, sharedVariables)
+                else -> initRule
+            }
             when {
-                initRule.isNullOrBlank() -> baseDoc
-                initRule.contains("<js>") || initRule.trimStart().startsWith("@js:") || initRule.trimStart().startsWith("js:") -> {
+                effectiveInit.isBlank() -> baseDoc
+                baseDoc.hasJavaScriptChain(effectiveInit) -> {
                     val resolved = initRuleRoot(
-                        initRule,
+                        effectiveInit,
                         baseDoc,
                         jsSandbox,
                         body,
@@ -341,11 +349,8 @@ internal fun RuleRunner.parseDetailsFromBody(
                     if (resolved == null && speculative) return@withToleratedEmptyJsonPath null
                     resolved ?: baseDoc
                 }
-                initRule.contains("@put:", ignoreCase = true) -> baseDoc.also {
-                    sharedVariables.putAll(baseDoc.fieldVariables(initRule, jsSandbox, body, linkBase))
-                }
-                speculative -> baseDoc.atOrNull(initRule)
-                else -> baseDoc.at(initRule)
+                speculative -> baseDoc.atOrNull(effectiveInit)
+                else -> baseDoc.at(effectiveInit)
             }
         }
     } catch (error: RuleExecutionException) {
