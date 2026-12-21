@@ -76,25 +76,113 @@ function getServerSnapshot(): DialogRequest | null {
   return null
 }
 
-function captureDeepActiveElement(): HTMLElement | null {
+const FOCUSABLE_CONTROL_SELECTOR =
+  'm-icon-button:not([disabled]), m-button:not([disabled]), button:not([disabled]), a[href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+
+function isElementVisibleForFocus(el: HTMLElement): boolean {
+  if (!el.isConnected) return false
+  if ((el as HTMLButtonElement).disabled || el.hasAttribute('disabled') || el.hasAttribute('inert')) {
+    return false
+  }
+  if (el.closest('[inert], [aria-hidden="true"]')) return false
+  const style = window.getComputedStyle(el)
+  if (style.display === 'none' || style.visibility === 'hidden') return false
+  return el.getClientRects().length > 0
+}
+
+function focusElement(el: HTMLElement): boolean {
+  if (!isElementVisibleForFocus(el)) return false
+  el.focus()
+  const active = document.activeElement
+  if (active === el || (active instanceof HTMLElement && el.contains(active))) {
+    return true
+  }
+  const inner = el.shadowRoot?.querySelector<HTMLElement>(FOCUSABLE_CONTROL_SELECTOR)
+  if (inner && isElementVisibleForFocus(inner)) {
+    inner.focus()
+    const after = document.activeElement
+    return after === el || after === inner || (after instanceof HTMLElement && el.contains(after))
+  }
+  return false
+}
+
+function findFocusableIn(container: HTMLElement | null): HTMLElement | null {
+  if (!container) return null
+  if (container.matches(FOCUSABLE_CONTROL_SELECTOR)) return container
+  return container.querySelector<HTMLElement>(FOCUSABLE_CONTROL_SELECTOR)
+}
+
+function findEnclosingMenuHost(start: HTMLElement): HTMLElement | null {
+  let node: Node | null = start
+  while (node) {
+    if (node instanceof HTMLElement) {
+      if (node.tagName === 'M-MENU') return node
+      const role = node.getAttribute('role')
+      if (role === 'menu') {
+        const root = node.getRootNode()
+        if (root instanceof ShadowRoot && root.host instanceof HTMLElement && root.host.tagName === 'M-MENU') {
+          return root.host
+        }
+        return node
+      }
+    }
+    if (node.parentNode) {
+      node = node.parentNode
+    } else {
+      const root = node.getRootNode()
+      node = root instanceof ShadowRoot ? root.host : null
+    }
+  }
+  return null
+}
+
+function resolveMenuTrigger(menuHost: HTMLElement): HTMLElement | null {
+  const anchored = (menuHost as HTMLElement & { anchor?: unknown }).anchor
+  if (anchored instanceof HTMLElement) {
+    const control = findFocusableIn(anchored)
+    if (control) return control
+  }
+  const dropdownTrigger = menuHost.closest('.m3-dropdown-root')?.querySelector<HTMLElement>('.m3-dropdown-trigger') ?? null
+  if (dropdownTrigger) {
+    const control = findFocusableIn(dropdownTrigger)
+    if (control) return control
+  }
+  const splitButton = menuHost.closest('m-split-button')
+  if (splitButton instanceof HTMLElement) return splitButton
+  return null
+}
+
+function captureReturnFocusTarget(): HTMLElement | null {
   if (typeof document === 'undefined') return null
   let active = document.activeElement
   while (active && active instanceof HTMLElement && active.shadowRoot?.activeElement) {
     active = active.shadowRoot.activeElement
   }
-  if (active instanceof HTMLElement && active !== document.body && active !== document.documentElement) {
-    return active
+  if (!(active instanceof HTMLElement) || active === document.body || active === document.documentElement) {
+    return null
   }
-  return null
+  const menuHost = findEnclosingMenuHost(active)
+  if (menuHost) {
+    const trigger = resolveMenuTrigger(menuHost)
+    if (trigger) return trigger
+  }
+  return active
+}
+
+function isFocusLost(): boolean {
+  const current = document.activeElement
+  if (!current || current === document.body || current === document.documentElement) return true
+  if (!(current instanceof HTMLElement)) return true
+  if (current.tagName === 'M-MENU') return true
+  return !isElementVisibleForFocus(current)
 }
 
 function restoreFocusIfLost(target: HTMLElement | null): void {
   if (!target || typeof window === 'undefined') return
   window.requestAnimationFrame(() => {
     if (!target.isConnected) return
-    const current = document.activeElement
-    if (!current || current === document.body || current === document.documentElement) {
-      target.focus()
+    if (isFocusLost()) {
+      focusElement(target)
     }
   })
 }
@@ -178,7 +266,7 @@ export function confirmDialog(optionsOrMessage: string | ConfirmDialogOptions): 
       confirmLabel: opts.confirmLabel ?? '确定',
       cancelLabel: opts.cancelLabel ?? '取消',
       tone: opts.tone ?? 'primary',
-      returnFocusEl: captureDeepActiveElement(),
+      returnFocusEl: captureReturnFocusTarget(),
       resolve,
       settled: false,
     })
@@ -202,7 +290,7 @@ export function promptDialog(options: PromptDialogOptions): Promise<string | nul
       defaultValue: options.defaultValue ?? '',
       confirmLabel: options.confirmLabel ?? '确定',
       cancelLabel: options.cancelLabel ?? '取消',
-      returnFocusEl: captureDeepActiveElement(),
+      returnFocusEl: captureReturnFocusTarget(),
       resolve,
       settled: false,
     })
