@@ -221,7 +221,7 @@ internal fun RuleRunner.initRuleRoot(
         )
         if (raw === NodeValue.MISSING_INIT_ROOT) return null
         if (raw === NodeValue.EMPTY_REGEX_RESULT) return if (stopOnMissingTail) null else baseDoc.withOwnSource()
-        return raw?.let { NodeValue.document(it) } ?: baseDoc.withOwnSource()
+        return raw?.let { NodeValue.document(it, baseDoc.originalSourceValue()) } ?: baseDoc.withOwnSource()
     }
     if (jsEnd < 0) {
         // 兜底：`@js:` / `js:` 之类前缀形式但带尾处理段，仍按文本链求值。
