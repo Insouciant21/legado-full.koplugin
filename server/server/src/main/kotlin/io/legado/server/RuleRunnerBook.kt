@@ -1,6 +1,9 @@
 package io.legado.server
 
+import com.jayway.jsonpath.InvalidPathException
 import com.jayway.jsonpath.JsonPath
+import com.jayway.jsonpath.JsonPathException
+import com.jayway.jsonpath.PathNotFoundException
 import kotlinx.serialization.json.Json
 import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.json.JsonArray
@@ -175,48 +178,127 @@ internal fun RuleRunner.initRuleRoot(
     body: String,
     bookUrl: String,
     variables: MutableMap<String, String>,
+    stopOnMissingTail: Boolean = false,
+    isTail: Boolean = false,
 ): NodeValue? {
+    if (baseDoc.hasTopLevelCombinationBeforeJs(initRule)) {
+        val (separator, parts) = baseDoc.splitTopLevelAlternatives(initRule)
+        if (separator == "||") {
+            for (part in parts) {
+                val trimmedPart = part.trim()
+                if (trimmedPart.isBlank()) continue
+                val candidate = if (baseDoc.hasJavaScriptChain(trimmedPart)) {
+                    initRuleRoot(trimmedPart, baseDoc, jsSandbox, body, bookUrl, variables, stopOnMissingTail, isTail)
+                } else {
+                    baseDoc.value(trimmedPart, jsSandbox, body, bookUrl, variables, unescape = false)
+                        ?.takeIf { it.isNotBlank() }
+                        ?.let { NodeValue.document(it) }
+                }
+                if (candidate != null) return candidate
+            }
+            return null
+        }
+        return baseDoc.value(initRule, jsSandbox, body, bookUrl, variables, unescape = false)
+            ?.takeIf { it.isNotBlank() }
+            ?.let { NodeValue.document(it) }
+    }
     val jsEnd = initRule.lastIndexOf("</js>")
     val initTail = if (jsEnd < 0) "" else initRule.substring(jsEnd + "</js>".length).trim()
-    if (initTail.isBlank() && baseDoc.isRawJsRule(initRule)) {
-        // Android `setContent(getElement(init))`：纯 JS 的 init 直接吃脚本返回值，
-        // 对象/数组**不字符串化**（`JSON.parse(result)` 的 init 正是这种写法）。
-        // 脚本无返回值/求值失败时沿用原有宽松回退（初始内容原样），不再重复求值脚本。
-        val raw = runCatching { baseDoc.evalRawJsRule(initRule, jsSandbox, body, bookUrl, variables) }
-            .getOrNull()
-        return raw?.let { NodeValue.document(it) } ?: baseDoc
+    if ((initTail.isBlank() || initTail.startsWith("##")) && baseDoc.isRawJsRule(initRule)) {
+        // Android `setContent(getElement(init))`：单一 JS 段的 init 直接吃脚本返回值，
+        // 无正则后缀时对象/数组**不字符串化**（`JSON.parse(result)` 正是这种写法），
+        // 带正则后缀时仅对前置段执行 `@put`（不误破坏 JS 字符串里的 `@put` 字面量）。
+        // 脚本执行失败会抛出 JsExecutionException（由调用方按探测/正式路径区分处理），
+        // 前置动态下标缺失返回 MISSING_INIT_ROOT 立即停探；正则替换产出空文本返回 EMPTY_REGEX_RESULT，
+        // 探测路径下停止探测而不误回退外层文档；仅在脚本正常执行但无返回值时回退当前文档。
+        val raw = baseDoc.evalRawJsRule(
+            initRule,
+            jsSandbox,
+            body,
+            bookUrl,
+            variables,
+            allowDynamicPropertyPreRule = isTail,
+        )
+        if (raw === NodeValue.MISSING_INIT_ROOT) return null
+        if (raw === NodeValue.EMPTY_REGEX_RESULT) return if (stopOnMissingTail) null else baseDoc.withOwnSource()
+        return raw?.let { NodeValue.document(it, baseDoc.originalSourceValue()) } ?: baseDoc.withOwnSource()
     }
     if (jsEnd < 0) {
         // 兜底：`@js:` / `js:` 之类前缀形式但带尾处理段，仍按文本链求值。
-        return runCatching { baseDoc.value(initRule, jsSandbox, body, bookUrl, unescape = false) }
-            .getOrNull()?.takeIf { it.isNotBlank() }?.let { NodeValue.document(it) }
+        return baseDoc.value(initRule, jsSandbox, body, bookUrl, variables, unescape = false)
+            ?.takeIf { it.isNotBlank() }
+            ?.let { NodeValue.document(it, baseDoc.originalSourceValue()) }
     }
     val jsSegment = initRule.substring(0, jsEnd + "</js>".length)
     val tail = initTail
-    val jsText = runCatching { baseDoc.value(jsSegment, jsSandbox, body, bookUrl, unescape = false) }
-        .getOrNull()?.takeIf { it.isNotBlank() } ?: return null
-    if (!tail.startsWith("$")) {
-        return if (tail.isBlank()) {
-            NodeValue.document(jsText)
-        } else {
-            runCatching { baseDoc.value(initRule, jsSandbox, body, bookUrl, unescape = false) }
-                .getOrNull()?.takeIf { it.isNotBlank() }?.let { NodeValue.document(it) }
-        }
+    val originalSource = baseDoc.originalSourceValue()
+    val (jsDoc, jsText) = if (baseDoc.isRawJsRule(jsSegment)) {
+        val raw = baseDoc.evalRawJsRule(
+            jsSegment,
+            jsSandbox,
+            body,
+            bookUrl,
+            variables,
+            allowDynamicPropertyPreRule = isTail,
+        )
+        if (raw === NodeValue.MISSING_INIT_ROOT || raw === NodeValue.EMPTY_REGEX_RESULT || raw == null) return null
+        if (raw is String && raw.isBlank()) return null
+        val text = if (raw is String) raw else jsSandbox?.stringifyJsValue(raw).orEmpty()
+        NodeValue.document(raw, originalSource) to text
+    } else {
+        val text = baseDoc.value(jsSegment, jsSandbox, body, bookUrl, variables, unescape = false)
+            ?.takeIf { it.isNotBlank() } ?: return null
+        NodeValue.document(text, originalSource) to text
     }
-    // JSON 路径段的原始值：字符串保持字符串（等同 setContent(String)），
-    // 对象/数组保持结构（等同 setContent(Map/List)），后续 JS 规则才能按键取值。
-    val raw = runCatching {
-        NodeValue.json(NodeValue.document(jsText).rawNodeValue())
-            .selectRawNodes(
-                rule = tail,
-                forElement = true,
-                jsSandbox = jsSandbox,
-                rawBody = jsText,
-                baseUrl = bookUrl,
-                variables = variables,
-            ).singleValue
-    }.getOrNull()
-    return if (raw != null) NodeValue.document(raw) else NodeValue.document(jsText)
+    if (tail.isBlank()) return jsDoc.withOwnSource()
+
+    // 若尾部仍含 JS 链（如 `@json:$.alt@js:result`、`book{{$.suffix}}@js:result`），直接在 jsDoc 上递归求值，
+    // 保持前导脚本只执行一次，并沿用原始 `src` 绑定（Android AnalyzeRule.kt:835,839）。
+    if (jsDoc.hasJavaScriptChain(tail)) {
+        return initRuleRoot(tail, jsDoc, jsSandbox, jsText, bookUrl, variables, stopOnMissingTail, isTail = true)
+    }
+
+    // 先在 jsResult 文档上求值尾部 @put（只执行一次，不回退到外层 baseDoc，也不重复执行 <js>）。
+    val tailWithoutPut = if (tail.contains("@put:", ignoreCase = true)) {
+        jsDoc.extractPutRules(tail, jsSandbox, jsText, bookUrl, variables)
+    } else {
+        tail
+    }
+    if (tailWithoutPut.isBlank()) return jsDoc.withOwnSource()
+
+    // 对单一纯 JSON 选择器（可带尾部 `##regex`）走强类型节点读取保留对象/数组结构与 null 占位，
+    // 且先分类再展开模板，避免非 JSON 尾部（CSS/XPath 等）中的模板表达式被执行两次。
+    val (tailSelector, tailRegex) = jsDoc.splitRegexSuffixOutsideSyntax(tailWithoutPut)
+    if (jsDoc.isSinglePlainJsonSelectorRule(tailSelector)) {
+        val expandedTail = jsDoc.expandDynamicSelector(tailSelector, jsSandbox, jsText, bookUrl, variables)
+        if (expandedTail.hadMissingDynamicIndex) {
+            jsDoc.validateJsonSelector(expandedTail.validationPath, forceJson = true)
+            return if (stopOnMissingTail) null else jsDoc.withOwnSource()
+        }
+        jsDoc.validateJsonSelector(expandedTail.value, forceJson = true)
+        val raw = try {
+            jsDoc.readJsonTailValue(expandedTail.value)
+        } catch (_: PathNotFoundException) {
+            null
+        } catch (error: IndexOutOfBoundsException) {
+            if (stopOnMissingTail) null else throw error
+        } catch (error: JsonPathException) {
+            if (stopOnMissingTail && error !is InvalidPathException) null else throw error
+        }
+        val selected = when {
+            raw != null -> NodeValue.document(raw)
+            stopOnMissingTail -> return null
+            else -> jsDoc.withOwnSource()
+        }
+        if (tailRegex.isBlank()) return selected
+        return jsDoc.applyRegexSuffix(selected, tailRegex, jsSandbox, jsText, bookUrl, variables)
+            ?: if (stopOnMissingTail) null else selected
+    }
+
+    // 复合尾部（`||`/`&&`/`%%`）与非 JSON 尾部（HTML/CSS/XPath/正则）：直接在 jsDoc 上求值。
+    return jsDoc.value(tailWithoutPut, jsSandbox, jsText, bookUrl, variables, unescape = false)
+        ?.takeIf { it.isNotBlank() }
+        ?.let { NodeValue.document(it) }
 }
 
 private fun RuleRunner.declarativeDetails(
@@ -246,6 +328,9 @@ private fun RuleRunner.declarativeDetails(
  * @param nameFallback 书名缺失时的占位；搜索的详情页直出分支要求「书名为空即无结果」，
  *   因此传空串（Android `BookList.getInfoItem` 用 `book.name.isNotBlank()` 判定）。
  */
+private fun RuleExecutionException.isFatalSpeculativeBlocker(): Boolean =
+    this is JsExecutionException && isFatal
+
 internal fun RuleRunner.detailsFromBody(
     source: JsonObject,
     bookUrl: String,
@@ -254,9 +339,44 @@ internal fun RuleRunner.detailsFromBody(
     book: BookContext?,
     canReName: Boolean,
     nameFallback: String = "未命名书籍",
-): BookDetails {
+): BookDetails = requireNotNull(
+    parseDetailsFromBody(
+        source = source,
+        bookUrl = bookUrl,
+        responseBase = responseBase,
+        body = body,
+        book = book,
+        canReName = canReName,
+        nameFallback = nameFallback,
+        requireName = false,
+        speculative = false,
+    ),
+)
+
+/**
+ * 解析详情正文的可空版本：供搜索/发现的「详情页解析」分支使用。
+ *
+ * @param requireName 为 true 时要求书名非空：若 `ruleBookInfo` 缺失或书名为空，
+ *   立即返回 null，不再继续求值 `author`/`downloadUrls`/`tocUrl` 等依赖详情页结构的规则
+ *   （避免空搜索响应触发 `tocUrl` JS 模板缺值报错、自定义脚本抛错或文件源 `DownloadUrlsEmptyException`）。
+ * @param speculative 为 true 时表示这是「`bookList` 正常执行但结果为空」后的兜底探测
+ *   （Android `BookList.kt:100`）：若 `init` / `name` 在非详情页响应上抛出 [RuleExecutionException]，
+ *   视为响应并非详情页并返回 null，而不是把空搜索结果误报为 502 / 规则失败。
+ */
+internal fun RuleRunner.parseDetailsFromBody(
+    source: JsonObject,
+    bookUrl: String,
+    responseBase: String,
+    body: String,
+    book: BookContext?,
+    canReName: Boolean,
+    nameFallback: String = "未命名书籍",
+    requireName: Boolean = false,
+    speculative: Boolean = false,
+): BookDetails? {
     val sourceKey = sourceId(source)
-    val rule = source.objectValue("ruleBookInfo") ?: throw RuleExecutionException("该书源未配置 ruleBookInfo")
+    val rule = source.objectValue("ruleBookInfo")
+        ?: if (requireName) return null else throw RuleExecutionException("该书源未配置 ruleBookInfo")
     val initRule = rule.string("init")
     // **必须**用 document(String)：它按首字符自动识别 JSON/HTML；
     // `NodeValue.json(String)` 会把字符串当作已解析值，JSONPath 规则一律取不到值
@@ -270,29 +390,92 @@ internal fun RuleRunner.detailsFromBody(
     // 变量（如 `author@put:{id:$.book_id}`）既是同一份详情各字段共享的，也要落进 Book 变量，
     // 后续目录/正文步骤才能用 `@get:{id}` 读到。这里直接用书籍变量表本身当求值变量表。
     val sharedVariables = book?.variables ?: mutableMapOf()
-    val root = when {
-        initRule.isNullOrBlank() -> baseDoc
-        initRule.contains("<js>") || initRule.trimStart().startsWith("@js:") || initRule.trimStart().startsWith("js:") ->
-            initRuleRoot(initRule, baseDoc, jsSandbox, body, bookUrl, sharedVariables) ?: baseDoc
-        initRule.contains("@put:", ignoreCase = true) -> baseDoc.also {
-            sharedVariables.putAll(baseDoc.fieldVariables(initRule, jsSandbox, body, linkBase))
+    val root = try {
+        NodeValue.withToleratedEmptyJsonPath(speculative) {
+            val effectiveInit = when {
+                initRule.isNullOrBlank() -> ""
+                baseDoc.isBlankJsPrefixRule(initRule) -> ""
+                baseDoc.hasJavaScriptChain(initRule) -> initRule
+                initRule.contains("@put:", ignoreCase = true) ->
+                    baseDoc.extractPutRules(initRule, jsSandbox, body, linkBase, sharedVariables)
+                else -> initRule
+            }
+            when {
+                effectiveInit.isBlank() || baseDoc.isBlankJsPrefixRule(effectiveInit) -> baseDoc
+                baseDoc.hasJavaScriptChain(effectiveInit) -> {
+                    val resolved = initRuleRoot(
+                        effectiveInit,
+                        baseDoc,
+                        jsSandbox,
+                        body,
+                        bookUrl,
+                        sharedVariables,
+                        stopOnMissingTail = speculative,
+                    )
+                    if (resolved == null && speculative) return@withToleratedEmptyJsonPath null
+                    resolved ?: baseDoc
+                }
+                speculative -> {
+                    val (initSelector, initRegex) = baseDoc.splitRegexSuffixOutsideSyntax(effectiveInit)
+                    val selected = if (initSelector.isBlank()) {
+                        baseDoc
+                    } else {
+                        val originalIsJson = baseDoc.isJsonSelectorBase(initSelector, allowDynamicProperty = true)
+                        val expanded = baseDoc.expandDynamicSelector(initSelector, jsSandbox, body, linkBase, sharedVariables)
+                        when {
+                            expanded.value.isBlank() -> baseDoc
+                            expanded.hadMissingDynamicIndex && (originalIsJson || baseDoc.isJsonSelector(expanded.validationPath)) -> {
+                                baseDoc.validateJsonSelector(expanded.validationPath, forceJson = originalIsJson)
+                                null
+                            }
+                            else -> baseDoc.atOrNull(expanded.value, forceJson = originalIsJson)
+                        }
+                    } ?: return@withToleratedEmptyJsonPath null
+                    if (initRegex.isBlank()) {
+                        selected
+                    } else {
+                        baseDoc.applyRegexSuffix(selected, initRegex, jsSandbox, body, linkBase, sharedVariables)
+                    }
+                }
+                else -> {
+                    val (initSelector, initRegex) = baseDoc.splitRegexSuffixOutsideSyntax(effectiveInit)
+                    val expanded = baseDoc.expandRuleExpressions(initSelector, jsSandbox, body, linkBase, sharedVariables)
+                    val selected = if (expanded.isBlank()) baseDoc else baseDoc.at(expanded)
+                    if (initRegex.isBlank()) {
+                        selected
+                    } else {
+                        baseDoc.applyRegexSuffix(selected, initRegex, jsSandbox, body, linkBase, sharedVariables) ?: selected
+                    }
+                }
+            }
         }
-        else -> baseDoc.at(initRule)
-    }
+    } catch (error: RuleExecutionException) {
+        if (speculative && !error.isFatalSpeculativeBlocker()) return null
+        throw error
+    } ?: return null
     fun optionalValue(key: String): String? =
         runCatching { root.value(rule.string(key), jsSandbox, body, linkBase, sharedVariables) }.getOrNull()
     fun criticalValue(key: String): String? = root.value(rule.string(key), jsSandbox, body, linkBase, sharedVariables)
     // Android BookInfo：书名/作者走 BookHelp 的格式化，简介走 HtmlFormatter（或前缀透传）。
-    val extractedName = formatBookName(criticalValue("name"))
-    val extractedAuthor = formatBookAuthor(criticalValue("author")).takeIf { it.isNotBlank() }
+    val extractedName = try {
+        NodeValue.withToleratedEmptyJsonPath(speculative) {
+            formatBookName(criticalValue("name"))
+        }
+    } catch (error: RuleExecutionException) {
+        if (speculative && !error.isFatalSpeculativeBlocker()) return null
+        throw error
+    }
     val contextName = book?.name?.trim().orEmpty()
-    val contextAuthor = book?.author?.trim().orEmpty()
     val allowRename = canReName && !rule.string("canReName").isNullOrBlank()
     val name = when {
         extractedName.isNotBlank() && (contextName.isBlank() || allowRename) -> extractedName
         contextName.isNotBlank() -> contextName
         else -> extractedName
     }
+    if (requireName && name.isBlank()) return null
+
+    val extractedAuthor = formatBookAuthor(criticalValue("author")).takeIf { it.isNotBlank() }
+    val contextAuthor = book?.author?.trim().orEmpty()
     val author = when {
         extractedAuthor != null && (contextAuthor.isBlank() || allowRename) -> extractedAuthor
         contextAuthor.isNotBlank() -> contextAuthor

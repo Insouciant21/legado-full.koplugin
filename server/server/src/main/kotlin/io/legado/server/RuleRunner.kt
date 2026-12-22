@@ -141,17 +141,31 @@ class RuleRunner(
                         detailPageSearchResult(source, response.body, response.url, book = null),
                     )
                 }
-                // Android BookList.analyzeBookList：列表规则为空时 `getElements("")` 得到空集合，
-                // 再走「列表为空按详情页解析」的兜底，而不是报错。
-                val listRule = rule.string("bookList").orEmpty()
+                // Android BookList.analyzeBookList：先按序剥离首部 `-`/`+` 排序前缀，
+                // 有效列表规则为空时 `getElements("")` 得到空集合，再走「列表为空按详情页解析」的兜底。
+                val parsedListRule = parseBookListRule(rule.string("bookList"))
+                val listRule = parsedListRule.selector
                 val items = if (listRule.isBlank()) emptyList()
                 else if (isJsRule(listRule)) jsListNodes(response.body, listRule, response.body, response.url)
                 else nodes(response.body, listRule, response.url)
+                // Android BookList.kt:100 —— 列表为空且**没有** bookUrlPattern 时同样按详情页解析：
+                // 部分书源的搜索地址直接返回一本书的详情页（没有列表节点）。
+                if (items.isEmpty() && bookUrlPattern == null) {
+                    return@withSourceContext listOfNotNull(
+                        detailPageSearchResult(
+                            source,
+                            response.body,
+                            response.url,
+                            book = null,
+                            speculative = listRule.isNotBlank(),
+                        ),
+                    )
+                }
                 // 相对链接一律按**真实响应**的最终 URL（重定向后）补全，而不是书源 ID。
                 val responseBase = resolutionBase(source, response.url)
                 // Android `BookList.analyzeBookList`：整份响应共用同一个 AnalyzeRule 变量表。
                 val resultVariables = mutableMapOf<String, String>()
-                val results = items.mapNotNull { item ->
+                val mapped = items.mapNotNull { item ->
                     searchItemFromNode(
                         source = source,
                         sourceKey = sourceKey,
@@ -164,13 +178,7 @@ class RuleRunner(
                         variables = resultVariables,
                     )
                 }
-                // Android BookList.kt:100 —— 列表为空且**没有** bookUrlPattern 时同样按详情页解析：
-                // 部分书源的搜索地址直接返回一本书的详情页（没有列表节点）。
-                if (results.isEmpty() && bookUrlPattern == null) {
-                    listOfNotNull(detailPageSearchResult(source, response.body, response.url, book = null))
-                } else {
-                    results
-                }
+                if (parsedListRule.reverse) mapped.reversed() else mapped
             }
         } catch (error: Throwable) {
             throw error
@@ -192,16 +200,21 @@ class RuleRunner(
         body: String,
         responseUrl: String,
         book: BookContext?,
+        speculative: Boolean = false,
     ): SearchResult? {
-        val details = detailsFromBody(
-            source = source,
-            bookUrl = responseUrl,
-            responseBase = responseUrl,
-            body = body,
-            book = book,
-            canReName = true,
-            nameFallback = "",
-        )
+        val details = jsSandbox.isolateErrorWhenNull {
+            parseDetailsFromBody(
+                source = source,
+                bookUrl = responseUrl,
+                responseBase = responseUrl,
+                body = body,
+                book = book,
+                canReName = true,
+                nameFallback = "",
+                requireName = true,
+                speculative = speculative,
+            )
+        } ?: return null
         if (details.name.isBlank()) return null
         return SearchResult(
             sourceId = details.sourceId,
@@ -407,30 +420,39 @@ class RuleRunner(
                 ?: ruleSearch
                 ?: JsonObject(emptyMap())
             val bookUrlPattern = source.string("bookUrlPattern")?.trim()?.takeIf { it.isNotBlank() }
-            val listRule = rule.string("bookList").orEmpty()
+            val parsedListRule = parseBookListRule(rule.string("bookList"))
+            val listRule = parsedListRule.selector
             val responseBase = resolutionBase(source, response.url)
             val items = if (listRule.isBlank()) emptyList()
             else if (isJsRule(listRule)) jsListNodes(NodeValue.document(body), listRule, body, responseBase)
             else nodes(body, listRule)
-            val resultVariables = mutableMapOf<String, String>()
-            val results = items.mapNotNull { item ->
-                searchItemFromNode(
-                    source = source,
-                    sourceKey = sourceKey,
-                    rule = rule,
-                    item = item,
-                    body = body,
-                    responseBase = responseBase,
-                    // Android `BookList.getSearchItem`：书链为空时兜底用响应地址。
-                    fallbackBookUrl = response.url,
-                    variables = resultVariables,
-                )
-            }
             // Android 对搜索与发现一视同仁：列表为空且没有 bookUrlPattern 时按详情页解析单本。
-            if (results.isEmpty() && bookUrlPattern == null) {
-                listOfNotNull(detailPageSearchResult(source, body, response.url, book = null))
+            if (items.isEmpty() && bookUrlPattern == null) {
+                listOfNotNull(
+                    detailPageSearchResult(
+                        source,
+                        body,
+                        response.url,
+                        book = null,
+                        speculative = listRule.isNotBlank(),
+                    ),
+                )
             } else {
-                results
+                val resultVariables = mutableMapOf<String, String>()
+                val mapped = items.mapNotNull { item ->
+                    searchItemFromNode(
+                        source = source,
+                        sourceKey = sourceKey,
+                        rule = rule,
+                        item = item,
+                        body = body,
+                        responseBase = responseBase,
+                        // Android `BookList.getSearchItem`：书链为空时兜底用响应地址。
+                        fallbackBookUrl = response.url,
+                        variables = resultVariables,
+                    )
+                }
+                if (parsedListRule.reverse) mapped.reversed() else mapped
             }
         }
         if (infoMap == null && effectiveInfoMap != beforeSnapshot) {
@@ -681,8 +703,33 @@ class RuleRunner(
             this
         }
     } catch (_: Exception) { this }
+    internal data class ParsedListRule(
+        val selector: String,
+        val reverse: Boolean,
+    )
+
+    /**
+     * 对齐 Android `BookList.kt:89-98`：先按序剥离首部 `-`（反转标记）和 `+`，
+     * 再以剩余有效选择器作为列表规则和 `speculative` 判定依据。
+     */
+    internal fun parseBookListRule(raw: String?): ParsedListRule {
+        var rule = raw.orEmpty()
+        var reverse = false
+        if (rule.startsWith("-")) {
+            reverse = true
+            rule = rule.substring(1)
+        }
+        if (rule.startsWith("+")) {
+            rule = rule.substring(1)
+        }
+        return ParsedListRule(selector = rule, reverse = reverse)
+    }
+
     internal fun String.objectValue(): JsonObject = json.parseToJsonElement(this).jsonObject
-    internal fun JsonObject.objectValue(key: String): JsonObject? = get(key)?.jsonObject
+    internal fun JsonObject.objectValue(key: String): JsonObject? = when (val value = get(key)) {
+        null, JsonNull -> null
+        else -> value.jsonObject
+    }
     internal fun JsonObject.string(key: String): String? = (get(key) as? JsonPrimitive)?.contentOrNull
 
 }
