@@ -227,7 +227,7 @@ internal fun RuleRunner.initRuleRoot(
         // 兜底：`@js:` / `js:` 之类前缀形式但带尾处理段，仍按文本链求值。
         return baseDoc.value(initRule, jsSandbox, body, bookUrl, variables, unescape = false)
             ?.takeIf { it.isNotBlank() }
-            ?.let { NodeValue.document(it) }
+            ?.let { NodeValue.document(it, baseDoc.originalSourceValue()) }
     }
     val jsSegment = initRule.substring(0, jsEnd + "</js>".length)
     val tail = initTail
