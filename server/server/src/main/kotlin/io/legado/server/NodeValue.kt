@@ -193,6 +193,8 @@ internal class NodeValue private constructor(
 
     internal fun originalSourceValue(): Any? = sourceValue
 
+    internal fun withOwnSource(): NodeValue = NodeValue(html, json, jsValue, sourceValue = jsValue)
+
     /**
      * [selectRawNodes] 结果：`nodes` 为完整原始命中（getElements），
      * `singleValue`/`singleValueMode` 对应 Android `AnalyzeRule.getElement` 的单值边界。
@@ -204,8 +206,10 @@ internal class NodeValue private constructor(
     )
 
     fun at(rule: String?): NodeValue {
-        if (json == null || rule.isNullOrBlank() || !rule.trimStart().startsWith("$")) return this
-        return runCatching { NodeValue.json(readJson(rule)) }.getOrDefault(this)
+        if (json == null || rule.isNullOrBlank()) return this
+        val (mode, selector) = selectorMode(rule.trim(), jsonNode = true)
+        if (mode != SelectorMode.JSON || selector.isBlank()) return this
+        return runCatching { readJson(selector)?.let { NodeValue.json(it) } ?: this }.getOrDefault(this)
     }
 
     /**
@@ -255,7 +259,7 @@ internal class NodeValue private constructor(
     ): NodeValue? {
         if (regexSuffix.isBlank()) return target
         val expandedRegex = expandRuleExpressions(regexSuffix, jsSandbox, rawBody, baseUrl, variables)
-        val input = target.rawContentForRegex(if (target === this) rawBody else null)
+        val input = target.rawInitContentForRegex(if (target === this) rawBody else null)
         val replaced = applyRegexReplace(input, expandedRegex)
         return replaced.takeIf { it.isNotBlank() }?.let { NodeValue.document(it) }
     }
@@ -1036,6 +1040,7 @@ internal class NodeValue private constructor(
         rawBody: String?,
         baseUrl: String?,
         variables: MutableMap<String, String>,
+        allowDynamicPropertyPreRule: Boolean = false,
     ): Any? {
         val sandbox = jsSandbox ?: return null
         val trimmed = rule.trim()
@@ -1045,12 +1050,19 @@ internal class NodeValue private constructor(
         val cleanPreRule = executePutRules(chain.rule, jsSandbox, rawBody, baseUrl, variables)
         val selected = when {
             cleanPreRule.isBlank() -> jsValue
-            isLiteralTemplatePreRule(cleanPreRule) -> {
+            isLiteralTemplatePreRule(cleanPreRule, allowDynamicProperty = allowDynamicPropertyPreRule) -> {
                 val rendered = expandRuleExpressions(cleanPreRule, jsSandbox, rawBody, baseUrl, variables)
                 applyRenderedTemplate(rendered, rawBody)
             }
             else -> {
-                val prepared = prepareSingleSelector(cleanPreRule, jsSandbox, rawBody, baseUrl, variables)
+                val prepared = prepareSingleSelector(
+                    cleanPreRule,
+                    jsSandbox,
+                    rawBody,
+                    baseUrl,
+                    variables,
+                    allowDynamicProperty = allowDynamicPropertyPreRule,
+                )
                 if (prepared.missingDynamicIndex && tolerateEmptyJsonPath.get()) {
                     return MISSING_INIT_ROOT
                 }
@@ -1070,7 +1082,8 @@ internal class NodeValue private constructor(
         if (evaluated == null) return null
         val expandedRegexRule = expandRuleExpressions(regexRule, jsSandbox, rawBody, baseUrl, variables)
         val evaluatedText = sandbox.stringifyJsValue(evaluated).orEmpty()
-        return applyRegexReplace(evaluatedText, expandedRegexRule).takeIf { it.isNotBlank() }
+        val replaced = applyRegexReplace(evaluatedText, expandedRegexRule)
+        return replaced.takeIf { it.isNotBlank() } ?: EMPTY_REGEX_RESULT
     }
 
     private fun evalJsObject(
@@ -1289,13 +1302,14 @@ internal class NodeValue private constructor(
         rawBody: String?,
         baseUrl: String?,
         variables: MutableMap<String, String>,
+        allowDynamicProperty: Boolean = false,
     ): PreparedSelector {
         val trimmed = singleRule.trim()
         if (trimmed.isBlank()) return PreparedSelector("")
         val regexIndex = indexOfRegexSeparator(trimmed)
         val rawBase = (if (regexIndex >= 0) trimmed.substring(0, regexIndex) else trimmed).trim()
         val rawRegex = if (regexIndex >= 0) trimmed.substring(regexIndex) else ""
-        val originalIsJson = isJsonSelectorBase(rawBase)
+        val originalIsJson = isJsonSelectorBase(rawBase, allowDynamicProperty = allowDynamicProperty)
         val expandedBase = expandDynamicSelector(rawBase, jsSandbox, rawBody, baseUrl, variables)
         val isJson = originalIsJson || isJsonSelector(expandedBase.validationPath)
         if (expandedBase.hadMissingDynamicIndex && isJson) {
@@ -1316,13 +1330,13 @@ internal class NodeValue private constructor(
         )
     }
 
-    private fun isLiteralTemplatePreRule(rawPreRule: String): Boolean {
+    private fun isLiteralTemplatePreRule(rawPreRule: String, allowDynamicProperty: Boolean = false): Boolean {
         val trimmed = rawPreRule.trim()
         if (!isLiteralTemplateRule(trimmed)) return false
         if (isRuleExpression(trimmed)) return false
         val regexIndex = indexOfRegexSeparator(trimmed)
         val base = (if (regexIndex >= 0) trimmed.substring(0, regexIndex) else trimmed).trim()
-        return !isJsonSelectorBase(base)
+        return !isJsonSelectorBase(base, allowDynamicProperty = allowDynamicProperty)
     }
 
     private fun shouldSplitTopLevelCombinationBeforeTemplates(fullRule: String, prefixBeforeJs: String): Boolean {
@@ -1997,6 +2011,22 @@ internal class NodeValue private constructor(
                 char == ')' -> { paren--; current.append(char) }
                 char == '{' -> { brace++; current.append(char) }
                 char == '}' -> { brace--; current.append(char) }
+                bracket == 0 && paren == 0 && brace == 0 && rule.startsWith("<js>", index, ignoreCase = true) -> {
+                    val close = rule.indexOf("</js>", index + 4, ignoreCase = true)
+                    if (close >= 0) {
+                        current.append(rule, index, close + 5)
+                        index = close + 5
+                        continue
+                    }
+                    current.append(char)
+                }
+                bracket == 0 && paren == 0 && brace == 0 && (
+                    rule.startsWith("@js:", index, ignoreCase = true) ||
+                        (index == 0 && rule.startsWith("js:", ignoreCase = true))
+                    ) -> {
+                    current.append(rule, index, rule.length)
+                    break
+                }
                 bracket == 0 && paren == 0 && brace == 0 && rule.regionMatches(index, separator, 0, separator.length) -> {
                     result += current.toString(); current.clear(); index += separator.length - 1
                 }
@@ -2009,7 +2039,7 @@ internal class NodeValue private constructor(
     }
 
     /**
-     * 扫描顶层（不在 `[]`/`()`/`{}`/引号内）位置，返回 [matcher] 的第一个非 null 结果。
+     * 扫描顶层（不在 `[]`/`()`/`{}`/引号/JS 代码块内）位置，返回 [matcher] 的第一个非 null 结果。
      */
     private fun <T> scanTopLevel(rule: String, matcher: (Int) -> T?): T? {
         var bracket = 0
@@ -2029,6 +2059,17 @@ internal class NodeValue private constructor(
                 char == ')' -> paren--
                 char == '{' -> brace++
                 char == '}' -> brace--
+                bracket == 0 && paren == 0 && brace == 0 && rule.startsWith("<js>", index, ignoreCase = true) -> {
+                    val close = rule.indexOf("</js>", index + 4, ignoreCase = true)
+                    if (close >= 0) {
+                        index = close + 5
+                        continue
+                    }
+                }
+                bracket == 0 && paren == 0 && brace == 0 && (
+                    rule.startsWith("@js:", index, ignoreCase = true) ||
+                        (index == 0 && rule.startsWith("js:", ignoreCase = true))
+                    ) -> return null
                 bracket == 0 && paren == 0 && brace == 0 -> matcher(index)?.let { return it }
             }
             index++
@@ -2213,6 +2254,21 @@ internal class NodeValue private constructor(
         else -> rawBody ?: ""
     }
 
+    /**
+     * 供 `init` 正则替换使用的序列化：保留 JSON 对象与数组结构（含标量数组与 `null` 元素下标），
+     * 不走文本字段用的换行展平/去空逻辑。
+     */
+    private fun rawInitContentForRegex(rawBody: String?): String = when {
+        jsValue is String -> jsValue
+        json != null -> when (json) {
+            is Map<*, *>, is List<*> -> toJsonText(json)
+            else -> json.toString()
+        }
+        html is org.jsoup.nodes.Document && rawBody != null -> rawBody
+        html != null -> html.outerHtml()
+        else -> rawBody ?: ""
+    }
+
     private fun unwrapJsonValue(value: Any?): String? = when (value) {
         null -> null
         is Map<*, *> -> toJsonText(value)
@@ -2307,6 +2363,7 @@ internal class NodeValue private constructor(
     companion object {
         private const val NULL_LIST_SENTINEL = "__legado-next-list-null__"
         internal val MISSING_INIT_ROOT = Any()
+        internal val EMPTY_REGEX_RESULT = Any()
         private val TEXT_FIELD_NAMES = setOf("text", "textNodes", "textNode", "ownText", "html", "all")
         private val tolerateEmptyJsonPath = ThreadLocal.withInitial { false }
 

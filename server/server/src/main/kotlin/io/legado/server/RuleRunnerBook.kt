@@ -179,6 +179,7 @@ internal fun RuleRunner.initRuleRoot(
     bookUrl: String,
     variables: MutableMap<String, String>,
     stopOnMissingTail: Boolean = false,
+    isTail: Boolean = false,
 ): NodeValue? {
     if (baseDoc.hasTopLevelCombinationBeforeJs(initRule)) {
         val (separator, parts) = baseDoc.splitTopLevelAlternatives(initRule)
@@ -187,7 +188,7 @@ internal fun RuleRunner.initRuleRoot(
                 val trimmedPart = part.trim()
                 if (trimmedPart.isBlank()) continue
                 val candidate = if (baseDoc.hasJavaScriptChain(trimmedPart)) {
-                    initRuleRoot(trimmedPart, baseDoc, jsSandbox, body, bookUrl, variables, stopOnMissingTail)
+                    initRuleRoot(trimmedPart, baseDoc, jsSandbox, body, bookUrl, variables, stopOnMissingTail, isTail)
                 } else {
                     baseDoc.value(trimmedPart, jsSandbox, body, bookUrl, variables, unescape = false)
                         ?.takeIf { it.isNotBlank() }
@@ -208,10 +209,19 @@ internal fun RuleRunner.initRuleRoot(
         // 无正则后缀时对象/数组**不字符串化**（`JSON.parse(result)` 正是这种写法），
         // 带正则后缀时仅对前置段执行 `@put`（不误破坏 JS 字符串里的 `@put` 字面量）。
         // 脚本执行失败会抛出 JsExecutionException（由调用方按探测/正式路径区分处理），
-        // 前置动态下标缺失返回 MISSING_INIT_ROOT 立即停探；仅在脚本正常执行但无返回值时回退原始文档。
-        val raw = baseDoc.evalRawJsRule(initRule, jsSandbox, body, bookUrl, variables)
+        // 前置动态下标缺失返回 MISSING_INIT_ROOT 立即停探；正则替换产出空文本返回 EMPTY_REGEX_RESULT，
+        // 探测路径下停止探测而不误回退外层文档；仅在脚本正常执行但无返回值时回退当前文档。
+        val raw = baseDoc.evalRawJsRule(
+            initRule,
+            jsSandbox,
+            body,
+            bookUrl,
+            variables,
+            allowDynamicPropertyPreRule = isTail,
+        )
         if (raw === NodeValue.MISSING_INIT_ROOT) return null
-        return raw?.let { NodeValue.document(it) } ?: baseDoc
+        if (raw === NodeValue.EMPTY_REGEX_RESULT) return if (stopOnMissingTail) null else baseDoc.withOwnSource()
+        return raw?.let { NodeValue.document(it) } ?: baseDoc.withOwnSource()
     }
     if (jsEnd < 0) {
         // 兜底：`@js:` / `js:` 之类前缀形式但带尾处理段，仍按文本链求值。
@@ -223,8 +233,15 @@ internal fun RuleRunner.initRuleRoot(
     val tail = initTail
     val originalSource = baseDoc.originalSourceValue()
     val (jsDoc, jsText) = if (baseDoc.isRawJsRule(jsSegment)) {
-        val raw = baseDoc.evalRawJsRule(jsSegment, jsSandbox, body, bookUrl, variables)
-        if (raw === NodeValue.MISSING_INIT_ROOT || raw == null) return null
+        val raw = baseDoc.evalRawJsRule(
+            jsSegment,
+            jsSandbox,
+            body,
+            bookUrl,
+            variables,
+            allowDynamicPropertyPreRule = isTail,
+        )
+        if (raw === NodeValue.MISSING_INIT_ROOT || raw === NodeValue.EMPTY_REGEX_RESULT || raw == null) return null
         if (raw is String && raw.isBlank()) return null
         val text = if (raw is String) raw else jsSandbox?.stringifyJsValue(raw).orEmpty()
         NodeValue.document(raw, originalSource) to text
@@ -233,12 +250,12 @@ internal fun RuleRunner.initRuleRoot(
             ?.takeIf { it.isNotBlank() } ?: return null
         NodeValue.document(text, originalSource) to text
     }
-    if (tail.isBlank()) return jsDoc.rawNodeValue()?.let { NodeValue.document(it) } ?: NodeValue.document(jsText)
+    if (tail.isBlank()) return jsDoc.withOwnSource()
 
-    // 若尾部仍含 JS 链（如 `@json:$.alt@js:result`），直接在 jsDoc 上递归求值，
+    // 若尾部仍含 JS 链（如 `@json:$.alt@js:result`、`book{{$.suffix}}@js:result`），直接在 jsDoc 上递归求值，
     // 保持前导脚本只执行一次，并沿用原始 `src` 绑定（Android AnalyzeRule.kt:835,839）。
     if (jsDoc.hasJavaScriptChain(tail)) {
-        return initRuleRoot(tail, jsDoc, jsSandbox, jsText, bookUrl, variables, stopOnMissingTail)
+        return initRuleRoot(tail, jsDoc, jsSandbox, jsText, bookUrl, variables, stopOnMissingTail, isTail = true)
     }
 
     // 先在 jsResult 文档上求值尾部 @put（只执行一次，不回退到外层 baseDoc，也不重复执行 <js>）。
@@ -247,15 +264,16 @@ internal fun RuleRunner.initRuleRoot(
     } else {
         tail
     }
-    if (tailWithoutPut.isBlank()) return jsDoc.rawNodeValue()?.let { NodeValue.document(it) } ?: NodeValue.document(jsText)
+    if (tailWithoutPut.isBlank()) return jsDoc.withOwnSource()
 
-    // 仅对单一纯 JSON 选择器（无组合符、无 `##` 正则、无 JS）走强类型节点读取保留对象/数组结构，
+    // 对单一纯 JSON 选择器（可带尾部 `##regex`）走强类型节点读取保留对象/数组结构与 null 占位，
     // 且先分类再展开模板，避免非 JSON 尾部（CSS/XPath 等）中的模板表达式被执行两次。
-    if (jsDoc.isSinglePlainJsonSelectorRule(tailWithoutPut)) {
-        val expandedTail = jsDoc.expandDynamicSelector(tailWithoutPut, jsSandbox, jsText, bookUrl, variables)
+    val (tailSelector, tailRegex) = jsDoc.splitRegexSuffixOutsideSyntax(tailWithoutPut)
+    if (jsDoc.isSinglePlainJsonSelectorRule(tailSelector)) {
+        val expandedTail = jsDoc.expandDynamicSelector(tailSelector, jsSandbox, jsText, bookUrl, variables)
         if (expandedTail.hadMissingDynamicIndex) {
             jsDoc.validateJsonSelector(expandedTail.validationPath, forceJson = true)
-            return if (stopOnMissingTail) null else (jsDoc.rawNodeValue()?.let { NodeValue.document(it) } ?: NodeValue.document(jsText))
+            return if (stopOnMissingTail) null else jsDoc.withOwnSource()
         }
         jsDoc.validateJsonSelector(expandedTail.value, forceJson = true)
         val raw = try {
@@ -267,14 +285,17 @@ internal fun RuleRunner.initRuleRoot(
         } catch (error: JsonPathException) {
             if (stopOnMissingTail && error !is InvalidPathException) null else throw error
         }
-        return when {
+        val selected = when {
             raw != null -> NodeValue.document(raw)
-            stopOnMissingTail -> null
-            else -> jsDoc.rawNodeValue()?.let { NodeValue.document(it) } ?: NodeValue.document(jsText)
+            stopOnMissingTail -> return null
+            else -> jsDoc.withOwnSource()
         }
+        if (tailRegex.isBlank()) return selected
+        return jsDoc.applyRegexSuffix(selected, tailRegex, jsSandbox, jsText, bookUrl, variables)
+            ?: if (stopOnMissingTail) null else selected
     }
 
-    // 复合尾部（`||`/`&&`/`%%`、`##regex`）与非 JSON 尾部（HTML/CSS/XPath/正则）：直接在 jsDoc 上求值。
+    // 复合尾部（`||`/`&&`/`%%`）与非 JSON 尾部（HTML/CSS/XPath/正则）：直接在 jsDoc 上求值。
     return jsDoc.value(tailWithoutPut, jsSandbox, jsText, bookUrl, variables, unescape = false)
         ?.takeIf { it.isNotBlank() }
         ?.let { NodeValue.document(it) }
