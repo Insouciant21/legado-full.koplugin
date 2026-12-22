@@ -2,7 +2,7 @@
 
 独立的 V1 服务器客户端。WebUI 管理书源和书架并上架，服务器缓存完整章节后生成整本 EPUB；此插件配对后主动同步已上架内容，断网时直接阅读本地整本 EPUB，正文排版交给 KOReader。
 
-将整个 `legado-server.koplugin` 目录安装到 KOReader 的 `plugins/` 下，并将旧的 `legado.koplugin` 移出该目录后完整重启。菜单入口为 **Legado server**；Kindle 上只保留这一套 Legado 入口。第一阶段不导入旧插件书架，也不修改旧插件的数据。
+将整个 `legado-server.koplugin` 目录安装到 KOReader 的 `plugins/` 下后完整重启。菜单入口为 **Legado server**；Kindle 上只保留这一套 Legado 入口。
 
 插件通过 KOReader 原生 gettext 加载自己的 `l10n/<locale>/legado-server.mo`。目前提供简体中文 `zh_CN` 翻译；未提供翻译的语言继续使用源码中的英文。
 
@@ -34,7 +34,7 @@
 
 自动同步默认开启。KOReader 启动、恢复前台或 Wi-Fi 联网后会先上传本地进度，再拉取已发布书架的新章节和服务端进度。平时每 5 分钟在后台检查书架，翻页或点按时可以继续传输，失败后逐步延长重试间隔。关闭文档和休眠前会立即写入本地 outbox，联网后再上传。**同步中心 → 同步状态** 显示最后同步时间、待上传数和未解决冲突数，**阅读进度冲突** 可在服务端位置与本机位置之间二选一。WebUI 的 **Kindle 同步中心 → 阅读同步** 提供同一冲突列表和解决操作。
 
-运行依赖为 KOReader 的 LuaJIT、rapidjson、LuaSocket/LuaSec、lfs、`ffi/archiver` 与 libarchive，以及 HTTPS 可信 CA 包；无需旧插件的 QuickJS 或书源规则。设备 token 只用于同一配对服务器，HTTP 重定向不会自动跟随。初期 HTTP 可用于可信局域网，公网应使用 HTTPS。
+运行依赖为 KOReader 的 LuaJIT、rapidjson、LuaSocket/LuaSec、lfs、`ffi/archiver` 与 libarchive，以及 HTTPS 可信 CA 包。设备 token 只用于同一配对服务器，HTTP 重定向不会自动跟随。初期 HTTP 可用于可信局域网，公网应使用 HTTPS。
 
 构建安装包会同时编译翻译目录：
 
