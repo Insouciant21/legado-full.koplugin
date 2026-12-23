@@ -10,7 +10,6 @@ import io.ktor.server.websocket.*
 import io.ktor.websocket.*
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.asExecutor
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.CancellationException
@@ -24,10 +23,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
-import kotlinx.coroutines.suspendCancellableCoroutine
-import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.builtins.serializer
@@ -44,10 +40,7 @@ import java.nio.file.LinkOption
 import java.nio.file.Path
 import java.util.UUID
 import java.net.URLEncoder
-import java.util.concurrent.CompletableFuture
-import java.util.concurrent.CompletionException
 import java.util.concurrent.atomic.AtomicInteger
-import kotlin.coroutines.resumeWithException
 
 
 internal fun Route.registerSourceRoutes(ctx: ApiRouteContext) {
@@ -1060,28 +1053,17 @@ internal suspend fun searchSourceOutcome(
     timeoutMillis: Long = SEARCH_TIMEOUT_MS,
 ): SearchSourceOutcome {
     val results = try {
-        val future = CompletableFuture.supplyAsync(
-            { runner.search(sourceJson, keyword, page, callTimeoutMillis = timeoutMillis) },
-            Dispatchers.IO.asExecutor(),
-        )
-        withTimeout(timeoutMillis) { future.awaitCancellable() }
+        withTimeoutOrNull(timeoutMillis) {
+            SearchCancellation.run(timeoutMillis) {
+                runner.search(sourceJson, keyword, page, callTimeoutMillis = timeoutMillis)
+            }
+        } ?: return SearchSourceOutcome(emptyList(), failed = true, error = "书源搜索超时")
     } catch (error: Throwable) {
-        if (error is TimeoutCancellationException) {
-            return SearchSourceOutcome(emptyList(), failed = true, error = "书源搜索超时")
-        }
         if (error is CancellationException) throw error
         return SearchSourceOutcome(emptyList(), failed = true, error = error.message ?: error.javaClass.simpleName)
     }
     return SearchSourceOutcome(results, failed = false)
 }
-
-/**
- * 等待阻塞式规则执行，但允许协程超时立即取消。
- *
- * `runInterruptible` 遇到 OkHttp 同步调用时，外层可能仍要等网络线程退出，
- * 导致 Android 的 30 秒搜索边界失效。Future 本身可以立即取消等待，网络调用
- * 也使用同一个 call timeout 作为兜底。
- */
 
 private suspend fun ApplicationCall.respondProxied(block: () -> ProxiedPayload) {
     // iframe 处于 sandbox 不透明源下，页面内 JS 发起的请求需要 CORS 放行；

@@ -31,10 +31,14 @@ internal object SourceRateLimiter {
         val (accessLimit, interval) = parse(concurrentRate) ?: return
         val deadline = System.nanoTime() + MAX_WAIT_MS * 1_000_000
         while (true) {
+            SearchCancellation.ensureActive()
             val record = records.computeIfAbsent(sourceKey) {
                 Record(System.currentTimeMillis(), accessLimit, interval.toLong(), 0)
             }
             val waitMs = synchronized(record) {
+                if (deadline - System.nanoTime() <= 0L) {
+                    throw RuleExecutionException("书源并发率限制：等待已超过 ${MAX_WAIT_MS}ms")
+                }
                 record.accessLimit = accessLimit
                 record.interval = interval.toLong()
                 val now = System.currentTimeMillis()
@@ -54,12 +58,11 @@ internal object SourceRateLimiter {
                 }
             }
             if (waitMs <= 0) return
-            if (System.nanoTime() >= deadline) {
-                throw RuleExecutionException("书源并发率限制：等待已超过 ${MAX_WAIT_MS}ms")
-            }
-            runCatching { Thread.sleep(waitMs.coerceAtLeast(1)) }
-            if (Thread.currentThread().isInterrupted) {
-                throw RuleExecutionException("书源并发率限制等待被中断")
+            try {
+                SearchCancellation.awaitRateLimit(minOf(waitMs * 1_000_000L, deadline - System.nanoTime()))
+            } catch (error: InterruptedException) {
+                Thread.currentThread().interrupt()
+                throw RuleExecutionException("书源并发率限制等待被中断", error)
             }
         }
     }

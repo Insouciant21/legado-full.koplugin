@@ -10,7 +10,6 @@ import io.ktor.server.websocket.*
 import io.ktor.websocket.*
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.asExecutor
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.CancellationException
@@ -24,11 +23,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
-import kotlinx.coroutines.suspendCancellableCoroutine
-import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeout
-import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.json.Json
@@ -44,10 +39,7 @@ import java.nio.file.LinkOption
 import java.nio.file.Path
 import java.util.UUID
 import java.net.URLEncoder
-import java.util.concurrent.CompletableFuture
-import java.util.concurrent.CompletionException
 import java.util.concurrent.atomic.AtomicInteger
-import kotlin.coroutines.resumeWithException
 
 
 internal fun Route.registerVerificationRoutes(ctx: ApiRouteContext) {
@@ -318,19 +310,6 @@ internal fun Route.registerVerificationRoutes(ctx: ApiRouteContext) {
             }
         }
 }
-
-internal suspend fun <T> CompletableFuture<T>.awaitCancellable(): T =
-    suspendCancellableCoroutine { continuation ->
-        whenComplete { value, error ->
-            if (error == null) {
-                continuation.resume(value) { _, _, _ -> }
-            } else {
-                val cause = (error as? CompletionException)?.cause ?: error
-                continuation.resumeWithException(cause)
-            }
-        }
-        continuation.invokeOnCancellation { cancel(true) }
-    }
 
 /**
  * Android SearchModel 使用 `min(AppConfig.threadCount, AppConst.MAX_THREAD)` 个线程，

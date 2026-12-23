@@ -675,6 +675,7 @@ class JsSandbox(private val runner: RuleRunner? = null) {
         previousBudget?.let { return Context.getCurrentContext() ?: error("缺少活动 Rhino Context") }
         val context = object : Context() {
             override fun observeInstructionCount(instructionCount: Int) {
+                SearchCancellation.ensureActive()
                 threadBudget.get()?.observe(instructionCount)
                     ?: throw Error("JavaScript 执行超过时限")
             }

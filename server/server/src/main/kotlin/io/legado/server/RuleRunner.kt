@@ -166,6 +166,7 @@ class RuleRunner(
                 // Android `BookList.analyzeBookList`：整份响应共用同一个 AnalyzeRule 变量表。
                 val resultVariables = mutableMapOf<String, String>()
                 val mapped = items.mapNotNull { item ->
+                    SearchCancellation.ensureActive()
                     searchItemFromNode(
                         source = source,
                         sourceKey = sourceKey,
