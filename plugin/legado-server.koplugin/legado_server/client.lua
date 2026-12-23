@@ -275,7 +275,14 @@ function Client:ack_v2_pending(stream_name)
     if self.store:is_null(pending.pending_ack) then return true end
     local path = "/api/v2/sync/" .. stream_name .. "/ack"
     local response, failure = self:_request("POST", path, pending.pending_ack)
-    if not response then return nil, failure end
+    if not response then
+        if failure and failure.status == 409 and failure.code == "sync_ack_mismatch" then
+            local reset, reset_err = self.store:reset_v2_stream(stream_name)
+            if not reset then return nil, { code = "local_write_failed", message = reset_err, retryable = true } end
+            return true
+        end
+        return nil, failure
+    end
     local saved, save_err = self.store:confirm_v2_ack(stream_name, response)
     if not saved then return nil, { code = "local_write_failed", message = save_err, retryable = true } end
     return true

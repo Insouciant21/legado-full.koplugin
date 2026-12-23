@@ -266,6 +266,9 @@ function Reader:reading_progress(book, session, progress_snapshot)
     end
     if not position then
         local local_progress = progress_snapshot and progress_snapshot.positions[book.book_id]
+        if type(local_progress) == "table" and local_progress.binding_version ~= book.binding_version then
+            local_progress = nil
+        end
         local remote_progress = remote_progress_for(book, progress_snapshot)
         local local_position = local_progress
             and progress_position(local_progress) or nil
@@ -331,6 +334,9 @@ function Reader:_open_epub(book, chapter, options, progress)
         if captured then progress = self.store:progress_snapshot() end
         local pending = progress and progress.pending[book.book_id]
         local local_progress = progress and progress.positions[book.book_id]
+        if type(local_progress) == "table" and local_progress.binding_version ~= book.binding_version then
+            local_progress = nil
+        end
         local version = progress and progress.versions[book.book_id]
         remote_progress = remote_progress_for(book, progress)
         if pending and pending.chapter_id == chapter.chapter_id then
@@ -422,6 +428,9 @@ function Reader:_open_book(book, lua_position, options)
         if captured then progress = self.store:progress_snapshot() end
         local pending = progress and progress.pending[book_id]
         local local_progress = progress and progress.positions[book_id]
+        if type(local_progress) == "table" and local_progress.binding_version ~= book.binding_version then
+            local_progress = nil
+        end
         local version = progress and progress.versions[book_id]
         remote_progress = remote_progress_for(book, progress)
         if pending and pending.chapter_id == chapter.chapter_id then

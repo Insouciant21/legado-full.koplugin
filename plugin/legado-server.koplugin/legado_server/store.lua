@@ -387,6 +387,25 @@ function Store:reset_legacy_sync_ack()
     end)
 end
 
+function Store:reset_v2_stream(stream_name)
+    return checked(function()
+        if stream_name == "library" then
+            local state, err = self:state()
+            need(state, err)
+            state.v2_library = { cursor = nil, pending_ack = nil, last_sync_id = nil }
+            need(self:_save("state", state))
+            return true
+        end
+        need(stream_name == "progress", "invalid synchronization stream")
+        return self:_progress_transaction(function()
+            local progress = self:_progress()
+            progress.v2_sync = { cursor = nil, pending_ack = nil, last_sync_id = nil }
+            need(self:_save("progress", progress))
+            return true
+        end)
+    end)
+end
+
 function Store:_write_shelf_index(state, metadata)
     local snapshot = self:_summarize_state(state)
     metadata = metadata or self:_state_metadata()
@@ -1255,6 +1274,7 @@ function Store:queue_progress(device_id, event, local_position)
         data.positions[queued.book_id] = {
             chapter_id = queued.chapter_id, chapter_index = queued.chapter_index,
             chapter_progress = queued.chapter_progress, device_seq = queued.device_seq,
+            binding_version = queued.binding_version,
             local_position = local_position,
         }
         self:_save("progress", data)
