@@ -263,7 +263,7 @@ class BookCacheService(
             val illustrationFailures = AtomicInteger(0)
             val firstIllustrationFailure = AtomicReference<String?>(null)
 
-            val bookName = database.listBookshelf().firstOrNull { it.sourceId == book.sourceId && it.bookUrl == book.bookUrl }?.name
+            val bookName = database.cacheBookName(book.sourceId, book.bookUrl)
             val chapterConcurrency = (book.chapterConcurrency ?: BOOK_CACHE_DEFAULT_CONCURRENCY)
                 .coerceIn(BOOK_CACHE_MIN_CONCURRENCY, BOOK_CACHE_MAX_CONCURRENCY)
             synchronized(schedulingLock) {

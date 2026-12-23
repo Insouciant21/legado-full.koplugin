@@ -501,7 +501,7 @@ internal fun Route.registerBookshelfRoutes(ctx: ApiRouteContext) {
                 )
                 return@post
             }
-            val item = database.listBookshelf().firstOrNull { it.sourceId == request.sourceId && it.bookUrl == request.bookUrl }
+            val item = database.getBookshelf(request.sourceId, request.bookUrl)
                 ?: return@post call.respond(HttpStatusCode.NotFound, ApiError("not_found", "书籍不在书架中"))
             if (item.sourceId == LocalBookParser.LOC_BOOK_SOURCE_ID || item.bookUrl.startsWith("local://")) {
                 database.ensureLocalBookStatusReady(item.sourceId, item.bookUrl)

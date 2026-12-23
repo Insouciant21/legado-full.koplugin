@@ -81,7 +81,7 @@ internal fun Route.registerMediaRoutes(ctx: ApiRouteContext) {
                 call.respond(HttpStatusCode.NotFound, ApiError("not_found", "书源不存在"))
                 return@post
             }
-            if (isLocal && database.listBookshelf().none { it.sourceId == request.sourceId && it.bookUrl == request.bookUrl }) {
+            if (isLocal && database.getBookshelf(request.sourceId, request.bookUrl) == null) {
                 call.respond(HttpStatusCode.NotFound, ApiError("not_found", "本地书籍不存在"))
                 return@post
             }
@@ -154,7 +154,7 @@ internal fun Route.registerMediaRoutes(ctx: ApiRouteContext) {
                 request.chapterUrl.substringBeforeLast('/')
             } else null
             val bookName = request.bookName ?: bookUrl?.let { url ->
-                database.listBookshelf().firstOrNull { it.sourceId == request.sourceId && it.bookUrl == url }?.name
+                database.cacheBookName(request.sourceId, url)
             }
             val cached = bookUrl?.let { database.cachedContent(request.sourceId, it, request.chapterUrl) }
 
