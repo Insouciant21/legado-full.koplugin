@@ -15,6 +15,7 @@ import org.jsoup.nodes.Element
 import org.mozilla.javascript.BaseFunction
 import org.mozilla.javascript.ClassShutter
 import org.mozilla.javascript.Context
+import org.mozilla.javascript.ContextFactory
 import org.mozilla.javascript.Function
 import org.mozilla.javascript.NativeArray
 import org.mozilla.javascript.NativeJSON
@@ -258,7 +259,12 @@ internal class JsSourceRunner(
 
     private fun call(name: String, args: Array<Any?>): String = callOptional(name, args) ?: throw RuleExecutionException("JS书源缺少函数 $name")
     private fun callOptional(name: String, args: Array<Any?>): String? {
-        val context = Context.enter()
+        val context = object : Context() {
+            override fun observeInstructionCount(instructionCount: Int) {
+                SearchCancellation.ensureActive()
+            }
+        }.also { it.setInstructionObserverThreshold(2_500) }
+        ContextFactory().enterContext(context)
         try {
             context.optimizationLevel = -1; context.setClassShutter(ClassShutter { false })
             val scope = context.initSafeStandardObjects()
