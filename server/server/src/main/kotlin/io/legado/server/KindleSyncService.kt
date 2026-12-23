@@ -933,6 +933,7 @@ class KindleSyncService(
             val baseTocVersion = initial.first
             var updated = initial.second
             val contentOverrides = linkedMapOf<String, String>()
+            val contentFiles = linkedMapOf<String, Pair<String, Long>>()
             val pendingChapters = updated.book.chapters.filter { it.status == "pending" }
 
             // Only missing/new chapters are fetched in this incremental pass; existing immutable hashes
@@ -978,13 +979,18 @@ class KindleSyncService(
                 }
                 contentOverrides[url] = content.content
             }
+            for (chapter in pendingChapters) {
+                val url = updated.chapterUrls[chapter.chapterId] ?: fail(502, "content_unavailable", "新增章节地址无效")
+                val content = contentOverrides[url] ?: continue
+                contentFiles[url] = writeContent(xhtml(chapter.title, content))
+            }
             if (contentOverrides.isNotEmpty()) {
                 updated = database.kindleTransaction { db ->
                     val current = currentForRefresh(db) ?: return@kindleTransaction null
                     materialize(
                         current.binding, current, current.book.bindingVersion,
                         frozenToc = chapters, allowSharedCache = false,
-                        contentOverrides = contentOverrides,
+                        contentOverrides = contentOverrides, contentFiles = contentFiles,
                     )
                 } ?: return original.book
             }
@@ -1054,7 +1060,8 @@ class KindleSyncService(
     private fun materialize(binding: KindleDraftEntry, previous: KindleStoredBook?, version: String,
                             bindingChanged: Boolean = false, frozenToc: List<Chapter>? = null,
                             allowSharedCache: Boolean = false,
-                            contentOverrides: Map<String, String> = emptyMap()): KindleStoredBook {
+                            contentOverrides: Map<String, String> = emptyMap(),
+                            contentFiles: Map<String, Pair<String, Long>> = emptyMap()): KindleStoredBook {
         val cachedToc = if (allowSharedCache || bindingChanged || previous == null) {
             database.getTocCache(binding.sourceId, binding.tocUrl)
                 ?: database.getTocCache(binding.sourceId, binding.bookUrl)
@@ -1096,7 +1103,7 @@ class KindleSyncService(
                 } else null
             val existing = oldById[chapterId]?.takeIf { !bindingChanged }
             if (content != null) {
-                val (hash, size) = writeContent(xhtml(chapter.title, content))
+                val (hash, size) = contentFiles[chapter.url] ?: writeContent(xhtml(chapter.title, content))
                 KindleChapter(chapterId, index, chapter.title, "ready", hash, "chapters/$hash.xhtml", size)
             } else existing?.copy(chapterIndex = index, title = chapter.title)
                 ?: KindleChapter(chapterId, index, chapter.title, "pending")
@@ -1551,7 +1558,7 @@ class KindleSyncService(
             val previous = db.read<KindleStoredEvent>("progress-event", eventKey)
             val sequenceEvent = db.read<String>("progress-sequence", seqKey)
             if (previous != null) {
-                return@map if (previous.fingerprint == fingerprint) previous.result.copy(status = "duplicate")
+                return@map if (previous.fingerprint == fingerprint) previous.result
                     else KindleProgressResult(event.eventId, "rejected", errorCode = "idempotency_key_reused")
             }
             if (sequenceEvent != null) return@map KindleProgressResult(event.eventId, "rejected", errorCode = "idempotency_key_reused")
