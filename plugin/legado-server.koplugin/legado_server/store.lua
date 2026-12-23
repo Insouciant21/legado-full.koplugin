@@ -157,6 +157,7 @@ function Store:forget_server_pairing()
             progress.device_seq = "0"
             progress.pending = self:array()
             progress.receipts = {}
+            progress.receipt_summary = { successful_count = 0, latest_by_book = {} }
             progress.versions = {}
             need(self:_save("progress", progress))
         end)
@@ -919,6 +920,7 @@ function Store:_progress()
         and value.receipt_summary.successful_count or 0
     value.receipt_summary.latest_by_book = type(value.receipt_summary.latest_by_book) == "table"
         and value.receipt_summary.latest_by_book or {}
+    self:_compact_progress_receipts(value)
     return value
 end
 
@@ -928,6 +930,7 @@ function Store:_compact_progress_receipts(data)
         local result = type(receipt) == "table" and receipt.result or nil
         local event = type(receipt) == "table" and receipt.event or nil
         if type(result) == "table" and (result.status == "applied" or result.status == "duplicate")
+                and self:is_null(result.conflict_id) and self:is_null(result.error_code)
                 and type(event) == "table" and identifier(event.book_id) then
             summary.successful_count = summary.successful_count + 1
             local previous = summary.latest_by_book[event.book_id]

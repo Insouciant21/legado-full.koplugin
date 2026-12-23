@@ -978,7 +978,11 @@ class KindleSyncService(
                     true
                 }
                 contentOverrides[url] = content.content
-                contentFiles[url] = writeContent(xhtml(chapter.title, content.content))
+            }
+            for (chapter in pendingChapters) {
+                val url = updated.chapterUrls[chapter.chapterId] ?: fail(502, "content_unavailable", "新增章节地址无效")
+                val content = contentOverrides[url] ?: continue
+                contentFiles[url] = writeContent(xhtml(chapter.title, content))
             }
             if (contentOverrides.isNotEmpty()) {
                 updated = database.kindleTransaction { db ->
@@ -1554,7 +1558,7 @@ class KindleSyncService(
             val previous = db.read<KindleStoredEvent>("progress-event", eventKey)
             val sequenceEvent = db.read<String>("progress-sequence", seqKey)
             if (previous != null) {
-                return@map if (previous.fingerprint == fingerprint) previous.result.copy(status = "duplicate")
+                return@map if (previous.fingerprint == fingerprint) previous.result
                     else KindleProgressResult(event.eventId, "rejected", errorCode = "idempotency_key_reused")
             }
             if (sequenceEvent != null) return@map KindleProgressResult(event.eventId, "rejected", errorCode = "idempotency_key_reused")
