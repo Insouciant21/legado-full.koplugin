@@ -468,4 +468,25 @@ fun Route.kindleSyncRoutes(
             call.respondKindle(service.resolveConflict(deviceId, conflictId, call.receive<KindleConflictResolutionRequest>()))
         } }
     }
+    route("/api/v2") {
+        get("/capabilities") { call.kindleRequest {
+            call.respondKindle(service.v2Capabilities())
+        } }
+        get("/sync/library") { call.kindleRequest {
+            val device = call.requireKindleDevice(service)
+            call.respondKindle(service.syncV2Library(device, call.request.queryParameters["cursor"]))
+        } }
+        post("/sync/library/ack") { call.kindleRequest {
+            val device = call.requireKindleDevice(service)
+            call.respondKindle(service.ackV2Library(device, call.receive<KindleV2AckRequest>()))
+        } }
+        get("/sync/progress") { call.kindleRequest {
+            val device = call.requireKindleDevice(service)
+            call.respondKindle(service.syncV2Progress(device, call.request.queryParameters["cursor"]))
+        } }
+        post("/sync/progress/ack") { call.kindleRequest {
+            val device = call.requireKindleDevice(service)
+            call.respondKindle(service.ackV2Progress(device, call.receive<KindleV2AckRequest>()))
+        } }
+    }
 }

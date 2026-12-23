@@ -88,6 +88,7 @@ import kotlinx.serialization.Serializable
     @SerialName("device_id") val deviceId: String? = null,
     @SerialName("device_name") val deviceName: String? = null,
     @SerialName("recorded_at") val recordedAt: String? = null,
+    @SerialName("binding_version") val bindingVersion: String? = null,
 )
 @Serializable data class KindleEpubDescriptor(
     @SerialName("sha256") val sha256: String,
@@ -141,6 +142,53 @@ import kotlinx.serialization.Serializable
     @SerialName("deleted_books") val deletedBooks: List<KindleDeletedBook> = emptyList(),
     val bundles: List<KindleBundleDescriptor> = emptyList(),
     @SerialName("shelf_groups") val shelfGroups: Map<String, ShelfReadingGroups>? = null,
+)
+@Serializable data class KindleV2Capabilities(
+    @SerialName("protocol_version") val protocolVersion: Int = 2,
+    @SerialName("sync_streams") val syncStreams: List<String> = listOf("library", "progress"),
+)
+@Serializable data class KindleV2LibraryBook(
+    @SerialName("book_id") val bookId: String,
+    val title: String,
+    val author: String? = null,
+    @SerialName("binding_version") val bindingVersion: String,
+    @SerialName("toc_version") val tocVersion: String,
+    val chapters: List<KindleChapter>,
+    val epub: KindleEpubDescriptor? = null,
+)
+@Serializable data class KindleV2LibraryResponse(
+    @SerialName("protocol_version") val protocolVersion: Int = 2,
+    @SerialName("batch_id") val batchId: String? = null,
+    @SerialName("from_cursor") val fromCursor: String? = null,
+    @SerialName("next_cursor") val nextCursor: String,
+    val reset: Boolean,
+    @SerialName("publication_id") val publicationId: String? = null,
+    val books: List<KindleV2LibraryBook> = emptyList(),
+    @SerialName("deleted_books") val deletedBooks: List<KindleDeletedBook> = emptyList(),
+    val bundles: List<KindleBundleDescriptor> = emptyList(),
+)
+@Serializable data class KindleV2ProgressEntry(
+    @SerialName("book_id") val bookId: String,
+    @SerialName("binding_version") val bindingVersion: String,
+    val position: KindleProgressPosition,
+)
+@Serializable data class KindleV2ProgressResponse(
+    @SerialName("protocol_version") val protocolVersion: Int = 2,
+    @SerialName("batch_id") val batchId: String? = null,
+    @SerialName("from_cursor") val fromCursor: String? = null,
+    @SerialName("next_cursor") val nextCursor: String,
+    val reset: Boolean,
+    val positions: List<KindleV2ProgressEntry> = emptyList(),
+    @SerialName("shelf_groups") val shelfGroups: Map<String, ShelfReadingGroups> = emptyMap(),
+)
+@Serializable data class KindleV2AckRequest(
+    @SerialName("batch_id") val batchId: String,
+    @SerialName("next_cursor") val nextCursor: String,
+    @SerialName("applied_bundle_ids") val appliedBundleIds: List<String> = emptyList(),
+)
+@Serializable data class KindleV2AckResponse(
+    val acked: Boolean = true,
+    @SerialName("next_cursor") val nextCursor: String,
 )
 @Serializable data class KindleAckRequest(
     @SerialName("sync_id") val syncId: String,

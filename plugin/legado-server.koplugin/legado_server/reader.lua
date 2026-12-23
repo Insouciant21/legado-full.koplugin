@@ -30,6 +30,32 @@ local function matches_remote(version, local_progress, remote_progress)
         and version.device_seq == local_progress.device_seq
         and version.progress_version == remote_progress.progress_version
 end
+local function remote_progress_for(book, snapshot)
+    local remote = snapshot and snapshot.remote_positions and snapshot.remote_positions[book.book_id]
+    if type(remote) ~= "table" then return nil end
+    if type(remote.binding_version) == "string" then
+        return remote.binding_version == book.binding_version and remote or nil
+    end
+    local version = snapshot and snapshot.versions and snapshot.versions[book.book_id]
+    if type(version) ~= "table" or version.binding_version ~= book.binding_version
+            or version.progress_version ~= remote.progress_version then return nil end
+    local verified = copy(remote)
+    verified.binding_version = book.binding_version
+    return verified
+end
+local function local_progress_for(book, snapshot)
+    local local_progress = snapshot and snapshot.positions and snapshot.positions[book.book_id]
+    if type(local_progress) ~= "table" then return nil end
+    if type(local_progress.binding_version) == "string" then
+        return local_progress.binding_version == book.binding_version and local_progress or nil
+    end
+    local version = snapshot and snapshot.versions and snapshot.versions[book.book_id]
+    if type(version) ~= "table" or version.binding_version ~= book.binding_version
+            or version.device_seq ~= local_progress.device_seq then return nil end
+    local verified = copy(local_progress)
+    verified.binding_version = book.binding_version
+    return verified
+end
 local function xpointer_fragment(value)
     return type(value) == "string" and tonumber(value:match("/DocFragment%[(%d+)%]")) or nil
 end
@@ -239,7 +265,8 @@ function Reader:reading_progress(book, session, progress_snapshot)
     -- Compact shelf rows intentionally do not retain all chapters. Their
     -- progress comes from the durable pending/synced snapshots instead of
     -- forcing the full book graph back into memory.
-    if full_book and session and session.book_id == book.book_id then
+    if full_book and session and session.book_id == book.book_id
+            and session.binding_version == book.binding_version then
         local measured = self:_measure_book(book, session)
         local measured_session = measured and measured.session
         if type(measured_session) == "table" and measured_session.book_id == book.book_id then
@@ -253,14 +280,14 @@ function Reader:reading_progress(book, session, progress_snapshot)
     end
     if not position then
         local pending = progress_snapshot and progress_snapshot.pending[book.book_id]
-        if pending then
+        if pending and pending.binding_version == book.binding_version then
             position = progress_position(pending)
             ratio = pending.chapter_progress
         end
     end
     if not position then
-        local local_progress = progress_snapshot and progress_snapshot.positions[book.book_id]
-        local remote_progress = type(book.progress) == "table" and book.progress or nil
+        local local_progress = local_progress_for(book, progress_snapshot)
+        local remote_progress = remote_progress_for(book, progress_snapshot)
         local local_position = local_progress
             and progress_position(local_progress) or nil
         local remote_position = remote_progress
@@ -320,13 +347,14 @@ function Reader:_open_epub(book, chapter, options, progress)
         chapter_index = chapter.chapter_index,
         chapter_progress = 0,
     }
+    local remote_progress
     if not options.from_start then
         if captured then progress = self.store:progress_snapshot() end
         local pending = progress and progress.pending[book.book_id]
-        local local_progress = progress and progress.positions[book.book_id]
+        local local_progress = local_progress_for(book, progress)
         local version = progress and progress.versions[book.book_id]
-        local remote_progress = type(book.progress) == "table" and book.progress or nil
-        if pending and pending.chapter_id == chapter.chapter_id then
+        remote_progress = remote_progress_for(book, progress)
+        if pending and pending.binding_version == book.binding_version and pending.chapter_id == chapter.chapter_id then
             restore.chapter_progress = pending.chapter_progress
             if type(local_progress) == "table" and local_progress.chapter_id == chapter.chapter_id then
                 restore.local_position = local_progress.local_position
@@ -351,7 +379,7 @@ function Reader:_open_epub(book, chapter, options, progress)
         chapter_id = chapter.chapter_id,
         chapter_index = chapter.chapter_index,
         chapters = chapter_snapshot(book),
-        base_progress_version = type(book.progress) == "table" and book.progress.progress_version or nil,
+        base_progress_version = remote_progress and remote_progress.progress_version or nil,
         path = path,
         restore = restore,
     }
@@ -408,15 +436,16 @@ function Reader:_open_book(book, lua_position, options)
     if captured == nil then return nil, capture_err end
     self:preserve_settings(path, book_id)
     local restore
+    local remote_progress
     if options.from_start then
         restore = { chapter_progress = 0 }
     else
         if captured then progress = self.store:progress_snapshot() end
         local pending = progress and progress.pending[book_id]
-        local local_progress = progress and progress.positions[book_id]
+        local local_progress = local_progress_for(book, progress)
         local version = progress and progress.versions[book_id]
-        local remote_progress = type(book.progress) == "table" and book.progress or nil
-        if pending and pending.chapter_id == chapter.chapter_id then
+        remote_progress = remote_progress_for(book, progress)
+        if pending and pending.binding_version == book.binding_version and pending.chapter_id == chapter.chapter_id then
             restore = { chapter_progress = pending.chapter_progress }
         elseif local_progress and local_progress.chapter_id == chapter.chapter_id
                 and remote_progress and remote_progress.chapter_id == chapter.chapter_id
@@ -431,7 +460,7 @@ function Reader:_open_book(book, lua_position, options)
     end
     local saved, save_err = self.store:save_reader_state{
         book_id = book_id, chapter_id = chapter.chapter_id, chapter_index = chapter.chapter_index,
-        binding_version = book.binding_version, base_progress_version = type(book.progress) == "table" and book.progress.progress_version or nil,
+        binding_version = book.binding_version, base_progress_version = remote_progress and remote_progress.progress_version or nil,
         content_hash = chapter.content_hash, path = path, restore = restore,
     }
     if not saved then return nil, save_err end
