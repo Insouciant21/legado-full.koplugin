@@ -933,6 +933,7 @@ class KindleSyncService(
             val baseTocVersion = initial.first
             var updated = initial.second
             val contentOverrides = linkedMapOf<String, String>()
+            val contentFiles = linkedMapOf<String, Pair<String, Long>>()
             val pendingChapters = updated.book.chapters.filter { it.status == "pending" }
 
             // Only missing/new chapters are fetched in this incremental pass; existing immutable hashes
@@ -977,6 +978,7 @@ class KindleSyncService(
                     true
                 }
                 contentOverrides[url] = content.content
+                contentFiles[url] = writeContent(xhtml(chapter.title, content.content))
             }
             if (contentOverrides.isNotEmpty()) {
                 updated = database.kindleTransaction { db ->
@@ -984,7 +986,7 @@ class KindleSyncService(
                     materialize(
                         current.binding, current, current.book.bindingVersion,
                         frozenToc = chapters, allowSharedCache = false,
-                        contentOverrides = contentOverrides,
+                        contentOverrides = contentOverrides, contentFiles = contentFiles,
                     )
                 } ?: return original.book
             }
@@ -1054,7 +1056,8 @@ class KindleSyncService(
     private fun materialize(binding: KindleDraftEntry, previous: KindleStoredBook?, version: String,
                             bindingChanged: Boolean = false, frozenToc: List<Chapter>? = null,
                             allowSharedCache: Boolean = false,
-                            contentOverrides: Map<String, String> = emptyMap()): KindleStoredBook {
+                            contentOverrides: Map<String, String> = emptyMap(),
+                            contentFiles: Map<String, Pair<String, Long>> = emptyMap()): KindleStoredBook {
         val cachedToc = if (allowSharedCache || bindingChanged || previous == null) {
             database.getTocCache(binding.sourceId, binding.tocUrl)
                 ?: database.getTocCache(binding.sourceId, binding.bookUrl)
@@ -1096,7 +1099,7 @@ class KindleSyncService(
                 } else null
             val existing = oldById[chapterId]?.takeIf { !bindingChanged }
             if (content != null) {
-                val (hash, size) = writeContent(xhtml(chapter.title, content))
+                val (hash, size) = contentFiles[chapter.url] ?: writeContent(xhtml(chapter.title, content))
                 KindleChapter(chapterId, index, chapter.title, "ready", hash, "chapters/$hash.xhtml", size)
             } else existing?.copy(chapterIndex = index, title = chapter.title)
                 ?: KindleChapter(chapterId, index, chapter.title, "pending")

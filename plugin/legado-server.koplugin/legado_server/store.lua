@@ -910,11 +910,37 @@ function Store:confirm_ack(response)
 end
 
 function Store:_progress()
-    local value = self:_load("progress", { device_seq = "0", pending = self:array(), receipts = {}, positions = {}, versions = {} })
+    local value = self:_load("progress", { device_seq = "0", pending = self:array(), receipts = {}, receipt_summary = { successful_count = 0, latest_by_book = {} }, positions = {}, versions = {} })
     need(type(value.device_seq) == "string" and value.device_seq:match("^%d+$")
         and type(value.pending) == "table" and type(value.receipts) == "table"
         and type(value.positions) == "table" and type(value.versions) == "table", "invalid persisted progress queue")
+    value.receipt_summary = type(value.receipt_summary) == "table" and value.receipt_summary or {}
+    value.receipt_summary.successful_count = integer(value.receipt_summary.successful_count)
+        and value.receipt_summary.successful_count or 0
+    value.receipt_summary.latest_by_book = type(value.receipt_summary.latest_by_book) == "table"
+        and value.receipt_summary.latest_by_book or {}
     return value
+end
+
+function Store:_compact_progress_receipts(data)
+    local summary = data.receipt_summary
+    for event_id, receipt in pairs(data.receipts) do
+        local result = type(receipt) == "table" and receipt.result or nil
+        local event = type(receipt) == "table" and receipt.event or nil
+        if type(result) == "table" and (result.status == "applied" or result.status == "duplicate")
+                and type(event) == "table" and identifier(event.book_id) then
+            summary.successful_count = summary.successful_count + 1
+            local previous = summary.latest_by_book[event.book_id]
+            if not previous or newer(event.device_seq, previous.device_seq) then
+                summary.latest_by_book[event.book_id] = {
+                    event_id = event_id,
+                    device_seq = event.device_seq,
+                    progress_version = result.progress_version,
+                }
+            end
+            data.receipts[event_id] = nil
+        end
+    end
 end
 
 function Store:_progress_transaction(callback)
@@ -971,7 +997,7 @@ end
 function Store:progress_summary()
     return checked(function()
         local progress = self:_progress()
-        local receipt_count = 0
+        local receipt_count = progress.receipt_summary.successful_count
         for receipt_id, receipt in pairs(progress.receipts) do
             if type(receipt_id) == "string" and type(receipt) == "table" then receipt_count = receipt_count + 1 end
         end
@@ -1161,6 +1187,7 @@ function Store:record_progress_results(response)
                 end
             end
         end
+        self:_compact_progress_receipts(data)
         local remaining = self:array()
         for event_index, event in ipairs(data.pending) do
             if not acknowledged[event.event_id] then remaining[#remaining + 1] = event end
