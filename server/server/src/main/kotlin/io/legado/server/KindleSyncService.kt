@@ -933,10 +933,12 @@ class KindleSyncService(
             val baseTocVersion = initial.first
             var updated = initial.second
             val contentOverrides = linkedMapOf<String, String>()
+            val pendingChapters = updated.book.chapters.filter { it.status == "pending" }
 
             // Only missing/new chapters are fetched in this incremental pass; existing immutable hashes
-            // remain available to devices until an explicit content revision changes the cache.
-            for (chapter in updated.book.chapters.filter { it.status == "pending" }) {
+            // remain available to devices until an explicit content revision changes the cache. Build the
+            // complete updated model once after fetching, rather than rematerializing the whole book per chapter.
+            for (chapter in pendingChapters) {
                 val url = updated.chapterUrls[chapter.chapterId] ?: fail(502, "content_unavailable", "新增章节地址无效")
                 val (active, cached) = database.kindleTransaction { db ->
                     val current = currentForRefresh(db) ?: return@kindleTransaction false to null
@@ -975,6 +977,8 @@ class KindleSyncService(
                     true
                 }
                 contentOverrides[url] = content.content
+            }
+            if (contentOverrides.isNotEmpty()) {
                 updated = database.kindleTransaction { db ->
                     val current = currentForRefresh(db) ?: return@kindleTransaction null
                     materialize(
@@ -1068,6 +1072,7 @@ class KindleSyncService(
         }
         val oldByUrl = previous?.chapterUrls.orEmpty().entries.associate { it.value to it.key }
         val oldByTitle = old.groupBy { it.title }
+        val oldById = old.groupBy { it.chapterId }.mapValues { (_, chapters) -> chapters.singleOrNull() }
         val newTitleCounts = readableToc.groupingBy { it.title }.eachCount()
         if (readableToc.map { it.url }.toSet().size != readableToc.size) {
             fail(409, "chapter_mapping_ambiguous", "目录包含重复章节地址，需要确认映射")
@@ -1089,7 +1094,7 @@ class KindleSyncService(
                 ?: if (allowSharedCache || binding.sourceId == LocalBookParser.LOC_BOOK_SOURCE_ID) {
                     database.cachedContent(binding.sourceId, binding.bookUrl, chapter.url)?.content?.takeIf { it.isNotBlank() }
                 } else null
-            val existing = old.singleOrNull { it.chapterId == chapterId }?.takeIf { !bindingChanged }
+            val existing = oldById[chapterId]?.takeIf { !bindingChanged }
             if (content != null) {
                 val (hash, size) = writeContent(xhtml(chapter.title, content))
                 KindleChapter(chapterId, index, chapter.title, "ready", hash, "chapters/$hash.xhtml", size)
