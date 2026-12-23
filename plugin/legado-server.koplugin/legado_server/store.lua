@@ -267,9 +267,9 @@ local function summarize_book(book_id, book, store, remote_positions)
     }
 end
 
-function Store:_summarize_state(state)
+function Store:_summarize_state(state, progress)
     local books = {}
-    local progress = self:progress_snapshot() or {}
+    progress = progress or self:progress_snapshot() or {}
     for book_id, book in pairs(state.books) do
         local summary = summarize_book(book_id, book, self, progress.remote_positions)
         if summary then books[#books + 1] = summary end
@@ -417,33 +417,36 @@ function Store:reset_v2_stream(stream_name)
 end
 
 function Store:_write_shelf_index(state, metadata)
-    local snapshot = self:_summarize_state(state)
-    metadata = metadata or self:_state_metadata()
-    need(metadata, "cannot inspect published shelf state")
-    local progress_metadata = self.fs:stat(self.root .. "/progress.json") or {}
-    local value = {
-        protocol_version = 2,
-        source_size = metadata.size,
-        source_modification = metadata.modification,
-        progress_size = progress_metadata.size,
-        progress_modification = progress_metadata.modification,
-        books = snapshot.books,
-        conflict_count = snapshot.conflict_count,
-        last_sync_at = snapshot.last_sync_at,
-        last_sync_error = snapshot.last_sync_error,
-    }
-    need(self:_save("shelf-index", value))
-    self._shelf_index_cache = {
-        source_size = metadata.size,
-        source_modification = metadata.modification,
-        progress_size = progress_metadata.size,
-        progress_modification = progress_metadata.modification,
-        books = snapshot.books,
-        conflict_count = snapshot.conflict_count,
-        last_sync_at = snapshot.last_sync_at,
-        last_sync_error = snapshot.last_sync_error,
-    }
-    return true
+    return self:_progress_transaction(function()
+        local progress = self:_progress()
+        local snapshot = self:_summarize_state(state, progress)
+        local source_metadata = metadata or self:_state_metadata()
+        need(source_metadata, "cannot inspect published shelf state")
+        local progress_metadata = self.fs:stat(self.root .. "/progress.json") or {}
+        local value = {
+            protocol_version = 2,
+            source_size = source_metadata.size,
+            source_modification = source_metadata.modification,
+            progress_size = progress_metadata.size,
+            progress_modification = progress_metadata.modification,
+            books = snapshot.books,
+            conflict_count = snapshot.conflict_count,
+            last_sync_at = snapshot.last_sync_at,
+            last_sync_error = snapshot.last_sync_error,
+        }
+        need(self:_save("shelf-index", value))
+        self._shelf_index_cache = {
+            source_size = source_metadata.size,
+            source_modification = source_metadata.modification,
+            progress_size = progress_metadata.size,
+            progress_modification = progress_metadata.modification,
+            books = snapshot.books,
+            conflict_count = snapshot.conflict_count,
+            last_sync_at = snapshot.last_sync_at,
+            last_sync_error = snapshot.last_sync_error,
+        }
+        return true
+    end)
 end
 
 function Store:_shelf_snapshot(active_book_id)

@@ -142,16 +142,16 @@ class KindleSyncService(
         Files.createDirectories(contentDirectory)
         Files.createDirectories(bundleDirectory)
         Files.createDirectories(exportDirectory)
-        val quarantinedBooks = database.kindleTransaction { db ->
+        val quarantinedBooks = transactionWithBundleCleanup { db, retiredBundleFiles ->
             db.createStatement().use {
                 it.executeUpdate("create table if not exists kindle_sync_entry (kind text not null, entry_key text not null, payload text not null, primary key(kind,entry_key))")
             }
-            migrateBatchStorage(db)
+            migrateBatchStorage(db, retiredBundleFiles)
             ensureLibraryVersion(db)
             ensureV2LibraryVersion(db)
-            pruneOrphanedBatches(db)
-            pruneRetiredV2LibraryBatches(db)
-            pruneOrphanedBundles(db)
+            pruneOrphanedBatches(db, retiredBundleFiles)
+            pruneRetiredV2LibraryBatches(db, retiredBundleFiles)
+            pruneOrphanedBundles(db, retiredBundleFiles)
             val validIds = hashSetOf<String>()
             var quarantinePublication: KindlePublication? = null
             var quarantinedCount = 0
@@ -308,6 +308,18 @@ class KindleSyncService(
         if (notify) recordKindleEntryChange(kind, key)
     }
 
+    private fun <T> transactionWithBundleCleanup(block: (Connection, MutableSet<Path>) -> T): T {
+        val (result, retiredFiles) = database.kindleTransaction { db ->
+            val files = linkedSetOf<Path>()
+            block(db, files) to files
+        }
+        retiredFiles.forEach { path ->
+            runCatching { Files.deleteIfExists(path) }
+                .onFailure { log.warn("failed to delete retired Kindle sync bundle {}: {}", path.fileName, it.message) }
+        }
+        return result
+    }
+
     private fun id(prefix: String): String = prefix + UUID.randomUUID().toString().replace("-", "")
     private fun currentLibraryVersion(db: Connection): String =
         db.read<String>("meta", LIBRARY_VERSION_KEY) ?: id("library_").also {
@@ -341,7 +353,7 @@ class KindleSyncService(
      * Keep only the latest acknowledged and current pending batch for active
      * devices, then maintain this bound incrementally in [ack] and [revoke].
      */
-    private fun migrateBatchStorage(db: Connection) {
+    private fun migrateBatchStorage(db: Connection, retiredBundleFiles: MutableSet<Path>) {
         if (db.read<String>("meta", BATCH_STORAGE_VERSION_KEY) == BATCH_STORAGE_VERSION) return
         val activeDevices = db.all<KindleStoredDevice>("device").filter { it.revokedAt == null }
         val activeDeviceIds = activeDevices
@@ -368,7 +380,7 @@ class KindleSyncService(
         }
         retainedBatchIds.addAll(latestAckedBatchByDevice.values)
         db.keys("batch").filterNot(retainedBatchIds::contains).forEach { batchId ->
-            db.removeBatch(batchId, null)
+            db.removeBatch(batchId, null, retiredBundleFiles)
         }
         db.createStatement().use { statement ->
             statement.executeUpdate("delete from kindle_sync_entry where kind='batch-cursor'")
@@ -393,7 +405,7 @@ class KindleSyncService(
      * Enforce the same bound on every startup so those rows self-heal instead
      * of staying in the database forever.
      */
-    private fun pruneOrphanedBatches(db: Connection) {
+    private fun pruneOrphanedBatches(db: Connection, retiredBundleFiles: MutableSet<Path>) {
         val activeDevices = db.all<KindleStoredDevice>("device").filter { it.revokedAt == null }
         val retainedBatches = hashSetOf<String>()
         val retainedCursors = hashSetOf<String>()
@@ -407,7 +419,7 @@ class KindleSyncService(
         var removed = 0
         for (batchId in db.keys("batch")) {
             if (batchId !in retainedBatches) {
-                if (db.removeBatch(batchId, null)) removed += 1
+                if (db.removeBatch(batchId, null, retiredBundleFiles)) removed += 1
             }
         }
         for (cursor in db.keys("batch-cursor")) {
@@ -418,9 +430,13 @@ class KindleSyncService(
         }
     }
 
-    private fun Connection.removeBatch(batchId: String?, cursor: String?): Boolean {
+    private fun Connection.removeBatch(
+        batchId: String?,
+        cursor: String?,
+        retiredBundleFiles: MutableSet<Path>,
+    ): Boolean {
         batchId ?: return false
-        if (!retireBundlesForSync(batchId)) return false
+        retireBundlesForSync(batchId, retiredBundleFiles)
         remove("batch", batchId)
         cursor?.let { remove("batch-cursor", it) }
         keys("batch-cursor")
@@ -429,25 +445,18 @@ class KindleSyncService(
         return true
     }
 
-    private fun Connection.retireBundlesForSync(syncId: String): Boolean {
-        var filesDeleted = true
+    private fun Connection.retireBundlesForSync(syncId: String, retiredBundleFiles: MutableSet<Path>) {
         for (bundleId in keys("bundle")) {
             val bundle = read<KindleStoredBundle>("bundle", bundleId)
             if (bundle?.syncId == syncId) {
                 val bundlePath = bundleDirectory.resolve("${bundle.descriptor.bundleId}.zip")
-                val deleted = runCatching {
-                    Files.deleteIfExists(bundlePath)
-                    true
-                }
-                    .onFailure { log.warn("failed to delete retired Kindle sync bundle {}: {}", bundleId, it.message) }
-                    .getOrDefault(false)
-                if (deleted) remove("bundle", bundleId) else filesDeleted = false
+                remove("bundle", bundleId)
+                retiredBundleFiles.add(bundlePath)
             }
         }
-        return filesDeleted
     }
 
-    private fun pruneOrphanedBundles(db: Connection) {
+    private fun pruneOrphanedBundles(db: Connection, retiredBundleFiles: MutableSet<Path>) {
         val activeBatchIds = db.keys("batch").toHashSet().apply {
             addAll(db.keys(V2_LIBRARY_BATCH_KIND))
         }
@@ -455,22 +464,27 @@ class KindleSyncService(
             val bundle = db.read<KindleStoredBundle>("bundle", bundleId) ?: continue
             if (bundle.syncId in activeBatchIds) continue
             val bundlePath = bundleDirectory.resolve("${bundle.descriptor.bundleId}.zip")
-            val deleted = runCatching {
-                Files.deleteIfExists(bundlePath)
-                true
+            db.remove("bundle", bundleId)
+            retiredBundleFiles.add(bundlePath)
+        }
+        val referencedPaths = db.keys("bundle").mapNotNull { bundleId ->
+            db.read<KindleStoredBundle>("bundle", bundleId)?.let { bundle ->
+                bundleDirectory.resolve("${bundle.descriptor.bundleId}.zip")
             }
-                .onFailure { log.warn("failed to delete orphaned Kindle sync bundle {}: {}", bundleId, it.message) }
-                .getOrDefault(false)
-            if (deleted) db.remove("bundle", bundleId)
+        }.toHashSet()
+        Files.list(bundleDirectory).use { paths ->
+            paths.filter { path -> path.fileName.toString().endsWith(".zip") && path !in referencedPaths }
+                .forEach(retiredBundleFiles::add)
         }
     }
 
-    private fun Connection.retireV2LibraryBatch(batchId: String?) {
+    private fun Connection.retireV2LibraryBatch(batchId: String?, retiredBundleFiles: MutableSet<Path>) {
         if (batchId == null) return
-        if (retireBundlesForSync(batchId)) remove(V2_LIBRARY_BATCH_KIND, batchId)
+        retireBundlesForSync(batchId, retiredBundleFiles)
+        remove(V2_LIBRARY_BATCH_KIND, batchId)
     }
 
-    private fun pruneRetiredV2LibraryBatches(db: Connection) {
+    private fun pruneRetiredV2LibraryBatches(db: Connection, retiredBundleFiles: MutableSet<Path>) {
         val retained = hashSetOf<String>()
         db.all<KindleStoredV2Stream>(V2_LIBRARY_STREAM_KIND).forEach { stream ->
             stream.pendingBatchId?.let(retained::add)
@@ -478,7 +492,7 @@ class KindleSyncService(
         }
         db.keys(V2_LIBRARY_BATCH_KIND)
             .filterNot(retained::contains)
-            .forEach { db.retireV2LibraryBatch(it) }
+            .forEach { db.retireV2LibraryBatch(it, retiredBundleFiles) }
     }
 
     private fun removeDeviceSyncState(db: Connection, device: KindleStoredDevice): List<Pair<String, Path>> {
@@ -1366,13 +1380,18 @@ class KindleSyncService(
     }
 
     fun sync(deviceId: String, cursor: String?, includeShelfGroups: Boolean = false): KindleSyncResponse =
-        database.kindleTransaction { db ->
-            val response = syncBooks(db, deviceId, cursor)
+        transactionWithBundleCleanup { db, retiredBundleFiles ->
+            val response = syncBooks(db, deviceId, cursor, retiredBundleFiles)
             // Catalog and reading-group changes can arrive independently of an EPUB update.
             if (includeShelfGroups) response.copy(shelfGroups = database.kindleShelfReadingGroups(db)) else response
         }
 
-    private fun syncBooks(db: Connection, deviceId: String, cursor: String?): KindleSyncResponse {
+    private fun syncBooks(
+        db: Connection,
+        deviceId: String,
+        cursor: String?,
+        retiredBundleFiles: MutableSet<Path>,
+    ): KindleSyncResponse {
         val device = db.device(deviceId)
         val pending = device.pendingSyncId?.let { db.read<KindleStoredBatch>("batch", it) }
         if (cursor != null && device.ackedCursor != cursor) fail(410, "cursor_expired", "同步游标无效，请获取完整快照")
@@ -1382,7 +1401,7 @@ class KindleSyncService(
                 }) return pending.response
         }
         if (pending != null && !pending.acked) {
-            db.removeBatch(device.pendingSyncId, null)
+            db.removeBatch(device.pendingSyncId, null, retiredBundleFiles)
             db.put("device", deviceId, device.copy(pendingSyncId = null))
         }
         adoptNativeProgressChanges(db)
@@ -1437,22 +1456,22 @@ class KindleSyncService(
     fun v2Capabilities() = KindleV2Capabilities()
 
     fun syncV2Library(deviceId: String, cursor: String?): KindleV2LibraryResponse =
-        database.kindleTransaction { db ->
+        transactionWithBundleCleanup { db, retiredBundleFiles ->
             db.device(deviceId)
             val stream = db.read<KindleStoredV2Stream>(V2_LIBRARY_STREAM_KIND, deviceId)
                 ?: KindleStoredV2Stream(deviceId)
             val pending = stream.pendingBatchId?.let { db.read<KindleStoredV2LibraryBatch>(V2_LIBRARY_BATCH_KIND, it) }
-            if (pending != null && pending.response.fromCursor == cursor) return@kindleTransaction pending.response
+            if (pending != null && pending.response.fromCursor == cursor) return@transactionWithBundleCleanup pending.response
             if (cursor != null && stream.cursor != cursor) fail(410, "cursor_expired", "书架游标无效，请获取完整快照")
             if (pending != null) {
-                db.retireV2LibraryBatch(stream.pendingBatchId)
+                db.retireV2LibraryBatch(stream.pendingBatchId, retiredBundleFiles)
                 stream.copy(pendingBatchId = null).also { db.put(V2_LIBRARY_STREAM_KIND, deviceId, it) }
             }
             val version = db.read<String>("meta", V2_LIBRARY_VERSION_KEY) ?: id("library_").also {
                 db.put("meta", V2_LIBRARY_VERSION_KEY, it)
             }
             if (cursor != null && stream.ackedVersion == version) {
-                return@kindleTransaction KindleV2LibraryResponse(fromCursor = cursor, nextCursor = cursor, reset = false)
+                return@transactionWithBundleCleanup KindleV2LibraryResponse(fromCursor = cursor, nextCursor = cursor, reset = false)
             }
             val baseline = stream.ackedBatchId?.let { db.read<KindleStoredV2LibraryBatch>(V2_LIBRARY_BATCH_KIND, it) }
             val snapshot = KindleV2LibrarySnapshot(
@@ -1501,7 +1520,7 @@ class KindleSyncService(
         }
 
     fun ackV2Library(deviceId: String, request: KindleV2AckRequest): KindleV2AckResponse =
-        database.kindleTransaction { db ->
+        transactionWithBundleCleanup { db, retiredBundleFiles ->
             db.device(deviceId)
             val stream = db.read<KindleStoredV2Stream>(V2_LIBRARY_STREAM_KIND, deviceId)
                 ?: fail(409, "sync_ack_mismatch", "书架同步批次不存在")
@@ -1521,7 +1540,9 @@ class KindleSyncService(
                     ackedBatchId = request.batchId,
                     ackedVersion = batch.version,
                 ))
-                stream.ackedBatchId?.takeIf { it != request.batchId }?.let { db.retireV2LibraryBatch(it) }
+                stream.ackedBatchId?.takeIf { it != request.batchId }?.let {
+                    db.retireV2LibraryBatch(it, retiredBundleFiles)
+                }
             }
             KindleV2AckResponse(nextCursor = request.nextCursor)
         }
@@ -1816,7 +1837,8 @@ class KindleSyncService(
         stored.descriptor to path
     }
 
-    fun ack(deviceId: String, request: KindleAckRequest): KindleAckResponse = database.kindleTransaction { db ->
+    fun ack(deviceId: String, request: KindleAckRequest): KindleAckResponse =
+        transactionWithBundleCleanup { db, retiredBundleFiles ->
         val device = db.device(deviceId)
         val batch = db.read<KindleStoredBatch>("batch", request.syncId)?.takeIf { it.deviceId == deviceId }
             ?: fail(409, "sync_ack_mismatch", "同步确认与批次不匹配")
@@ -1841,7 +1863,7 @@ class KindleSyncService(
                 ),
             )
             if (previousBatchId != null && previousBatchId != request.syncId) {
-                db.removeBatch(previousBatchId, device.ackedCursor)
+                db.removeBatch(previousBatchId, device.ackedCursor, retiredBundleFiles)
             }
         }
         KindleAckResponse(nextCursor = request.nextCursor)
