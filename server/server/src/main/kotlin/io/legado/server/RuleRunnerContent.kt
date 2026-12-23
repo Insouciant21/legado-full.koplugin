@@ -50,7 +50,36 @@ import javax.net.ssl.TrustManager
 import javax.net.ssl.X509TrustManager
 
 
-fun RuleRunner.content(sourceJson: String, chapterUrl: String, bookName: String? = null, book: BookContext? = null): ChapterContent {
+internal class ContentTocIndex private constructor(
+    val chapters: List<Chapter>,
+    private val chaptersByUrl: Map<String, Chapter>,
+) {
+    fun chapter(url: String): Chapter? = chaptersByUrl[url]
+
+    companion object {
+        fun from(chapters: List<Chapter>): ContentTocIndex {
+            val snapshot = chapters.toList()
+            val chaptersByUrl = HashMap<String, Chapter>(snapshot.size)
+            snapshot.forEach { chapter -> chaptersByUrl.putIfAbsent(chapter.url, chapter) }
+            return ContentTocIndex(snapshot, chaptersByUrl)
+        }
+    }
+}
+
+fun RuleRunner.content(
+    sourceJson: String,
+    chapterUrl: String,
+    bookName: String? = null,
+    book: BookContext? = null,
+): ChapterContent = contentWithTocIndex(sourceJson, chapterUrl, bookName, book, null)
+
+internal fun RuleRunner.contentWithTocIndex(
+    sourceJson: String,
+    chapterUrl: String,
+    bookName: String?,
+    book: BookContext?,
+    tocIndex: ContentTocIndex?,
+): ChapterContent {
     val source = sourceJson.objectValue()
     val sourceUrl = source.string("bookSourceUrl")
     val sourceKey = sourceId(source)
@@ -72,17 +101,22 @@ fun RuleRunner.content(sourceJson: String, chapterUrl: String, bookName: String?
         ?: book?.bookUrl?.takeIf { it.isNotBlank() }
         ?: sourceBaseUrl(source)
     val normalizedChapterUrl = chapterUrl.absolute(baseUrl, normalizeAndroidOptionSeparator = true)
-    val cachedChapters = book?.let { context ->
-        database?.getTocCache(sourceKey, context.bookUrl)
+    val cachedChapters = if (tocIndex == null) book?.let { context ->
+        val cachedChapters = database?.getTocCache(sourceKey, context.bookUrl)
             ?.takeIf { it.isNotEmpty() }
             ?: context.tocUrl?.takeIf { it.isNotBlank() }?.let {
                 database?.getTocCache(sourceKey, it)
             }
+        cachedChapters
+    } else {
+        null
     }
-    val cachedChapter = cachedChapters?.firstOrNull { it.url == normalizedChapterUrl }
+    val cachedChapter = tocIndex?.chapter(normalizedChapterUrl)
+        ?: cachedChapters?.firstOrNull { it.url == normalizedChapterUrl }
     val nextChapterUrl = cachedChapter?.let { current ->
-        val nextChapter = cachedChapters.getOrNull(current.index + 1)
-            ?: cachedChapters.firstOrNull()
+        val chapters = tocIndex?.chapters ?: cachedChapters.orEmpty()
+        val nextChapter = chapters.getOrNull(current.index + 1)
+            ?: chapters.firstOrNull()
         nextChapter?.url
     }
     val execContext = sourceContext(source, sourceKey, book).let {

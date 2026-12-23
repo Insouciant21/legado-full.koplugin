@@ -220,6 +220,8 @@ class BookCacheService(
             }
             database.persistBookVariables(bookContext)
             if (chapters.isEmpty()) throw RuleExecutionException("目录规则未提取到章节")
+            // 缓存任务使用目录解析完成时的快照，避免逐章重复读取、反序列化和扫描整份目录。
+            val contentTocIndex = ContentTocIndex.from(chapters)
 
             // Slice chapters by range if specified
             val targetChapters = if (book.startIndex != null || book.endIndex != null || book.count != null) {
@@ -301,6 +303,7 @@ class BookCacheService(
                                         chapter = task.chapter,
                                         bookName = bookName,
                                         bookContext = bookContext,
+                                        contentTocIndex = contentTocIndex,
                                         illustrationsCached = illustrationsCached,
                                         illustrationFailures = illustrationFailures,
                                         firstIllustrationFailure = firstIllustrationFailure,
@@ -381,6 +384,7 @@ class BookCacheService(
         chapter: Chapter,
         bookName: String?,
         bookContext: BookContext,
+        contentTocIndex: ContentTocIndex,
         illustrationsCached: AtomicInteger,
         illustrationFailures: AtomicInteger,
         firstIllustrationFailure: AtomicReference<String?>,
@@ -391,7 +395,7 @@ class BookCacheService(
         val contentBook = bookContext.copy(variables = bookContext.variables.toMutableMap())
         val content = globalGate.withPermit {
             withContext(Dispatchers.IO) {
-                runner.content(sourceJson, chapter.url, bookName, contentBook)
+                runner.contentWithTocIndex(sourceJson, chapter.url, bookName, contentBook, contentTocIndex)
             }
         }
         // setUseReplaceRule 落库已由 content() 内部完成；同步回共享上下文，供后续章节读取。
