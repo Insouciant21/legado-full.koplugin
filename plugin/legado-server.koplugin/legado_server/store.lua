@@ -464,7 +464,7 @@ function Store:dashboard(active_book_id)
     return checked(function()
         local shelf = self:_shelf_snapshot(active_book_id)
         local sync = self:_sync_meta(true) or shelf
-        local progress = self:_progress()
+        local progress = self:_read_progress()
         local pending = {}
         for event_index, event in ipairs(progress.pending) do
             pending[event.book_id] = event
@@ -915,17 +915,21 @@ function Store:_progress()
     need(type(value.device_seq) == "string" and value.device_seq:match("^%d+$")
         and type(value.pending) == "table" and type(value.receipts) == "table"
         and type(value.positions) == "table" and type(value.versions) == "table", "invalid persisted progress queue")
+    local summary_was_valid = type(value.receipt_summary) == "table"
+        and integer(value.receipt_summary.successful_count)
+        and type(value.receipt_summary.latest_by_book) == "table"
     value.receipt_summary = type(value.receipt_summary) == "table" and value.receipt_summary or {}
     value.receipt_summary.successful_count = integer(value.receipt_summary.successful_count)
         and value.receipt_summary.successful_count or 0
     value.receipt_summary.latest_by_book = type(value.receipt_summary.latest_by_book) == "table"
         and value.receipt_summary.latest_by_book or {}
-    self:_compact_progress_receipts(value)
-    return value
+    local compacted = self:_compact_progress_receipts(value)
+    return value, compacted or not summary_was_valid
 end
 
 function Store:_compact_progress_receipts(data)
     local summary = data.receipt_summary
+    local compacted = false
     for event_id, receipt in pairs(data.receipts) do
         local result = type(receipt) == "table" and receipt.result or nil
         local event = type(receipt) == "table" and receipt.event or nil
@@ -943,12 +947,22 @@ function Store:_compact_progress_receipts(data)
                 }
             end
             data.receipts[event_id] = nil
+            compacted = true
         end
     end
+    return compacted
 end
 
 function Store:_progress_transaction(callback)
     return self.fs:with_lock(self.root .. "/progress.lock", callback)
+end
+
+function Store:_read_progress()
+    return self:_progress_transaction(function()
+        local data, migrated = self:_progress()
+        if migrated then need(self:_save("progress", data)) end
+        return data
+    end)
 end
 
 function Store:queue_progress(device_id, event, local_position)
@@ -985,7 +999,7 @@ end
 
 function Store:progress_snapshot()
     return checked(function()
-        local data = self:_progress()
+        local data = self:_read_progress()
         local pending = {}
         for event_index, event in ipairs(data.pending) do
             pending[event.book_id] = event
@@ -1000,7 +1014,7 @@ end
 
 function Store:progress_summary()
     return checked(function()
-        local progress = self:_progress()
+        local progress = self:_read_progress()
         local receipt_count = progress.receipt_summary.successful_count
         for receipt_id, receipt in pairs(progress.receipts) do
             if type(receipt_id) == "string" and type(receipt) == "table" then receipt_count = receipt_count + 1 end
@@ -1093,7 +1107,7 @@ end
 
 function Store:progress_batch(limit)
     return checked(function()
-        local data, events = self:_progress(), self:array()
+        local data, events = self:_read_progress(), self:array()
         for index = 1, math.min(limit or 50, #data.pending) do events[index] = copy(data.pending[index]) end
         return events
     end)
