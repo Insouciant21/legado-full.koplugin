@@ -269,6 +269,109 @@ function Client:ack_pending()
     return true
 end
 
+function Client:ack_v2_pending(stream_name)
+    local pending, err = self.store:v2_sync_meta(stream_name)
+    if not pending then return nil, { code = "local_state_invalid", message = err, retryable = false } end
+    if self.store:is_null(pending.pending_ack) then return true end
+    local path = "/api/v2/sync/" .. stream_name .. "/ack"
+    local response, failure = self:_request("POST", path, pending.pending_ack)
+    if not response then return nil, failure end
+    local saved, save_err = self.store:confirm_v2_ack(stream_name, response)
+    if not saved then return nil, { code = "local_write_failed", message = save_err, retryable = true } end
+    return true
+end
+
+function Client:sync_v2()
+    local library_acked, library_ack_err = self:ack_v2_pending("library")
+    if not library_acked then return nil, library_ack_err end
+    local progress_acked, progress_ack_err = self:ack_v2_pending("progress")
+    if not progress_acked then return nil, progress_ack_err end
+    local existing_progress_stream, existing_progress_err = self.store:v2_sync_meta("progress")
+    if not existing_progress_stream then
+        return nil, { code = "local_state_invalid", message = existing_progress_err, retryable = false }
+    end
+    if type(existing_progress_stream.cursor) == "string" then
+        local saved_progress, saved_progress_err = self.store:progress_snapshot()
+        if not saved_progress then
+            return nil, { code = "local_state_invalid", message = saved_progress_err, retryable = false }
+        end
+        local groups_saved, groups_save_err = self.store:save_shelf_reading_groups(saved_progress.shelf_groups or {})
+        if not groups_saved then return nil, { code = "local_write_failed", message = groups_save_err, retryable = true } end
+    end
+
+    local library_meta, library_meta_err = self.store:v2_sync_meta("library")
+    if not library_meta then return nil, { code = "local_state_invalid", message = library_meta_err, retryable = false } end
+    local library_cursor = library_meta.cursor
+    local library_path = "/api/v2/sync/library"
+        .. (type(library_cursor) == "string" and library_cursor ~= "" and ("?cursor=" .. encode_query(library_cursor)) or "")
+    local library, err = self:_request("GET", library_path)
+    if library_cursor and not library and err.status == 410 and err.code == "cursor_expired" then
+        library, err = self:_request("GET", "/api/v2/sync/library")
+    end
+    if not library then return nil, err end
+    need(type(library.books) == "table" and type(library.deleted_books) == "table"
+        and type(library.bundles) == "table", "invalid v2 library response")
+    local epub_count = 0
+    for book_index, book in ipairs(library.books) do
+        need(type(book) == "table" and identifier(book.book_id), "invalid v2 published book")
+        local descriptor = book.epub
+        if not self.store:is_null(descriptor) then
+            need(type(descriptor) == "table", "invalid v2 published EPUB descriptor")
+            local installed, install_err = self.store:install_book_epub(
+                book.book_id,
+                descriptor,
+                function(sink, offset)
+                    return self:download_book_epub(book.book_id, descriptor, sink, offset)
+                end
+            )
+            if not installed then return nil, { code = "epub_failed", message = install_err, retryable = true } end
+            epub_count = epub_count + 1
+        end
+    end
+    for bundle_index, descriptor in ipairs(library.bundles) do
+        local installed, install_err = self.store:install_bundle(descriptor, function(sink, offset)
+            return self:download_bundle(descriptor, sink, offset)
+        end)
+        if not installed then return nil, { code = "bundle_failed", message = install_err, retryable = true } end
+    end
+    local library_applied, changed = self.store:apply_v2_library(library)
+    if not library_applied then
+        return nil, { code = "snapshot_failed", message = changed, retryable = true }
+    end
+    local library_confirmed, library_confirm_err = self:ack_v2_pending("library")
+    if not library_confirmed then return nil, library_confirm_err end
+
+    local progress_meta, progress_meta_err = self.store:v2_sync_meta("progress")
+    if not progress_meta then return nil, { code = "local_state_invalid", message = progress_meta_err, retryable = false } end
+    local progress_cursor = progress_meta.cursor
+    local progress_path = "/api/v2/sync/progress"
+        .. (type(progress_cursor) == "string" and progress_cursor ~= "" and ("?cursor=" .. encode_query(progress_cursor)) or "")
+    local progress, progress_err = self:_request("GET", progress_path)
+    if progress_cursor and not progress and progress_err.status == 410 and progress_err.code == "cursor_expired" then
+        progress, progress_err = self:_request("GET", "/api/v2/sync/progress")
+    end
+    if not progress then return nil, progress_err end
+    need(type(progress.positions) == "table" and type(progress.shelf_groups) == "table", "invalid v2 progress response")
+    local progress_applied, progress_changed = self.store:apply_v2_progress(progress)
+    if not progress_applied then
+        return nil, { code = "progress_snapshot_failed", message = progress_changed, retryable = true }
+    end
+    if not self.store:is_null(progress.batch_id) then
+        local groups_progress_saved, groups_progress_err = self.store:save_shelf_reading_groups(progress.shelf_groups)
+        if not groups_progress_saved then
+            return nil, { code = "local_write_failed", message = groups_progress_err, retryable = true }
+        end
+    end
+    local progress_confirmed, progress_confirm_err = self:ack_v2_pending("progress")
+    if not progress_confirmed then return nil, progress_confirm_err end
+    return {
+        synced = true,
+        changed = changed or progress_changed,
+        bundles = #library.bundles,
+        epubs = epub_count,
+    }
+end
+
 function Client:sync()
     return checked(function()
         assert(self.store, "sync storage is required")
@@ -277,6 +380,20 @@ function Client:sync()
         -- Replace it with a verified full snapshot before advancing the cursor.
         local needs_reset = not acked and ack_err.status == 409 and ack_err.code == "sync_ack_mismatch"
         if not acked and not needs_reset then return nil, ack_err end
+        local capabilities, capabilities_err = self:_request("GET", "/api/v2/capabilities", nil, true)
+        if capabilities then
+            if capabilities.protocol_version == 2 and type(capabilities.sync_streams) == "table" then
+                if needs_reset then
+                    local reset, reset_err = self.store:reset_legacy_sync_ack()
+                    if not reset then return nil, { code = "local_write_failed", message = reset_err, retryable = true } end
+                end
+                return self:sync_v2()
+            end
+            return nil, { code = "invalid_capabilities", message = "server returned invalid sync capabilities", retryable = false }
+        end
+        if not capabilities_err or (capabilities_err.status ~= 404 and capabilities_err.status ~= 405) then
+            return nil, capabilities_err
+        end
         local cursor
         if not needs_reset then
             local sync_meta, state_err = self.store:sync_meta()

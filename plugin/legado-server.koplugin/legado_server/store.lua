@@ -112,6 +112,10 @@ function Store:_save(name, value)
         -- make an otherwise durable protocol-state write fail.
         pcall(self._write_shelf_index, self, value)
     end
+    if name == "progress" then
+        pcall(self.fs.remove, self.fs, self.root .. "/shelf-index.json")
+        self._shelf_index_cache = nil
+    end
     return true
 end
 
@@ -148,6 +152,7 @@ function Store:forget_server_pairing()
         state.last_sync_error = nil
         state.conflict_count = 0
         state.conflicts = self:array()
+        state.v2_library = { cursor = nil, pending_ack = nil, last_sync_id = nil }
         need(self:_save("state", state))
         need(self:save_shelf_reading_groups(nil))
 
@@ -159,6 +164,9 @@ function Store:forget_server_pairing()
             progress.receipts = {}
             progress.receipt_summary = { successful_count = 0, latest_by_book = {} }
             progress.versions = {}
+            progress.remote_positions = {}
+            progress.shelf_groups = {}
+            progress.v2_sync = { cursor = nil, pending_ack = nil, last_sync_id = nil }
             need(self:_save("progress", progress))
         end)
         return true
@@ -177,6 +185,21 @@ function Store:state()
     return checked(function()
         local state = self:_load("state", { protocol_version = 1, books = {} })
         need(state.protocol_version == 1 and type(state.books) == "table", "unsupported local shelf version")
+        if state.progress_stream_version ~= 2 then
+            local progress, progress_err = self:_read_progress()
+            need(progress, progress_err)
+            for book_id, book in pairs(state.books) do
+                if type(book) == "table" and type(book.progress) == "table" then
+                    if progress.remote_positions[book_id] == nil then
+                        progress.remote_positions[book_id] = copy(book.progress)
+                    end
+                    book.progress = nil
+                end
+            end
+            state.progress_stream_version = 2
+            need(self:_save("progress", progress))
+            need(self:_save("state", state))
+        end
         return state
     end)
 end
@@ -195,12 +218,17 @@ function Store:books()
     return books
 end
 
-local function summarize_book(book_id, book, store)
+local function summarize_book(book_id, book, store, remote_positions)
     if type(book) ~= "table" or book.book_id ~= book_id
             or type(book.title) ~= "string" or type(book.chapters) ~= "table" then
         return nil
     end
-    local remote = type(book.progress) == "table" and book.progress or nil
+    local remote = type(remote_positions) == "table" and remote_positions[book_id]
+        or type(book.progress) == "table" and book.progress or nil
+    if type(remote) == "table" and type(remote.binding_version) == "string"
+            and remote.binding_version ~= book.binding_version then
+        remote = nil
+    end
     local remote_chapter_index, remote_chapter_progress, remote_progress_version
     if remote then
         remote_chapter_index = remote.chapter_index
@@ -231,8 +259,9 @@ end
 
 function Store:_summarize_state(state)
     local books = {}
+    local progress = self:progress_snapshot() or {}
     for book_id, book in pairs(state.books) do
-        local summary = summarize_book(book_id, book, self)
+        local summary = summarize_book(book_id, book, self, progress.remote_positions)
         if summary then books[#books + 1] = summary end
     end
     table.sort(books, function(left, right)
@@ -278,6 +307,7 @@ function Store:_sync_meta_from_state(state, metadata)
         last_sync_error = state.last_sync_error,
         conflict_count = state.conflict_count or 0,
         conflicts = copy(state.conflicts or self:array()),
+        v2_library = copy(state.v2_library or { cursor = nil, pending_ack = nil, last_sync_id = nil }),
     }
 end
 
@@ -300,6 +330,7 @@ function Store:_apply_sync_meta(state, meta)
     state.last_sync_error = meta.last_sync_error
     state.conflict_count = meta.conflict_count or 0
     state.conflicts = copy(meta.conflicts or self:array())
+    state.v2_library = copy(meta.v2_library or state.v2_library or { cursor = nil, pending_ack = nil, last_sync_id = nil })
     return state
 end
 
@@ -344,14 +375,29 @@ function Store:sync_meta()
     return self:_sync_meta()
 end
 
+function Store:reset_legacy_sync_ack()
+    return checked(function()
+        local state, err = self:state()
+        need(state, err)
+        state.cursor = "0"
+        state.pending_ack = nil
+        state.last_sync_id = nil
+        need(self:_save("state", state))
+        return true
+    end)
+end
+
 function Store:_write_shelf_index(state, metadata)
     local snapshot = self:_summarize_state(state)
     metadata = metadata or self:_state_metadata()
     need(metadata, "cannot inspect published shelf state")
+    local progress_metadata = self.fs:stat(self.root .. "/progress.json") or {}
     local value = {
         protocol_version = 1,
         source_size = metadata.size,
         source_modification = metadata.modification,
+        progress_size = progress_metadata.size,
+        progress_modification = progress_metadata.modification,
         books = snapshot.books,
         conflict_count = snapshot.conflict_count,
         last_sync_at = snapshot.last_sync_at,
@@ -361,6 +407,8 @@ function Store:_write_shelf_index(state, metadata)
     self._shelf_index_cache = {
         source_size = metadata.size,
         source_modification = metadata.modification,
+        progress_size = progress_metadata.size,
+        progress_modification = progress_metadata.modification,
         books = snapshot.books,
         conflict_count = snapshot.conflict_count,
         last_sync_at = snapshot.last_sync_at,
@@ -372,17 +420,24 @@ end
 function Store:_shelf_snapshot(active_book_id)
     local metadata = self:_state_metadata()
     if not metadata then return { books = {}, conflict_count = 0 } end
+    local progress_metadata = self.fs:stat(self.root .. "/progress.json") or {}
     local cache = self._shelf_index_cache
     if not cache or cache.source_size ~= metadata.size
-            or cache.source_modification ~= metadata.modification then
+            or cache.source_modification ~= metadata.modification
+            or cache.progress_size ~= progress_metadata.size
+            or cache.progress_modification ~= progress_metadata.modification then
         local loaded, index = pcall(self._load, self, "shelf-index")
         if loaded and type(index) == "table" and index.protocol_version == 1
                 and index.source_size == metadata.size
                 and index.source_modification == metadata.modification
+                and index.progress_size == progress_metadata.size
+                and index.progress_modification == progress_metadata.modification
                 and type(index.books) == "table" then
             cache = {
                 source_size = metadata.size,
                 source_modification = metadata.modification,
+                progress_size = progress_metadata.size,
+                progress_modification = progress_metadata.modification,
                 books = index.books,
                 conflict_count = index.conflict_count or 0,
                 last_sync_at = index.last_sync_at,
@@ -477,6 +532,8 @@ function Store:dashboard(active_book_id)
                 pending = pending,
                 positions = progress.positions,
                 versions = progress.versions,
+                remote_positions = progress.remote_positions,
+                shelf_groups = progress.shelf_groups,
             },
             pending_progress = #progress.pending,
             conflict_count = sync.conflict_count or 0,
@@ -778,7 +835,8 @@ end
 function Store:_validate_book(book)
     need(type(book) == "table" and identifier(book.book_id) and type(book.title) == "string"
         and identifier(book.binding_version) and identifier(book.toc_version) and type(book.chapters) == "table", "invalid published book")
-    local epub = self:is_null(book.epub) and nil or book.epub
+    local epub
+    if not self:is_null(book.epub) then epub = book.epub end
     if epub ~= nil then
         need(type(epub) == "table" and checksum(epub.sha256)
             and integer(epub.size_bytes) and epub.size_bytes > 0
@@ -837,7 +895,12 @@ function Store:apply_sync(response)
             -- A reset is authoritative and must not keep the previous
             -- 15+ MB shelf graph alive in memory while the new snapshot is
             -- already decoded. That peak exceeds available RAM on Kindle.
-            next_state = { protocol_version = 1, books = {} }
+            next_state = {
+                protocol_version = 1,
+                progress_stream_version = 2,
+                v2_library = copy(meta.v2_library),
+                books = {},
+            }
         else
             local state, state_err = self:state()
             need(state, state_err)
@@ -849,6 +912,9 @@ function Store:apply_sync(response)
             need(response.from_cursor == meta.cursor, "sync cursor does not match local confirmed version")
             next_state = state
         end
+        local progress, progress_err = self:_read_progress()
+        need(progress, progress_err)
+        if response.reset then progress.remote_positions = {} end
         local changed = {}
         for book_index, book in ipairs(response.books) do
             self:_validate_book(book)
@@ -862,13 +928,21 @@ function Store:apply_sync(response)
                     end
                 end
             end
-            next_state.books[book.book_id] = book
+            if self:is_null(book.progress) then
+                progress.remote_positions[book.book_id] = nil
+            else
+                progress.remote_positions[book.book_id] = copy(book.progress)
+            end
+            local shelf_book = copy(book)
+            shelf_book.progress = nil
+            next_state.books[book.book_id] = shelf_book
         end
         for tombstone_index, tombstone in ipairs(response.deleted_books) do
             need(type(tombstone) == "table" and identifier(tombstone.book_id)
                 and not changed[tombstone.book_id], "invalid or conflicting deleted book")
             changed[tombstone.book_id] = true
             next_state.books[tombstone.book_id] = nil
+            progress.remote_positions[tombstone.book_id] = nil
         end
         local applied_ids, bundle_ids = self:array(), {}
         for bundle_index, bundle in ipairs(response.bundles) do
@@ -879,10 +953,199 @@ function Store:apply_sync(response)
         self:_apply_sync_meta(next_state, meta)
         next_state.publication_id = response.publication_id
         next_state.pending_ack = { sync_id = response.sync_id, next_cursor = response.next_cursor, applied_bundle_ids = applied_ids }
+        need(self:_save("progress", progress))
         self:_save("state", next_state)
         -- The old cursor deliberately remains until the server has accepted
         -- this exact ack. A crash between activation and ack is recoverable.
         return true, true
+    end)
+end
+
+function Store:v2_sync_meta(stream)
+    return checked(function()
+        if stream == "library" then
+            local meta, err = self:_sync_meta()
+            need(meta, err)
+            return copy(meta.v2_library or { cursor = nil, pending_ack = nil, last_sync_id = nil })
+        end
+        need(stream == "progress", "invalid synchronization stream")
+        local progress = self:_read_progress()
+        progress.v2_sync = type(progress.v2_sync) == "table"
+            and progress.v2_sync or { cursor = nil, pending_ack = nil, last_sync_id = nil }
+        return copy(progress.v2_sync)
+    end)
+end
+
+function Store:apply_v2_library(response)
+    return checked(function()
+        need(type(response) == "table" and response.protocol_version == 2
+            and type(response.books) == "table" and type(response.deleted_books) == "table"
+            and type(response.bundles) == "table" and type(response.reset) == "boolean",
+            "invalid v2 library response")
+        if self:is_null(response.batch_id) then
+            local meta, meta_err = self:_sync_meta()
+            need(meta, meta_err)
+            local stream = meta.v2_library or { cursor = nil, pending_ack = nil, last_sync_id = nil }
+            need(not response.reset and #response.books == 0 and #response.deleted_books == 0
+                and #response.bundles == 0 and response.from_cursor == stream.cursor
+                and response.next_cursor == stream.cursor,
+                "invalid unchanged v2 library response")
+            return true, false
+        end
+        local state, state_err = self:state()
+        need(state, state_err)
+        state.v2_library = type(state.v2_library) == "table"
+            and state.v2_library or { cursor = nil, pending_ack = nil, last_sync_id = nil }
+        local stream = state.v2_library
+        need(identifier(response.batch_id) and identifier(response.next_cursor), "invalid v2 library batch identity")
+        if stream.pending_ack then
+            need(stream.pending_ack.batch_id == response.batch_id
+                and stream.pending_ack.next_cursor == response.next_cursor,
+                "previous v2 library acknowledgement is pending")
+            return true, false
+        end
+        if stream.last_sync_id == response.batch_id and stream.cursor == response.next_cursor then return true, false end
+        if not response.reset then need(response.from_cursor == stream.cursor, "v2 library cursor mismatch") end
+        local next_state = response.reset and {
+            protocol_version = 1,
+            progress_stream_version = 2,
+            v2_library = stream,
+            publication_id = state.publication_id,
+            books = {},
+        } or state
+        local changed, bundle_ids = {}, {}
+        for book_index, wire_book in ipairs(response.books) do
+            need(type(wire_book) == "table" and identifier(wire_book.book_id)
+                and not changed[wire_book.book_id], "invalid v2 library book")
+            changed[wire_book.book_id] = true
+            local book = {
+                book_id = wire_book.book_id,
+                title = wire_book.title,
+                author = wire_book.author,
+                binding_version = wire_book.binding_version,
+                toc_version = wire_book.toc_version,
+                chapters = wire_book.chapters,
+                epub = wire_book.epub,
+            }
+            self:_validate_book(book)
+            if self:is_null(book.epub) then
+                for chapter_index, chapter in ipairs(book.chapters) do
+                    if chapter.status == "ready" then
+                        local ready, content_err = self:chapter_path(chapter, true)
+                        need(ready, content_err)
+                    end
+                end
+            end
+            next_state.books[book.book_id] = book
+        end
+        for tombstone_index, tombstone in ipairs(response.deleted_books) do
+            need(type(tombstone) == "table" and identifier(tombstone.book_id)
+                and not changed[tombstone.book_id], "invalid v2 library tombstone")
+            changed[tombstone.book_id] = true
+            next_state.books[tombstone.book_id] = nil
+        end
+        local applied_ids = self:array()
+        for bundle_index, bundle in ipairs(response.bundles) do
+            need(type(bundle) == "table" and identifier(bundle.bundle_id) and not bundle_ids[bundle.bundle_id],
+                "invalid v2 bundle list")
+            bundle_ids[bundle.bundle_id] = true
+            applied_ids[#applied_ids + 1] = bundle.bundle_id
+        end
+        next_state.progress_stream_version = 2
+        next_state.publication_id = response.publication_id
+        next_state.v2_library = {
+            cursor = stream.cursor,
+            pending_ack = { batch_id = response.batch_id, next_cursor = response.next_cursor, applied_bundle_ids = applied_ids },
+            last_sync_id = stream.last_sync_id,
+        }
+        need(self:_save("state", next_state))
+        return true, true
+    end)
+end
+
+function Store:apply_v2_progress(response)
+    return checked(function()
+        need(type(response) == "table" and response.protocol_version == 2
+            and type(response.positions) == "table" and type(response.shelf_groups) == "table"
+            and type(response.reset) == "boolean", "invalid v2 progress response")
+        return self:_progress_transaction(function()
+            local progress = self:_progress()
+            local stream = progress.v2_sync
+            if self:is_null(response.batch_id) then
+                need(not response.reset and #response.positions == 0
+                    and response.from_cursor == stream.cursor and response.next_cursor == stream.cursor,
+                    "invalid unchanged v2 progress response")
+                return true, false
+            end
+            need(identifier(response.batch_id) and identifier(response.next_cursor), "invalid v2 progress batch identity")
+            if stream.pending_ack then
+                need(stream.pending_ack.batch_id == response.batch_id
+                    and stream.pending_ack.next_cursor == response.next_cursor,
+                    "previous v2 progress acknowledgement is pending")
+                progress.shelf_groups = copy(response.shelf_groups)
+                need(self:_save("progress", progress))
+                return true, false
+            end
+            if stream.last_sync_id == response.batch_id and stream.cursor == response.next_cursor then return true, false end
+            if not response.reset then need(response.from_cursor == stream.cursor, "v2 progress cursor mismatch") end
+            local positions = {}
+            for position_index, item in ipairs(response.positions) do
+                need(type(item) == "table" and identifier(item.book_id) and type(item.position) == "table"
+                    and identifier(item.binding_version)
+                    and identifier(item.position.chapter_id) and integer(item.position.chapter_index)
+                    and type(item.position.chapter_progress) == "number"
+                    and item.position.chapter_progress >= 0 and item.position.chapter_progress <= 1
+                    and not positions[item.book_id], "invalid v2 progress position")
+                positions[item.book_id] = copy(item.position)
+                positions[item.book_id].binding_version = item.binding_version
+            end
+            progress.remote_positions = positions
+            progress.shelf_groups = copy(response.shelf_groups)
+            progress.v2_sync = {
+                cursor = stream.cursor,
+                pending_ack = { batch_id = response.batch_id, next_cursor = response.next_cursor },
+                last_sync_id = stream.last_sync_id,
+            }
+            need(self:_save("progress", progress))
+            return true, true
+        end)
+    end)
+end
+
+function Store:confirm_v2_ack(stream_name, response)
+    return checked(function()
+        need(type(response) == "table" and response.acked == true, "server did not acknowledge v2 synchronization")
+        if stream_name == "library" then
+            local state, state_err = self:state()
+            need(state, state_err)
+            local stream = state.v2_library or { cursor = nil, pending_ack = nil }
+            if not stream.pending_ack then
+                need(stream.cursor == response.next_cursor, "unexpected v2 library acknowledgement")
+                return true
+            end
+            need(stream.pending_ack.next_cursor == response.next_cursor, "v2 library acknowledgement cursor mismatch")
+            stream.cursor = response.next_cursor
+            stream.last_sync_id = stream.pending_ack.batch_id
+            stream.pending_ack = nil
+            state.v2_library = stream
+            need(self:_save("state", state))
+            return true
+        end
+        need(stream_name == "progress", "invalid synchronization stream")
+        return self:_progress_transaction(function()
+            local progress = self:_progress()
+            local stream = progress.v2_sync
+            if not stream.pending_ack then
+                need(stream.cursor == response.next_cursor, "unexpected v2 progress acknowledgement")
+                return true
+            end
+            need(stream.pending_ack.next_cursor == response.next_cursor, "v2 progress acknowledgement cursor mismatch")
+            stream.cursor = response.next_cursor
+            stream.last_sync_id = stream.pending_ack.batch_id
+            stream.pending_ack = nil
+            need(self:_save("progress", progress))
+            return true
+        end)
     end)
 end
 
@@ -911,7 +1174,7 @@ function Store:confirm_ack(response)
 end
 
 function Store:_progress()
-    local value = self:_load("progress", { device_seq = "0", pending = self:array(), receipts = {}, receipt_summary = { successful_count = 0, latest_by_book = {} }, positions = {}, versions = {} })
+    local value = self:_load("progress", { device_seq = "0", pending = self:array(), receipts = {}, receipt_summary = { successful_count = 0, latest_by_book = {} }, positions = {}, versions = {}, remote_positions = {}, shelf_groups = {} })
     need(type(value.device_seq) == "string" and value.device_seq:match("^%d+$")
         and type(value.pending) == "table" and type(value.receipts) == "table"
         and type(value.positions) == "table" and type(value.versions) == "table", "invalid persisted progress queue")
@@ -923,6 +1186,9 @@ function Store:_progress()
         and value.receipt_summary.successful_count or 0
     value.receipt_summary.latest_by_book = type(value.receipt_summary.latest_by_book) == "table"
         and value.receipt_summary.latest_by_book or {}
+    value.remote_positions = type(value.remote_positions) == "table" and value.remote_positions or {}
+    value.shelf_groups = type(value.shelf_groups) == "table" and value.shelf_groups or {}
+    value.v2_sync = type(value.v2_sync) == "table" and value.v2_sync or { cursor = nil, pending_ack = nil, last_sync_id = nil }
     local compacted = self:_compact_progress_receipts(value)
     return value, compacted or not summary_was_valid
 end
@@ -1008,6 +1274,8 @@ function Store:progress_snapshot()
             pending = pending,
             positions = data.positions,
             versions = data.versions,
+            remote_positions = data.remote_positions,
+            shelf_groups = data.shelf_groups,
         }
     end)
 end
