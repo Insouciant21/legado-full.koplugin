@@ -27,6 +27,18 @@ import javax.crypto.spec.PBEKeySpec
 import kotlin.concurrent.withLock
 
 
+internal fun Database.tocRevision(sourceId: String, tocUrl: String): Long? = connect { db ->
+    db.prepareStatement("""
+        select coalesce(revision, 0) from book_toc_cache
+        left join book_toc_revision using (source_id, toc_url)
+        where source_id=? and toc_url=?
+    """.trimIndent()).use { stmt ->
+        stmt.setString(1, sourceId)
+        stmt.setString(2, tocUrl)
+        stmt.executeQuery().use { rows -> if (rows.next()) rows.getLong(1) else null }
+    }
+}
+
 fun Database.getTocCache(sourceId: String, tocUrl: String): List<Chapter>? = connect { db ->
     db.prepareStatement("select chapters_json from book_toc_cache where source_id = ? and toc_url = ?").use { stmt ->
         stmt.setString(1, sourceId)

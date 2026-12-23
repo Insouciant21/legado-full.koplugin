@@ -220,8 +220,6 @@ class BookCacheService(
             }
             database.persistBookVariables(bookContext)
             if (chapters.isEmpty()) throw RuleExecutionException("目录规则未提取到章节")
-            // 缓存任务使用目录解析完成时的快照，避免逐章重复读取、反序列化和扫描整份目录。
-            val contentTocIndex = ContentTocIndex.from(chapters)
 
             // Slice chapters by range if specified
             val targetChapters = if (book.startIndex != null || book.endIndex != null || book.count != null) {
@@ -283,6 +281,7 @@ class BookCacheService(
             }
             coroutineScope {
                 if (remaining.isNotEmpty()) {
+                    val contentTocIndex = ContentTocIndex()
                     // Android 的失败章节会重新加入等待集合；这里同样使用 FIFO 队列。
                     // 1 秒退避后追加到队尾，因此不会立即再次打同一错误，也不会占住全局抓取槽。
                     val queue = Channel<ChapterCacheAttempt>(Channel.UNLIMITED)
