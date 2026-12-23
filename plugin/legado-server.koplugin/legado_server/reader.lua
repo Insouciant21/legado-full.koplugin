@@ -32,8 +32,8 @@ local function matches_remote(version, local_progress, remote_progress)
 end
 local function remote_progress_for(book, snapshot)
     local remote = snapshot and snapshot.remote_positions and snapshot.remote_positions[book.book_id]
-    if type(remote) ~= "table" then return nil end
-    if type(remote.binding_version) == "string" and remote.binding_version ~= book.binding_version then return nil end
+    if type(remote) ~= "table" or type(remote.binding_version) ~= "string"
+            or remote.binding_version ~= book.binding_version then return nil end
     return remote
 end
 local function xpointer_fragment(value)

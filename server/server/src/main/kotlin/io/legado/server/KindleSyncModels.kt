@@ -88,6 +88,7 @@ import kotlinx.serialization.Serializable
     @SerialName("device_id") val deviceId: String? = null,
     @SerialName("device_name") val deviceName: String? = null,
     @SerialName("recorded_at") val recordedAt: String? = null,
+    @SerialName("binding_version") val bindingVersion: String? = null,
 )
 @Serializable data class KindleEpubDescriptor(
     @SerialName("sha256") val sha256: String,

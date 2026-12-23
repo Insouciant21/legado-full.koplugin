@@ -225,8 +225,8 @@ local function summarize_book(book_id, book, store, remote_positions)
     end
     local remote = type(remote_positions) == "table" and remote_positions[book_id]
         or type(book.progress) == "table" and book.progress or nil
-    if type(remote) == "table" and type(remote.binding_version) == "string"
-            and remote.binding_version ~= book.binding_version then
+    if type(remote) == "table" and (type(remote.binding_version) ~= "string"
+            or remote.binding_version ~= book.binding_version) then
         remote = nil
     end
     local remote_chapter_index, remote_chapter_progress, remote_progress_version

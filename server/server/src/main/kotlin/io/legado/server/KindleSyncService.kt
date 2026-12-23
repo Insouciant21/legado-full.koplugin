@@ -431,7 +431,10 @@ class KindleSyncService(
         for (bundleId in keys("bundle")) {
             val bundle = read<KindleStoredBundle>("bundle", bundleId)
             if (bundle?.syncId == batchId) {
-                val deleted = runCatching { Files.deleteIfExists(bundleDirectory.resolve("${bundle.descriptor.bundleId}.zip")) }
+                val bundlePath = bundleDirectory.resolve("${bundle.descriptor.bundleId}.zip")
+                val deleted = runCatching {
+                    !Files.exists(bundlePath) || Files.deleteIfExists(bundlePath)
+                }
                     .onFailure { log.warn("failed to delete retired Kindle sync bundle {}: {}", bundleId, it.message) }
                     .getOrDefault(false)
                 if (deleted) remove("bundle", bundleId) else filesDeleted = false
@@ -1212,8 +1215,7 @@ class KindleSyncService(
     ): Boolean {
         val canonical = db.read<KindleCanonicalProgress>("progress", book.bookId)
         val native = database.getProgress(db, sourceId, bookUrl) ?: return false
-        if (canonical != null && canonical.nativeUpdatedAt == native.updatedAt &&
-            canonical.bindingVersion == book.bindingVersion) return false
+        if (canonical != null && canonical.nativeUpdatedAt == native.updatedAt) return false
         val chapter = book.chapters.getOrNull(native.chapterIndex) ?: return false
         val position = KindleProgressPosition(
             id("progress_"), chapter.chapterId, chapter.chapterIndex, native.scrollPosition,
@@ -1257,7 +1259,7 @@ class KindleSyncService(
             adoptNativeProgress(db, stored.sourceId, stored.bookUrl, stored.book)
             val progress = db.read<KindleCanonicalProgress>("progress", stored.book.bookId)
                 ?.takeIf { it.bindingVersion == stored.book.bindingVersion }
-                ?.position
+                ?.position?.copy(bindingVersion = stored.book.bindingVersion)
             stored.book.copy(progress = progress)
         }.sortedBy { it.bookId }
         return KindleLibrarySnapshot(db.read<KindlePublication>("meta", "publication")?.publicationId, books)
