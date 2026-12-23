@@ -930,6 +930,7 @@ function Store:_compact_progress_receipts(data)
         local result = type(receipt) == "table" and receipt.result or nil
         local event = type(receipt) == "table" and receipt.event or nil
         if type(result) == "table" and (result.status == "applied" or result.status == "duplicate")
+                and identifier(result.progress_version)
                 and self:is_null(result.conflict_id) and self:is_null(result.error_code)
                 and type(event) == "table" and identifier(event.book_id) then
             summary.successful_count = summary.successful_count + 1
