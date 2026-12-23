@@ -32,9 +32,29 @@ local function matches_remote(version, local_progress, remote_progress)
 end
 local function remote_progress_for(book, snapshot)
     local remote = snapshot and snapshot.remote_positions and snapshot.remote_positions[book.book_id]
-    if type(remote) ~= "table" or type(remote.binding_version) ~= "string"
-            or remote.binding_version ~= book.binding_version then return nil end
-    return remote
+    if type(remote) ~= "table" then return nil end
+    if type(remote.binding_version) == "string" then
+        return remote.binding_version == book.binding_version and remote or nil
+    end
+    local version = snapshot and snapshot.versions and snapshot.versions[book.book_id]
+    if type(version) ~= "table" or version.binding_version ~= book.binding_version
+            or version.progress_version ~= remote.progress_version then return nil end
+    local verified = copy(remote)
+    verified.binding_version = book.binding_version
+    return verified
+end
+local function local_progress_for(book, snapshot)
+    local local_progress = snapshot and snapshot.positions and snapshot.positions[book.book_id]
+    if type(local_progress) ~= "table" then return nil end
+    if type(local_progress.binding_version) == "string" then
+        return local_progress.binding_version == book.binding_version and local_progress or nil
+    end
+    local version = snapshot and snapshot.versions and snapshot.versions[book.book_id]
+    if type(version) ~= "table" or version.binding_version ~= book.binding_version
+            or version.device_seq ~= local_progress.device_seq then return nil end
+    local verified = copy(local_progress)
+    verified.binding_version = book.binding_version
+    return verified
 end
 local function xpointer_fragment(value)
     return type(value) == "string" and tonumber(value:match("/DocFragment%[(%d+)%]")) or nil
@@ -266,10 +286,7 @@ function Reader:reading_progress(book, session, progress_snapshot)
         end
     end
     if not position then
-        local local_progress = progress_snapshot and progress_snapshot.positions[book.book_id]
-        if type(local_progress) == "table" and local_progress.binding_version ~= book.binding_version then
-            local_progress = nil
-        end
+        local local_progress = local_progress_for(book, progress_snapshot)
         local remote_progress = remote_progress_for(book, progress_snapshot)
         local local_position = local_progress
             and progress_position(local_progress) or nil
@@ -334,10 +351,7 @@ function Reader:_open_epub(book, chapter, options, progress)
     if not options.from_start then
         if captured then progress = self.store:progress_snapshot() end
         local pending = progress and progress.pending[book.book_id]
-        local local_progress = progress and progress.positions[book.book_id]
-        if type(local_progress) == "table" and local_progress.binding_version ~= book.binding_version then
-            local_progress = nil
-        end
+        local local_progress = local_progress_for(book, progress)
         local version = progress and progress.versions[book.book_id]
         remote_progress = remote_progress_for(book, progress)
         if pending and pending.binding_version == book.binding_version and pending.chapter_id == chapter.chapter_id then
@@ -428,10 +442,7 @@ function Reader:_open_book(book, lua_position, options)
     else
         if captured then progress = self.store:progress_snapshot() end
         local pending = progress and progress.pending[book_id]
-        local local_progress = progress and progress.positions[book_id]
-        if type(local_progress) == "table" and local_progress.binding_version ~= book.binding_version then
-            local_progress = nil
-        end
+        local local_progress = local_progress_for(book, progress)
         local version = progress and progress.versions[book_id]
         remote_progress = remote_progress_for(book, progress)
         if pending and pending.binding_version == book.binding_version and pending.chapter_id == chapter.chapter_id then
