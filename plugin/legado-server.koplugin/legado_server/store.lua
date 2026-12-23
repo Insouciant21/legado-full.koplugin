@@ -247,6 +247,7 @@ local function summarize_book(book_id, book, store, remote_positions)
         book_id = book_id,
         title = book.title,
         author = not store:is_null(book.author) and book.author or nil,
+        binding_version = book.binding_version,
         chapter_count = #book.chapters,
         progress = remote and {
             chapter_id = remote.chapter_id,
