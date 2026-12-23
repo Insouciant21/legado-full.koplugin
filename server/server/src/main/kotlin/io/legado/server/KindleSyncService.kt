@@ -342,35 +342,34 @@ class KindleSyncService(
      */
     private fun migrateBatchStorage(db: Connection) {
         if (db.read<String>("meta", BATCH_STORAGE_VERSION_KEY) == BATCH_STORAGE_VERSION) return
+        val activeDevices = db.all<KindleStoredDevice>("device").filter { it.revokedAt == null }
+        val activeDeviceIds = activeDevices
+            .mapTo(hashSetOf()) { it.deviceId }
+        val retainedBatchIds = activeDevices.mapNotNullTo(hashSetOf()) { it.pendingSyncId }
+        val latestAckedBatchByDevice = hashMapOf<String, String>()
         db.createStatement().use { statement ->
-            statement.executeUpdate("""
-                delete from kindle_sync_entry
+            statement.executeQuery("""
+                select entry_key,
+                       json_extract(payload, '$.deviceId'),
+                       json_extract(payload, '$.acked')
+                from kindle_sync_entry
                 where kind='batch'
-                  and entry_key not in (
-                    select entry_key from (
-                      select batch.entry_key,
-                             row_number() over (
-                               partition by json_extract(batch.payload, '$.deviceId')
-                               order by batch.rowid desc
-                             ) as batch_rank
-                      from kindle_sync_entry batch
-                      join kindle_sync_entry device
-                        on device.kind='device'
-                       and device.entry_key=json_extract(batch.payload, '$.deviceId')
-                      where batch.kind='batch'
-                        and json_extract(batch.payload, '$.acked')=1
-                        and json_extract(device.payload, '$.revokedAt') is null
-                    )
-                    where batch_rank=1
-                  )
-                  and not exists (
-                    select 1
-                    from kindle_sync_entry device
-                    where device.kind='device'
-                      and json_extract(device.payload, '$.revokedAt') is null
-                      and json_extract(device.payload, '$.pendingSyncId')=kindle_sync_entry.entry_key
-                  )
-            """.trimIndent())
+                order by rowid
+            """.trimIndent()).use { rows ->
+                while (rows.next()) {
+                    val batchId = rows.getString(1)
+                    val deviceId = rows.getString(2)
+                    if (deviceId in activeDeviceIds && rows.getInt(3) == 1) {
+                        latestAckedBatchByDevice[deviceId] = batchId
+                    }
+                }
+            }
+        }
+        retainedBatchIds.addAll(latestAckedBatchByDevice.values)
+        db.keys("batch").filterNot(retainedBatchIds::contains).forEach { batchId ->
+            db.removeBatch(batchId, null)
+        }
+        db.createStatement().use { statement ->
             statement.executeUpdate("delete from kindle_sync_entry where kind='batch-cursor'")
             statement.executeUpdate("""
                 insert or replace into kindle_sync_entry(kind,entry_key,payload)
@@ -407,8 +406,7 @@ class KindleSyncService(
         var removed = 0
         for (batchId in db.keys("batch")) {
             if (batchId !in retainedBatches) {
-                db.remove("batch", batchId)
-                removed += 1
+                if (db.removeBatch(batchId, null)) removed += 1
             }
         }
         for (cursor in db.keys("batch-cursor")) {
@@ -419,18 +417,22 @@ class KindleSyncService(
         }
     }
 
-    private fun Connection.removeBatch(batchId: String?, cursor: String?) {
-        batchId ?: return
+    private fun Connection.removeBatch(batchId: String?, cursor: String?): Boolean {
+        batchId ?: return false
+        if (!retireBundlesForSync(batchId)) return false
         remove("batch", batchId)
         cursor?.let { remove("batch-cursor", it) }
+        keys("batch-cursor")
+            .filter { cursorId -> read<String>("batch-cursor", cursorId) == batchId }
+            .forEach { cursorId -> remove("batch-cursor", cursorId) }
+        return true
     }
 
-    private fun Connection.retireV2LibraryBatch(batchId: String?) {
-        if (batchId == null) return
+    private fun Connection.retireBundlesForSync(syncId: String): Boolean {
         var filesDeleted = true
         for (bundleId in keys("bundle")) {
             val bundle = read<KindleStoredBundle>("bundle", bundleId)
-            if (bundle?.syncId == batchId) {
+            if (bundle?.syncId == syncId) {
                 val bundlePath = bundleDirectory.resolve("${bundle.descriptor.bundleId}.zip")
                 val deleted = runCatching {
                     !Files.exists(bundlePath) || Files.deleteIfExists(bundlePath)
@@ -440,7 +442,12 @@ class KindleSyncService(
                 if (deleted) remove("bundle", bundleId) else filesDeleted = false
             }
         }
-        if (filesDeleted) remove(V2_LIBRARY_BATCH_KIND, batchId)
+        return filesDeleted
+    }
+
+    private fun Connection.retireV2LibraryBatch(batchId: String?) {
+        if (batchId == null) return
+        if (retireBundlesForSync(batchId)) remove(V2_LIBRARY_BATCH_KIND, batchId)
     }
 
     private fun pruneRetiredV2LibraryBatches(db: Connection) {

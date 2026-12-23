@@ -413,7 +413,7 @@ function Store:_write_shelf_index(state, metadata)
     need(metadata, "cannot inspect published shelf state")
     local progress_metadata = self.fs:stat(self.root .. "/progress.json") or {}
     local value = {
-        protocol_version = 1,
+        protocol_version = 2,
         source_size = metadata.size,
         source_modification = metadata.modification,
         progress_size = progress_metadata.size,
@@ -447,7 +447,7 @@ function Store:_shelf_snapshot(active_book_id)
             or cache.progress_size ~= progress_metadata.size
             or cache.progress_modification ~= progress_metadata.modification then
         local loaded, index = pcall(self._load, self, "shelf-index")
-        if loaded and type(index) == "table" and index.protocol_version == 1
+        if loaded and type(index) == "table" and index.protocol_version == 2
                 and index.source_size == metadata.size
                 and index.source_modification == metadata.modification
                 and index.progress_size == progress_metadata.size
