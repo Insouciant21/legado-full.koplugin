@@ -513,6 +513,7 @@ class BrowserRuntime(
         overrideUrlRegex: String? = null,
         delayTimeMs: Long = 0L,
     ): BrowserFetchResult {
+        SearchCancellation.ensureActive()
         val session = BrowserSession(
             id = UUID.randomUUID().toString(),
             sourceId = sourceId.ifBlank { url },

@@ -278,6 +278,7 @@ internal fun RuleRunner.fetchResponse(
     formEncodeBody: Boolean = true,
     stateKind: SourceStateKind = inferStateKind(source),
 ): FetchedResponse {
+    SearchCancellation.ensureActive()
     val (cleanUrl, parsedOptions) = if (options != null) url to options else splitUrlOptions(url)
     val jsOptions = if (callTimeoutMillis != null) {
         (parsedOptions ?: UrlOptions()).copy(timeoutMillis = callTimeoutMillis)
@@ -395,6 +396,7 @@ internal fun RuleRunner.fetchResponse(
                     hostnamePolicy = hostnamePolicy,
                 )
             } catch (error: java.io.IOException) {
+                SearchCancellation.ensureActive()
                 val hasLoginCheckJs =
                     (source?.get("loginCheckJs") as? JsonPrimitive)?.contentOrNull?.trim()?.isNotEmpty() == true
                 if (hasLoginCheckJs) {
@@ -508,6 +510,7 @@ internal fun RuleRunner.fetchBytes(
     hostnamePolicy: SourceHostnamePolicy = SourceHostnamePolicy.ANDROID_OKHTTP,
     stateKind: SourceStateKind = inferStateKind(source),
 ): ByteArray {
+    SearchCancellation.ensureActive()
     val (cleanUrl, parsedOptions) = if (options != null) url to options else splitUrlOptions(url)
     val jsOptions = if (callTimeoutMillis != null) {
         (parsedOptions ?: UrlOptions()).copy(timeoutMillis = callTimeoutMillis)
@@ -629,15 +632,16 @@ internal fun RuleRunner.sendOnce(
     val sourceClient = baseClient.newBuilder()
         .callTimeout(callTimeout?.toMillis() ?: 0L, TimeUnit.MILLISECONDS)
         .build()
-    sourceClient.newCall(request).execute().use { response ->
-        val status = response.code
-        val allHeaders = response.headers.toMultimap()
-        val finalUrl = response.request.url.toUri()
-        if (status in 300..399 && !retainRedirectBody) {
-            return SourceHttpResponse(status, allHeaders, ByteArray(0), finalUrl)
+    val call = sourceClient.newCall(request)
+    return SearchCancellation.withCall(call) {
+        call.execute().use { response ->
+            val status = response.code
+            val allHeaders = response.headers.toMultimap()
+            val finalUrl = response.request.url.toUri()
+            val bytes = if (status in 300..399 && !retainRedirectBody) ByteArray(0)
+                else response.body.byteStream().use(::readLimited)
+            SourceHttpResponse(status, allHeaders, bytes, finalUrl)
         }
-        val bytes = response.body.byteStream().use(::readLimited)
-        return SourceHttpResponse(status, allHeaders, bytes, finalUrl)
     }
 }
 
@@ -810,6 +814,7 @@ internal fun RuleRunner.readLimited(input: InputStream): ByteArray {
 }
 
 internal fun RuleRunner.validateTarget(uri: URI) {
+    SearchCancellation.ensureActive()
     try {
         NetworkSecurity.resolveAndValidateSafeHttpTarget(uri, "书源")
     } catch (e: IllegalArgumentException) {
