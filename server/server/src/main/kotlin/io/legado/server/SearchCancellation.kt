@@ -48,6 +48,8 @@ internal class SearchCancellation private constructor(timeoutMillis: Long) {
             current.get()?.checkActive()
         }
 
+        fun isActive(): Boolean = current.get() != null
+
         fun awaitRateLimit(nanos: Long) {
             val search = current.get() ?: return TimeUnit.NANOSECONDS.sleep(nanos)
             search.cancelled.await(minOf(nanos, search.deadline - System.nanoTime()), TimeUnit.NANOSECONDS)

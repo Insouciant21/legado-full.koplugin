@@ -263,7 +263,7 @@ internal class JsSourceRunner(
             override fun observeInstructionCount(instructionCount: Int) {
                 SearchCancellation.ensureActive()
             }
-        }.also { it.setInstructionObserverThreshold(2_500) }
+        }.also { if (SearchCancellation.isActive()) it.setInstructionObserverThreshold(2_500) }
         ContextFactory().enterContext(context)
         try {
             context.optimizationLevel = -1; context.setClassShutter(ClassShutter { false })
