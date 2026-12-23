@@ -150,6 +150,7 @@ class KindleSyncService(
             ensureLibraryVersion(db)
             ensureV2LibraryVersion(db)
             pruneOrphanedBatches(db)
+            pruneRetiredV2LibraryBatches(db)
             val validIds = hashSetOf<String>()
             var quarantinePublication: KindlePublication? = null
             var quarantinedCount = 0
@@ -426,15 +427,28 @@ class KindleSyncService(
 
     private fun Connection.retireV2LibraryBatch(batchId: String?) {
         if (batchId == null) return
+        var filesDeleted = true
         for (bundleId in keys("bundle")) {
             val bundle = read<KindleStoredBundle>("bundle", bundleId)
             if (bundle?.syncId == batchId) {
-                remove("bundle", bundleId)
-                runCatching { Files.deleteIfExists(bundleDirectory.resolve("${bundle.descriptor.bundleId}.zip")) }
+                val deleted = runCatching { Files.deleteIfExists(bundleDirectory.resolve("${bundle.descriptor.bundleId}.zip")) }
                     .onFailure { log.warn("failed to delete retired Kindle sync bundle {}: {}", bundleId, it.message) }
+                    .getOrDefault(false)
+                if (deleted) remove("bundle", bundleId) else filesDeleted = false
             }
         }
-        remove(V2_LIBRARY_BATCH_KIND, batchId)
+        if (filesDeleted) remove(V2_LIBRARY_BATCH_KIND, batchId)
+    }
+
+    private fun pruneRetiredV2LibraryBatches(db: Connection) {
+        val retained = hashSetOf<String>()
+        db.all<KindleStoredV2Stream>(V2_LIBRARY_STREAM_KIND).forEach { stream ->
+            stream.pendingBatchId?.let(retained::add)
+            stream.ackedBatchId?.let(retained::add)
+        }
+        db.keys(V2_LIBRARY_BATCH_KIND)
+            .filterNot(retained::contains)
+            .forEach { db.retireV2LibraryBatch(it) }
     }
 
     private fun removeDeviceSyncState(db: Connection, device: KindleStoredDevice) {
@@ -1241,7 +1255,9 @@ class KindleSyncService(
             // Published books are immutable complete snapshots. Cache refreshes commit
             // a replacement only after every chapter and its EPUB are ready.
             adoptNativeProgress(db, stored.sourceId, stored.bookUrl, stored.book)
-            val progress = db.read<KindleCanonicalProgress>("progress", stored.book.bookId)?.position
+            val progress = db.read<KindleCanonicalProgress>("progress", stored.book.bookId)
+                ?.takeIf { it.bindingVersion == stored.book.bindingVersion }
+                ?.position
             stored.book.copy(progress = progress)
         }.sortedBy { it.bookId }
         return KindleLibrarySnapshot(db.read<KindlePublication>("meta", "publication")?.publicationId, books)

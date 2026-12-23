@@ -259,7 +259,7 @@ function Reader:reading_progress(book, session, progress_snapshot)
     end
     if not position then
         local pending = progress_snapshot and progress_snapshot.pending[book.book_id]
-        if pending then
+        if pending and pending.binding_version == book.binding_version then
             position = progress_position(pending)
             ratio = pending.chapter_progress
         end
@@ -339,7 +339,7 @@ function Reader:_open_epub(book, chapter, options, progress)
         end
         local version = progress and progress.versions[book.book_id]
         remote_progress = remote_progress_for(book, progress)
-        if pending and pending.chapter_id == chapter.chapter_id then
+        if pending and pending.binding_version == book.binding_version and pending.chapter_id == chapter.chapter_id then
             restore.chapter_progress = pending.chapter_progress
             if type(local_progress) == "table" and local_progress.chapter_id == chapter.chapter_id then
                 restore.local_position = local_progress.local_position
@@ -433,7 +433,7 @@ function Reader:_open_book(book, lua_position, options)
         end
         local version = progress and progress.versions[book_id]
         remote_progress = remote_progress_for(book, progress)
-        if pending and pending.chapter_id == chapter.chapter_id then
+        if pending and pending.binding_version == book.binding_version and pending.chapter_id == chapter.chapter_id then
             restore = { chapter_progress = pending.chapter_progress }
         elseif local_progress and local_progress.chapter_id == chapter.chapter_id
                 and remote_progress and remote_progress.chapter_id == chapter.chapter_id
