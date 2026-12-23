@@ -91,7 +91,7 @@ function Store:_load(name, default)
     return decoded
 end
 
-function Store:_save(name, value)
+function Store:_save(name, value, skip_shelf_index)
     if name == "state" then
         value.state_revision = self:_new_state_revision()
     end
@@ -110,7 +110,7 @@ function Store:_save(name, value)
         need(self:_save("sync-meta", self:_sync_meta_from_state(value, metadata)))
         -- The shelf index is derived data. A failure to update it must never
         -- make an otherwise durable protocol-state write fail.
-        pcall(self._write_shelf_index, self, value)
+        if not skip_shelf_index then pcall(self._write_shelf_index, self, value) end
     end
     if name == "progress" then
         pcall(self.fs.remove, self.fs, self.root .. "/shelf-index.json")
@@ -186,19 +186,28 @@ function Store:state()
         local state = self:_load("state", { protocol_version = 1, books = {} })
         need(state.protocol_version == 1 and type(state.books) == "table", "unsupported local shelf version")
         if state.progress_stream_version ~= 2 then
-            local progress, progress_err = self:_read_progress()
-            need(progress, progress_err)
-            for book_id, book in pairs(state.books) do
-                if type(book) == "table" and type(book.progress) == "table" then
-                    if progress.remote_positions[book_id] == nil then
-                        progress.remote_positions[book_id] = copy(book.progress)
+            self:_progress_transaction(function()
+                state = self:_load("state", { protocol_version = 1, books = {} })
+                need(state.protocol_version == 1 and type(state.books) == "table", "unsupported local shelf version")
+                if state.progress_stream_version == 2 then return end
+                local progress = self:_progress()
+                for book_id, book in pairs(state.books) do
+                    if type(book) == "table" and type(book.progress) == "table" then
+                        if progress.remote_positions[book_id] == nil then
+                            progress.remote_positions[book_id] = copy(book.progress)
+                        end
+                        local remote = progress.remote_positions[book_id]
+                        if type(remote) == "table" and type(remote.binding_version) ~= "string"
+                                and identifier(book.binding_version) then
+                            remote.binding_version = book.binding_version
+                        end
+                        book.progress = nil
                     end
-                    book.progress = nil
                 end
-            end
-            state.progress_stream_version = 2
-            need(self:_save("progress", progress))
-            need(self:_save("state", state))
+                state.progress_stream_version = 2
+                need(self:_save("progress", progress))
+                need(self:_save("state", state, true))
+            end)
         end
         return state
     end)
@@ -398,7 +407,7 @@ function Store:reset_v2_stream(stream_name)
             return true
         end
         need(stream_name == "progress", "invalid synchronization stream")
-        return self:_progress_transaction(function()
+        self:_progress_transaction(function()
             local progress = self:_progress()
             progress.v2_sync = { cursor = nil, pending_ack = nil, last_sync_id = nil }
             need(self:_save("progress", progress))
@@ -932,48 +941,52 @@ function Store:apply_sync(response)
             need(response.from_cursor == meta.cursor, "sync cursor does not match local confirmed version")
             next_state = state
         end
-        local progress, progress_err = self:_read_progress()
-        need(progress, progress_err)
-        if response.reset then progress.remote_positions = {} end
-        local changed = {}
-        for book_index, book in ipairs(response.books) do
-            self:_validate_book(book)
-            need(not changed[book.book_id], "duplicate book in sync batch")
-            changed[book.book_id] = true
-            if self:is_null(book.epub) then
-                for chapter_index, chapter in ipairs(book.chapters) do
-                    if chapter.status == "ready" then
-                        local ready, content_err = self:chapter_path(chapter, true)
-                        need(ready, content_err)
+        self:_progress_transaction(function()
+            local progress = self:_progress()
+            if response.reset then progress.remote_positions = {} end
+            local changed = {}
+            for book_index, book in ipairs(response.books) do
+                self:_validate_book(book)
+                need(not changed[book.book_id], "duplicate book in sync batch")
+                changed[book.book_id] = true
+                if self:is_null(book.epub) then
+                    for chapter_index, chapter in ipairs(book.chapters) do
+                        if chapter.status == "ready" then
+                            local ready, content_err = self:chapter_path(chapter, true)
+                            need(ready, content_err)
+                        end
                     end
                 end
+                if self:is_null(book.progress) then
+                    progress.remote_positions[book.book_id] = nil
+                else
+                    local remote = copy(book.progress)
+                    if type(remote.binding_version) ~= "string" then
+                        remote.binding_version = book.binding_version
+                    end
+                    progress.remote_positions[book.book_id] = remote
+                end
+                local shelf_book = copy(book)
+                shelf_book.progress = nil
+                next_state.books[book.book_id] = shelf_book
             end
-            if self:is_null(book.progress) then
-                progress.remote_positions[book.book_id] = nil
-            else
-                progress.remote_positions[book.book_id] = copy(book.progress)
+            for tombstone_index, tombstone in ipairs(response.deleted_books) do
+                need(identifier(tombstone.book_id) and not changed[tombstone.book_id], "invalid or conflicting deleted book")
+                changed[tombstone.book_id] = true
+                next_state.books[tombstone.book_id] = nil
+                progress.remote_positions[tombstone.book_id] = nil
             end
-            local shelf_book = copy(book)
-            shelf_book.progress = nil
-            next_state.books[book.book_id] = shelf_book
-        end
-        for tombstone_index, tombstone in ipairs(response.deleted_books) do
-            need(type(tombstone) == "table" and identifier(tombstone.book_id)
-                and not changed[tombstone.book_id], "invalid or conflicting deleted book")
-            changed[tombstone.book_id] = true
-            next_state.books[tombstone.book_id] = nil
-            progress.remote_positions[tombstone.book_id] = nil
-        end
-        local applied_ids, bundle_ids = self:array(), {}
-        for bundle_index, bundle in ipairs(response.bundles) do
-            need(identifier(bundle.bundle_id) and not bundle_ids[bundle.bundle_id], "duplicate applied bundle")
-            bundle_ids[bundle.bundle_id] = true
-            applied_ids[#applied_ids + 1] = bundle.bundle_id
-        end
-        self:_apply_sync_meta(next_state, meta)
-        next_state.publication_id = response.publication_id
-        next_state.pending_ack = { sync_id = response.sync_id, next_cursor = response.next_cursor, applied_bundle_ids = applied_ids }
-        need(self:_save("progress", progress))
+            local applied_ids, bundle_ids = self:array(), {}
+            for bundle_index, bundle in ipairs(response.bundles) do
+                need(identifier(bundle.bundle_id) and not bundle_ids[bundle.bundle_id], "duplicate applied bundle")
+                bundle_ids[bundle.bundle_id] = true
+                applied_ids[#applied_ids + 1] = bundle.bundle_id
+            end
+            self:_apply_sync_meta(next_state, meta)
+            next_state.publication_id = response.publication_id
+            next_state.pending_ack = { sync_id = response.sync_id, next_cursor = response.next_cursor, applied_bundle_ids = applied_ids }
+            need(self:_save("progress", progress))
+        end)
         self:_save("state", next_state)
         -- The old cursor deliberately remains until the server has accepted
         -- this exact ack. A crash between activation and ack is recoverable.
