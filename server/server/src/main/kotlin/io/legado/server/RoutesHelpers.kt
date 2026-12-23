@@ -330,7 +330,7 @@ internal fun fetchBookDetails(
     bookContext: BookContext? = null,
 ): BookDetails? {
     if (sourceId == LocalBookParser.LOC_BOOK_SOURCE_ID) {
-        val shelf = database.listBookshelf().firstOrNull { it.sourceId == sourceId && it.bookUrl == bookUrl } ?: return null
+        val shelf = database.getBookshelf(sourceId, bookUrl) ?: return null
         return BookDetails(
             sourceId = LocalBookParser.LOC_BOOK_SOURCE_ID,
             name = shelf.name,
