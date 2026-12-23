@@ -288,6 +288,20 @@ class Database(private val path: String) : Closeable, AutoCloseable {
                   source_id text not null, toc_url text not null, chapters_json text not null, updated_at integer not null,
                   primary key (source_id, toc_url)
                 );
+                create table if not exists book_toc_revision (
+                  revision integer primary key autoincrement,
+                  source_id text not null, toc_url text not null, unique(source_id, toc_url)
+                );
+                create trigger if not exists toc_revision_insert after insert on book_toc_cache begin
+                  insert or replace into book_toc_revision(source_id, toc_url) values(new.source_id, new.toc_url);
+                end;
+                create trigger if not exists toc_revision_update after update on book_toc_cache begin
+                  delete from book_toc_revision where source_id=old.source_id and toc_url=old.toc_url;
+                  insert into book_toc_revision(source_id, toc_url) values(new.source_id, new.toc_url);
+                end;
+                create trigger if not exists toc_revision_delete after delete on book_toc_cache begin
+                  delete from book_toc_revision where source_id=old.source_id and toc_url=old.toc_url;
+                end;
                 create table if not exists js_cache (
                   key text primary key,
                   value text not null,

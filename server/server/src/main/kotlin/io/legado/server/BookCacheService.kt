@@ -281,6 +281,7 @@ class BookCacheService(
             }
             coroutineScope {
                 if (remaining.isNotEmpty()) {
+                    val contentTocIndex = ContentTocIndex()
                     // Android 的失败章节会重新加入等待集合；这里同样使用 FIFO 队列。
                     // 1 秒退避后追加到队尾，因此不会立即再次打同一错误，也不会占住全局抓取槽。
                     val queue = Channel<ChapterCacheAttempt>(Channel.UNLIMITED)
@@ -301,6 +302,7 @@ class BookCacheService(
                                         chapter = task.chapter,
                                         bookName = bookName,
                                         bookContext = bookContext,
+                                        contentTocIndex = contentTocIndex,
                                         illustrationsCached = illustrationsCached,
                                         illustrationFailures = illustrationFailures,
                                         firstIllustrationFailure = firstIllustrationFailure,
@@ -381,6 +383,7 @@ class BookCacheService(
         chapter: Chapter,
         bookName: String?,
         bookContext: BookContext,
+        contentTocIndex: ContentTocIndex,
         illustrationsCached: AtomicInteger,
         illustrationFailures: AtomicInteger,
         firstIllustrationFailure: AtomicReference<String?>,
@@ -391,7 +394,7 @@ class BookCacheService(
         val contentBook = bookContext.copy(variables = bookContext.variables.toMutableMap())
         val content = globalGate.withPermit {
             withContext(Dispatchers.IO) {
-                runner.content(sourceJson, chapter.url, bookName, contentBook)
+                runner.contentWithTocIndex(sourceJson, chapter.url, bookName, contentBook, contentTocIndex)
             }
         }
         // setUseReplaceRule 落库已由 content() 内部完成；同步回共享上下文，供后续章节读取。
