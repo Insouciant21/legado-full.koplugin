@@ -245,7 +245,8 @@ function Reader:reading_progress(book, session, progress_snapshot)
     -- Compact shelf rows intentionally do not retain all chapters. Their
     -- progress comes from the durable pending/synced snapshots instead of
     -- forcing the full book graph back into memory.
-    if full_book and session and session.book_id == book.book_id then
+    if full_book and session and session.book_id == book.book_id
+            and session.binding_version == book.binding_version then
         local measured = self:_measure_book(book, session)
         local measured_session = measured and measured.session
         if type(measured_session) == "table" and measured_session.book_id == book.book_id then
