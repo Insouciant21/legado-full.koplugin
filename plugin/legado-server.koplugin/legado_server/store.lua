@@ -5,6 +5,45 @@ local Store = {}
 Store.__index = Store
 local JSON_LIMIT = 16 * 1024 * 1024
 
+local ARTIFACT_MEDIA_EXTENSIONS = {
+    ["application/epub+zip"] = "epub",
+    ["application/x-mobipocket-ebook"] = "mobi",
+    ["application/vnd.amazon.ebook"] = "azw",
+    ["application/vnd.amazon.mobi8-ebook"] = "azw3",
+    ["application/pdf"] = "pdf",
+    ["application/vnd.comicbook+zip"] = "cbz",
+    ["application/vnd.comicbook-rar"] = "cbr",
+}
+
+local ARTIFACT_ALLOWED_EXTENSIONS = {
+    epub = true,
+    mobi = true,
+    azw = true,
+    azw3 = true,
+    pdf = true,
+    cbz = true,
+    cbr = true,
+}
+
+local function artifact_extension(descriptor)
+    if type(descriptor) ~= "table" then return "epub" end
+    local ext = type(descriptor.file_ext) == "string" and descriptor.file_ext:lower() or nil
+    if ext and ARTIFACT_ALLOWED_EXTENSIONS[ext] then return ext end
+    local mapped = type(descriptor.media_type) == "string" and ARTIFACT_MEDIA_EXTENSIONS[descriptor.media_type] or nil
+    return mapped or "epub"
+end
+
+local function valid_artifact_media_type(descriptor)
+    if type(descriptor) ~= "table" or type(descriptor.media_type) ~= "string" then return false end
+    if not ARTIFACT_MEDIA_EXTENSIONS[descriptor.media_type] then return false end
+    if descriptor.file_ext ~= nil then
+        if type(descriptor.file_ext) ~= "string" or not ARTIFACT_ALLOWED_EXTENSIONS[descriptor.file_ext:lower()] then
+            return false
+        end
+    end
+    return true
+end
+
 local function checked(callback)
     local ok, value, other = pcall(callback)
     if not ok then return nil, tostring(value) end
@@ -64,7 +103,7 @@ function Store.new(options)
         max_bundle_bytes = options.max_bundle_bytes or 16 * 1024 * 1024,
         max_content_bytes = options.max_content_bytes or 8 * 1024 * 1024,
         max_expanded_bytes = options.max_expanded_bytes or 32 * 1024 * 1024,
-        max_epub_bytes = options.max_epub_bytes or 128 * 1024 * 1024,
+        max_epub_bytes = options.max_epub_bytes or 260 * 1024 * 1024,
     }, Store)
     need(object.fs:mkdir(object.root))
     need(object.fs:mkdir(object.root .. "/objects"))
@@ -612,9 +651,22 @@ function Store:content_path(hash)
     return self.root .. "/objects/" .. hash:sub(1, 2) .. "/" .. hash .. ".xhtml"
 end
 
-function Store:epub_path(book_id)
+function Store:epub_path(book_id, descriptor)
     need(identifier(book_id), "invalid published book identity")
-    return self.root .. "/shelf/" .. Digest.hex(book_id) .. "/book.epub"
+    local ext = artifact_extension(descriptor)
+    return self.root .. "/shelf/" .. Digest.hex(book_id) .. "/book." .. ext
+end
+
+function Store:_cleanup_other_artifacts(book_id, active_ext)
+    local dir = self.root .. "/shelf/" .. Digest.hex(book_id)
+    for ext_name in pairs(ARTIFACT_ALLOWED_EXTENSIONS) do
+        if ext_name ~= active_ext then
+            local stale = dir .. "/book." .. ext_name
+            if self.fs:exists(stale) then pcall(self.fs.remove, self.fs, stale) end
+            local stale_part = stale .. ".part"
+            if self.fs:exists(stale_part) then pcall(self.fs.remove, self.fs, stale_part) end
+        end
+    end
 end
 
 function Store:_epub_verifications()
@@ -647,7 +699,7 @@ end
 function Store:book_epub_valid(book, verify_hash)
     local epub = type(book) == "table" and book.epub or nil
     if not epub or self:is_null(epub) then return false end
-    local path = self:epub_path(book.book_id)
+    local path = self:epub_path(book.book_id, epub)
     if not self.fs:exists(path) or self.fs:size(path) ~= epub.size_bytes then return false end
     if self:epub_verification_matches(book.book_id, epub) then return true end
     if verify_hash ~= true or self.digest_file(path) ~= epub.sha256 then return false end
@@ -659,17 +711,20 @@ function Store:install_book_epub(book_id, descriptor, fetch)
         need(identifier(book_id) and type(descriptor) == "table"
             and checksum(descriptor.sha256) and integer(descriptor.size_bytes)
             and descriptor.size_bytes > 0 and descriptor.size_bytes <= self.max_epub_bytes
-            and descriptor.media_type == "application/epub+zip"
+            and valid_artifact_media_type(descriptor)
             and identifier(descriptor.binding_version) and identifier(descriptor.toc_version),
-            "invalid published EPUB descriptor")
-        local target = self:epub_path(book_id)
+            "invalid published artifact descriptor")
+        local active_ext = artifact_extension(descriptor)
+        local target = self:epub_path(book_id, descriptor)
         if self.fs:exists(target) and self.fs:size(target) == descriptor.size_bytes
         then
             if self:epub_verification_matches(book_id, descriptor) then
+                self:_cleanup_other_artifacts(book_id, active_ext)
                 return true
             end
             if self.digest_file(target) == descriptor.sha256 then
                 need(self:_record_epub_verification(book_id, descriptor))
+                self:_cleanup_other_artifacts(book_id, active_ext)
                 return true
             end
         end
@@ -685,6 +740,7 @@ function Store:install_book_epub(book_id, descriptor, fetch)
             else
                 need(self.fs:rename(pending, target))
                 need(self:_record_epub_verification(book_id, descriptor))
+                self:_cleanup_other_artifacts(book_id, active_ext)
                 return true
             end
         end
@@ -707,16 +763,18 @@ function Store:install_book_epub(book_id, descriptor, fetch)
         if complete then
             need(self.fs:rename(pending, target))
             need(self:_record_epub_verification(book_id, descriptor))
+            self:_cleanup_other_artifacts(book_id, active_ext)
             return true
         end
         need(fetched, type(fetch_err) == "table" and fetch_err.message or fetch_err)
-        need(closed and writer:size() == descriptor.size_bytes, close_err or "incomplete EPUB download")
+        need(closed and writer:size() == descriptor.size_bytes, close_err or "incomplete book download")
         if self.digest_file(pending) ~= descriptor.sha256 then
             self.fs:remove(pending)
-            error("EPUB checksum mismatch", 0)
+            error("book artifact checksum mismatch", 0)
         end
         need(self.fs:rename(pending, target))
         need(self:_record_epub_verification(book_id, descriptor))
+        self:_cleanup_other_artifacts(book_id, active_ext)
         return true
     end)
 end
@@ -873,10 +931,10 @@ function Store:_validate_book(book)
         need(type(epub) == "table" and checksum(epub.sha256)
             and integer(epub.size_bytes) and epub.size_bytes > 0
             and epub.size_bytes <= self.max_epub_bytes
-            and epub.media_type == "application/epub+zip"
+            and valid_artifact_media_type(epub)
             and epub.binding_version == book.binding_version
             and epub.toc_version == book.toc_version,
-            "invalid published EPUB identity")
+            "invalid published artifact identity")
     end
     local ids = {}
     for array_index, chapter in ipairs(book.chapters) do

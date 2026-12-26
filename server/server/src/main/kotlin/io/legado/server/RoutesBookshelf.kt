@@ -39,9 +39,11 @@ import io.ktor.http.content.PartData
 import io.ktor.http.content.forEachPart
 import io.ktor.http.content.streamProvider
 import java.io.IOException
+import java.nio.charset.StandardCharsets
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.Path
+import java.security.MessageDigest
 import java.util.UUID
 import java.net.URLEncoder
 import java.util.concurrent.CompletableFuture
@@ -51,12 +53,10 @@ import kotlin.coroutines.resumeWithException
 
 
 /**
- * 本地书籍的**单文件体积上限**（上传入口与 WebDAV 入口共用）。
- *
- * 与备份条目的 64MiB 上限不同：这里是「一本书」的内容，20MiB 足够覆盖
- * 正常 TXT（几 MB）与图文 EPUB；同时挡住「误把几百 MB 的压缩包按 TXT 硬解析」。
+ * multipart 表单上限（覆盖最大固定版式/漫画原文件 + multipart 开销）。
+ * 实际单文件上限由 [LocalBookFormats.maxBytesFor] 在流式落盘时按格式精准控制。
  */
-private const val MAX_LOCAL_BOOK_BYTES = 20L * 1024 * 1024
+private const val LOCAL_UPLOAD_MULTIPART_LIMIT = LocalBookFormats.MAX_FIXED_MEDIA_BYTES + 16L * 1024 * 1024
 
 /** 手动触发封面自愈时的单轮上限硬顶（防止一次管理请求把整架书都丢给上游）。 */
 private const val MAX_SELF_HEAL_LIMIT = 500
@@ -80,62 +80,53 @@ internal fun Route.registerBookshelfRoutes(ctx: ApiRouteContext) {
     val coverSelfHeal = ctx.coverSelfHeal
     val kindleSync = ctx.kindleSync
     val bookshelfRefresh = ctx.bookshelfRefresh
+    val localBookImporter = LocalBookImportService(localBooksDirectory, coverCache, database)
 
-    /**
-     * 把一本书的字节导入为本地书籍（**两个入口共用**）。
-     *
-     * 上传入口（`POST /bookshelf/import-local`）与 WebDAV 入口
-     * （`POST /bookshelf/import-webdav`）都走这里，保证行为完全一致 ——
-     * 否则「同一个 TXT 用不同入口导入，结果不一样」会非常难查。
-     *
-     * 流程：格式校验 → 解析 → 原文件落盘 → 封面提取 → 入库。
-     * **任何失败都转成 `success=false` 的结果项**，绝不抛给调用方，
-     * 这样批量导入时一个坏文件不会中断其余文件。
-     */
-    fun importOneLocalBook(
-        filename: String,
-        bytes: ByteArray,
-        booksDirectory: Path,
-        covers: CoverCache,
-        db: Database,
-    ): LocalBookImportItem {
-        return try {
-            // 只接受 TXT / EPUB。
-            // 不拦的话 `LocalBookParser.parse` 会把未知格式**静默按 TXT 解析**，
-            // 用户会得到一本正文是乱码的"书"且没有任何报错。
-            require(LocalBookParser.isSupported(filename)) {
-                "不支持的格式（仅支持 ${LocalBookParser.SUPPORTED_FORMATS}）：$filename"
+    suspend fun stageMultipartLocalFiles(call: ApplicationCall): Triple<List<LocalBookImportService.StageResult>, String?, Pair<String, String?>> {
+        var deliveryMode = call.request.queryParameters["deliveryMode"]
+        var duplicateAction = call.request.queryParameters["duplicateAction"] ?: LocalBookFormats.DUPLICATE_SKIP
+        var replaceBookUrl = call.request.queryParameters["replaceBookUrl"]
+        val staged = mutableListOf<LocalBookImportService.StageResult>()
+        val multipart = call.receiveMultipart(formFieldLimit = LOCAL_UPLOAD_MULTIPART_LIMIT)
+        multipart.forEachPart { part ->
+            try {
+                when (part) {
+                    is PartData.FormItem -> {
+                        when (part.name) {
+                            "deliveryMode" -> deliveryMode = part.value.trim().ifBlank { null }
+                            "duplicateAction" -> duplicateAction = part.value.trim().ifBlank { LocalBookFormats.DUPLICATE_SKIP }
+                            "replaceBookUrl" -> replaceBookUrl = part.value.trim().ifBlank { null }
+                        }
+                    }
+                    is PartData.FileItem -> {
+                        val originalFilename = part.originalFileName ?: "book.txt"
+                        val stageResult = withContext(Dispatchers.IO) {
+                            part.streamProvider().use { input ->
+                                localBookImporter.stageStream(originalFilename, input)
+                            }
+                        }
+                        staged.add(stageResult)
+                    }
+                    else -> Unit
+                }
+            } finally {
+                part.dispose()
             }
-            val parsed = LocalBookParser.parse(filename, bytes)
-            val bookId = UUID.randomUUID().toString().replace("-", "")
-            val ext = if (filename.contains('.')) "." + filename.substringAfterLast('.') else ".txt"
-            runCatching {
-                Files.createDirectories(booksDirectory)
-                Files.write(booksDirectory.resolve("$bookId$ext"), bytes)
-            }
-
-            val coverKey = if (parsed.coverBytes != null && parsed.coverBytes.isNotEmpty()) {
-                covers.saveCoverBytes(
-                    parsed.coverBytes,
-                    parsed.coverContentType ?: "image/jpeg",
-                    // 本地书的身份在这里就能定死（与 `Database.importLocalBook` 同一口径）：
-                    // `sourceId = loc_book`、`bookUrl = local://<bookId>` ⇒ 封面文件名就是 `书名 (书哈希).扩展名`
-                    CoverBookRef(parsed.title, LocalBookParser.LOC_BOOK_SOURCE_ID, "local://$bookId"),
-                )
-            } else null
-
-            val item = db.importLocalBook(bookId, parsed, coverKey)
-            LocalBookImportItem(
-                filename = filename,
-                success = true,
-                bookUrl = item.bookUrl,
-                name = item.name,
-                author = item.author,
-                totalChapters = item.totalChapters,
-            )
-        } catch (error: Throwable) {
-            LocalBookImportItem(filename = filename, success = false, error = error.message ?: "解析失败")
         }
+        return Triple(staged, deliveryMode, duplicateAction to replaceBookUrl)
+    }
+
+    fun fileSha256(path: Path): String {
+        val digest = MessageDigest.getInstance("SHA-256")
+        val buf = ByteArray(64 * 1024)
+        Files.newInputStream(path).use { input ->
+            while (true) {
+                val n = input.read(buf)
+                if (n <= 0) break
+                digest.update(buf, 0, n)
+            }
+        }
+        return digest.digest().joinToString("") { "%02x".format(it) }
     }
 
     /**
@@ -352,38 +343,129 @@ internal fun Route.registerBookshelfRoutes(ctx: ApiRouteContext) {
         }
         post("/bookshelf/import-local") {
             if (auth.requireSession(call, true) == null) return@post
-            val multipart = call.receiveMultipart()
-            val items = mutableListOf<LocalBookImportItem>()
-            var importedCount = 0
-            var failedCount = 0
-            multipart.forEachPart { part ->
-                if (part is PartData.FileItem) {
-                    val originalFilename = part.originalFileName ?: "book.txt"
-                    val bytes = part.streamProvider().readBytes()
-                    if (bytes.isNotEmpty()) {
-                        val item = importOneLocalBook(originalFilename, bytes, localBooksDirectory, coverCache, database)
-                        if (item.success) importedCount++ else failedCount++
-                        items.add(item)
+            val (staged, deliveryMode, dedupPair) = stageMultipartLocalFiles(call)
+            val (duplicateAction, replaceBookUrl) = dedupPair
+            val results = withContext(Dispatchers.IO) {
+                staged.map { stageResult ->
+                    when (stageResult) {
+                        is LocalBookImportService.StageResult.Failed -> stageResult.item
+                        is LocalBookImportService.StageResult.Ok -> localBookImporter.importStagedFile(
+                            staged = stageResult.staged,
+                            requestedDeliveryMode = deliveryMode,
+                            duplicateAction = duplicateAction,
+                            replaceBookUrl = replaceBookUrl,
+                        )
                     }
                 }
-                part.dispose()
             }
-            call.respond(LocalBookImportResponse(
-                total = items.size,
-                imported = importedCount,
-                failed = failedCount,
-                results = items,
-            ))
+            call.respond(LocalBookImportService.summarize(results))
+        }
+        post("/bookshelf/import-local/jobs") {
+            if (auth.requireSession(call, true) == null) return@post
+            val (staged, deliveryMode, dedupPair) = stageMultipartLocalFiles(call)
+            val (duplicateAction, replaceBookUrl) = dedupPair
+            val status = localBookImporter.startAsyncJob(
+                stagedItems = staged,
+                requestedDeliveryMode = deliveryMode,
+                duplicateAction = duplicateAction,
+                replaceBookUrl = replaceBookUrl,
+            )
+            call.respond(HttpStatusCode.Accepted, status)
+        }
+        get("/bookshelf/import-local/jobs/{jobId}") {
+            if (auth.requireSession(call) == null) return@get
+            val jobId = call.parameters["jobId"].orEmpty()
+            val status = localBookImporter.jobStatus(jobId)
+            if (status == null) {
+                call.respond(HttpStatusCode.NotFound, ApiError("not_found", "导入任务不存在或已过期"))
+            } else {
+                call.respond(status)
+            }
+        }
+        get("/bookshelf/local-file") {
+            if (auth.requireSession(call) == null) return@get
+            val bookUrl = call.request.queryParameters["bookUrl"].orEmpty()
+            val bookId = LocalBookFormats.extractBookId(bookUrl)
+                ?: return@get call.respond(HttpStatusCode.BadRequest, ApiError("invalid_book", "无效的本地书籍标识"))
+            val shelf = database.getBookshelf(LocalBookParser.LOC_BOOK_SOURCE_ID, bookUrl)
+                ?: return@get call.respond(HttpStatusCode.NotFound, ApiError("not_found", "本地书籍不存在"))
+            val file = LocalBookFormats.findLocalBookFile(localBooksDirectory, bookId, shelf.localFileExt)
+                ?: return@get call.respond(HttpStatusCode.NotFound, ApiError("file_missing", "原始文件不存在"))
+            val ext = LocalBookFormats.normalizeExtension(shelf.localFileExt ?: file.fileName.toString()) ?: "bin"
+            val mediaType = runCatching { ContentType.parse(LocalBookFormats.mediaTypeFor(ext)) }
+                .getOrDefault(ContentType.Application.OctetStream)
+            val download = call.request.queryParameters["download"] == "1"
+            val dispositionType = if (download) "attachment" else "inline"
+            val displayName = "${shelf.name.replace(Regex("""[\r\n"\\/]"""), "_").ifBlank { bookId }}.$ext"
+            val encodedName = URLEncoder.encode(displayName, StandardCharsets.UTF_8).replace("+", "%20")
+            call.response.header(
+                HttpHeaders.ContentDisposition,
+                "$dispositionType; filename=\"$bookId.$ext\"; filename*=UTF-8''$encodedName",
+            )
+            val etag = shelf.localFileSha256 ?: withContext(Dispatchers.IO) { fileSha256(file) }
+            call.respondFileRange(
+                file = file,
+                contentType = mediaType,
+                etag = etag,
+                cacheControl = "private, max-age=3600",
+            )
+        }
+        get("/bookshelf/local-comic/pages") {
+            if (auth.requireSession(call) == null) return@get
+            val bookUrl = call.request.queryParameters["bookUrl"].orEmpty()
+            val bookId = LocalBookFormats.extractBookId(bookUrl)
+                ?: return@get call.respond(HttpStatusCode.BadRequest, ApiError("invalid_book", "无效的本地书籍标识"))
+            val shelf = database.getBookshelf(LocalBookParser.LOC_BOOK_SOURCE_ID, bookUrl)
+                ?: return@get call.respond(HttpStatusCode.NotFound, ApiError("not_found", "本地书籍不存在"))
+            val file = LocalBookFormats.findLocalBookFile(localBooksDirectory, bookId, shelf.localFileExt)
+                ?: return@get call.respond(HttpStatusCode.NotFound, ApiError("file_missing", "原始文件不存在"))
+            val ext = LocalBookFormats.normalizeExtension(shelf.localFileExt ?: file.fileName.toString())
+            if (!LocalBookFormats.isComicArchive(ext)) {
+                return@get call.respond(HttpStatusCode.BadRequest, ApiError("not_comic", "该书籍不是 CBZ/CBR 漫画归档"))
+            }
+            val encodedBookUrl = URLEncoder.encode(bookUrl, StandardCharsets.UTF_8)
+            val entries = withContext(Dispatchers.IO) {
+                LocalBookExtendedParsers.listComicImageEntries(file, ext!!)
+            }
+            val pages = entries.mapIndexed { idx, name ->
+                LocalComicPage(
+                    index = idx,
+                    name = name.replace('\\', '/').substringAfterLast('/'),
+                    url = "/api/bookshelf/local-comic/page?bookUrl=$encodedBookUrl&index=$idx",
+                )
+            }
+            call.respond(
+                LocalComicPagesResponse(
+                    bookUrl = bookUrl,
+                    name = shelf.name,
+                    totalPages = pages.size,
+                    pages = pages,
+                ),
+            )
+        }
+        get("/bookshelf/local-comic/page") {
+            if (auth.requireSession(call) == null) return@get
+            val bookUrl = call.request.queryParameters["bookUrl"].orEmpty()
+            val index = call.request.queryParameters["index"]?.toIntOrNull()
+                ?: return@get call.respond(HttpStatusCode.BadRequest, ApiError("invalid_index", "缺少有效页码"))
+            val bookId = LocalBookFormats.extractBookId(bookUrl)
+                ?: return@get call.respond(HttpStatusCode.BadRequest, ApiError("invalid_book", "无效的本地书籍标识"))
+            val shelf = database.getBookshelf(LocalBookParser.LOC_BOOK_SOURCE_ID, bookUrl)
+                ?: return@get call.respond(HttpStatusCode.NotFound, ApiError("not_found", "本地书籍不存在"))
+            val file = LocalBookFormats.findLocalBookFile(localBooksDirectory, bookId, shelf.localFileExt)
+                ?: return@get call.respond(HttpStatusCode.NotFound, ApiError("file_missing", "原始文件不存在"))
+            val ext = LocalBookFormats.normalizeExtension(shelf.localFileExt ?: file.fileName.toString())
+            if (!LocalBookFormats.isComicArchive(ext)) {
+                return@get call.respond(HttpStatusCode.BadRequest, ApiError("not_comic", "该书籍不是 CBZ/CBR 漫画归档"))
+            }
+            val page = withContext(Dispatchers.IO) {
+                LocalBookExtendedParsers.readComicPageBytes(file, ext!!, index)
+            } ?: return@get call.respond(HttpStatusCode.NotFound, ApiError("page_not_found", "漫画页不存在"))
+            call.response.header(HttpHeaders.CacheControl, "private, max-age=86400")
+            call.respondBytes(page.first, ContentType.parse(page.second))
         }
         /**
-         * 从 **WebDAV 存储区**导入本地书籍（仅 TXT / EPUB）。
-         *
-         * 与 [post("/bookshelf/import-local")] 的区别只在**字节来源**：
-         * 那个走 HTTP 上传，这个直接从数据目录的 `webdav` 文件夹里读。
-         * 解析、落盘、封面提取、入库全部复用 [importOneLocalBook]，
-         * 保证两条入口的行为完全一致（否则「同一个文件用不同入口导入结果不同」会很难查）。
-         *
-         * 归属页面写操作，因此按会话鉴权 + CSRF 双轨校验（与备份导入一致）。
+         * 从 **WebDAV 存储区**导入本地书籍（支持全部本地格式，复用流式校验与去重）。
          */
         post("/bookshelf/import-webdav") {
             if (auth.requireSession(call, true) == null) return@post
@@ -402,7 +484,6 @@ internal fun Route.registerBookshelfRoutes(ctx: ApiRouteContext) {
                 return@post
             }
             val filename = target.fileName.toString()
-            // 与上传入口同一套格式约束（TXT / EPUB）
             if (!LocalBookParser.isSupported(filename)) {
                 call.respond(
                     HttpStatusCode.BadRequest,
@@ -410,31 +491,27 @@ internal fun Route.registerBookshelfRoutes(ctx: ApiRouteContext) {
                 )
                 return@post
             }
-            // 体积上限：走的是本地文件，但仍要防「误把几百 MB 的东西按 TXT 硬解析」
+            val ext = LocalBookFormats.normalizeExtension(filename)
+            val maxBytes = LocalBookFormats.maxBytesFor(ext)
             val size = runCatching { Files.size(target) }.getOrDefault(0L)
-            if (size > MAX_LOCAL_BOOK_BYTES) {
+            if (size > maxBytes) {
                 call.respond(
                     HttpStatusCode.BadRequest,
-                    ApiError("too_large", "文件超过 ${MAX_LOCAL_BOOK_BYTES / 1024 / 1024} MiB 上限"),
+                    ApiError("too_large", "文件超过 ${maxBytes / 1024 / 1024} MiB 上限"),
                 )
                 return@post
             }
-            val bytes = runCatching { Files.readAllBytes(target) }.getOrElse { error ->
-                call.respond(HttpStatusCode.InternalServerError, ApiError("read_failed", error.message ?: "读取文件失败"))
-                return@post
+            val item = withContext(Dispatchers.IO) {
+                when (val stageResult = localBookImporter.stageExistingFile(filename, target)) {
+                    is LocalBookImportService.StageResult.Failed -> stageResult.item
+                    is LocalBookImportService.StageResult.Ok -> localBookImporter.importStagedFile(
+                        staged = stageResult.staged,
+                        requestedDeliveryMode = request.deliveryMode,
+                        duplicateAction = request.duplicateAction,
+                    )
+                }
             }
-            // **传 basename，不要传完整相对路径**：
-            // `LocalBookParser` 用 `filename.substringBeforeLast('.')` 当书名兜底，
-            // 若传 `books/凡人修仙传.txt`，书名会被写成 `books/凡人修仙传`。
-            val item = importOneLocalBook(filename, bytes, localBooksDirectory, coverCache, database)
-            call.respond(
-                LocalBookImportResponse(
-                    total = 1,
-                    imported = if (item.success) 1 else 0,
-                    failed = if (item.success) 0 else 1,
-                    results = listOf(item),
-                )
-            )
+            call.respond(LocalBookImportService.summarize(listOf(item)))
         }
         delete("/bookshelf") {
             if (auth.requireSession(call, true) == null) return@delete
@@ -849,10 +926,13 @@ internal fun Route.registerBookshelfRoutes(ctx: ApiRouteContext) {
                     continue
                 }
                 runCatching {
-                    val bytes = Files.readAllBytes(file)
-                    LocalBookParser.parse(file.fileName.toString(), bytes)
-                }.mapCatching { parsed ->
-                    database.replaceLocalBookCache(bookId, parsed)
+                    val fileExt = LocalBookFormats.normalizeExtension(file.fileName.toString())
+                    val size = Files.size(file)
+                    val sha = fileSha256(file)
+                    val parsed = LocalBookParser.parseFile(file.fileName.toString(), file)
+                    Triple(parsed, sha, fileExt to size)
+                }.mapCatching { (parsed, sha, extSize) ->
+                    database.replaceLocalBookCache(bookId, parsed, sha, extSize.first, extSize.second)
                 }.fold(
                     onSuccess = { chapters ->
                         items += if (chapters > 0) {

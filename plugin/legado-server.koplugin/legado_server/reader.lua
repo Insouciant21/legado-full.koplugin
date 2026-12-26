@@ -59,12 +59,17 @@ end
 local function xpointer_fragment(value)
     return type(value) == "string" and tonumber(value:match("/DocFragment%[(%d+)%]")) or nil
 end
+local function normalize_title(value)
+    if type(value) ~= "string" then return "" end
+    return value:gsub("%s+", " "):gsub("^%s+", ""):gsub("%s+$", ""):lower()
+end
 local function chapter_snapshot(book)
     local chapters = {}
     for position, chapter in ipairs(book.chapters or {}) do
         chapters[position] = {
             chapter_id = chapter.chapter_id,
             chapter_index = chapter.chapter_index,
+            title = chapter.title,
         }
     end
     return chapters
@@ -158,54 +163,154 @@ function Reader:_epub_chapter_range(chapters, position)
     return { start_page = start_page, end_page = end_page }
 end
 
-function Reader:_epub_measure(session)
-    local document = self.ui.document
-    if not document or not document.getXPointer then return nil end
-    local called, anchor = pcall(document.getXPointer, document)
-    if not called or type(anchor) ~= "string" then return nil end
-    local toc_position = self:_epub_toc_index(anchor)
-    if not toc_position then return nil end
-    local chapters = session.chapters
-    if type(chapters) ~= "table" then return nil end
-    local chapter = chapters[toc_position]
-    if not chapter then return nil end
-    local range = self:_epub_chapter_range(chapters, toc_position)
-    if not range or type(document.getPageFromXPointer) ~= "function" then return nil end
-    local page_called, page = pcall(document.getPageFromXPointer, document, anchor)
-    if not page_called or type(page) ~= "number" then return nil end
-    local ratio = 0
-    if range.end_page > range.start_page then
-        ratio = (page - range.start_page) / (range.end_page - range.start_page)
+function Reader:_current_page_and_count()
+    local document = self.ui and self.ui.document
+    if not document then return nil, nil end
+    local count_ok, page_count = pcall(document.getPageCount, document)
+    if not count_ok or type(page_count) ~= "number" or page_count < 1 then return nil, nil end
+    local page
+    if self.ui.view and type(self.ui.view.state) == "table" and type(self.ui.view.state.page) == "number" then
+        page = self.ui.view.state.page
+    elseif self.ui.paging and type(self.ui.paging.current_page) == "number" then
+        page = self.ui.paging.current_page
+    elseif type(document.getCurrentPage) == "function" then
+        local got, value = pcall(document.getCurrentPage, document)
+        if got and type(value) == "number" then page = value end
     end
-    ratio = fraction(ratio) or 0
+    if type(page) ~= "number" then return nil, page_count end
+    return math.max(1, math.min(page_count, math.floor(page))), math.floor(page_count)
+end
+
+function Reader:_match_chapter_by_title(chapters, target_title)
+    local norm = normalize_title(target_title)
+    if norm == "" then return nil end
+    for lua_pos, chapter in ipairs(chapters) do
+        if normalize_title(chapter.title) == norm then
+            return lua_pos
+        end
+    end
+    return nil
+end
+
+function Reader:_match_toc_by_title(entries, target_title)
+    local norm = normalize_title(target_title)
+    if norm == "" then return nil end
+    for toc_pos, entry in ipairs(entries) do
+        if type(entry) == "table" and normalize_title(entry.title) == norm then
+            return toc_pos
+        end
+    end
+    return nil
+end
+
+function Reader:_fixed_or_page_measure(session, anchor)
+    local chapters = session.chapters
+    if type(chapters) ~= "table" or #chapters == 0 then return nil end
+    local page, page_count = self:_current_page_and_count()
+    if not page or not page_count then return nil end
+    local doc_ratio = page_count > 1 and fraction((page - 1) / (page_count - 1)) or 0
+    local chapter_pos = 1
+    local chapter_ratio = doc_ratio
+    if #chapters > 1 then
+        local scaled = doc_ratio * #chapters
+        chapter_pos = math.max(1, math.min(#chapters, math.floor(scaled) + 1))
+        chapter_ratio = fraction(scaled - (chapter_pos - 1)) or 0
+    end
+    local chapter = chapters[chapter_pos]
+    if not chapter then return nil end
     session.chapter_id = chapter.chapter_id
     session.chapter_index = chapter.chapter_index
     return {
         session = session,
-        ratio = ratio,
+        ratio = chapter_ratio,
         local_position = {
             artifact_sha256 = session.artifact_sha256,
-            xpointer = anchor,
+            xpointer = type(anchor) == "string" and anchor or nil,
+            page = page,
+            page_count = page_count,
         },
     }
+end
+
+function Reader:_epub_measure(session)
+    local document = self.ui.document
+    if not document then return nil end
+    local chapters = session.chapters
+    if type(chapters) ~= "table" or #chapters == 0 then return nil end
+    if session.fixed_layout == true or type(document.getXPointer) ~= "function" then
+        return self:_fixed_or_page_measure(session, nil)
+    end
+    local called, anchor = pcall(document.getXPointer, document)
+    if not called or type(anchor) ~= "string" then
+        return self:_fixed_or_page_measure(session, nil)
+    end
+    local entries = self:_epub_toc_entries()
+    local toc_position = self:_epub_toc_index(anchor)
+    local mapped_chapter_pos = nil
+    if entries and toc_position then
+        if #entries == #chapters and chapters[toc_position] then
+            mapped_chapter_pos = toc_position
+        else
+            local toc_entry = entries[toc_position]
+            if type(toc_entry) == "table" then
+                mapped_chapter_pos = self:_match_chapter_by_title(chapters, toc_entry.title)
+            end
+        end
+    end
+    if mapped_chapter_pos and chapters[mapped_chapter_pos] then
+        local chapter = chapters[mapped_chapter_pos]
+        local range = self:_epub_chapter_range(entries, toc_position)
+        local page_called, page = false, nil
+        if type(document.getPageFromXPointer) == "function" then
+            page_called, page = pcall(document.getPageFromXPointer, document, anchor)
+        end
+        local ratio = 0
+        if range and page_called and type(page) == "number" and range.end_page > range.start_page then
+            ratio = fraction((page - range.start_page) / (range.end_page - range.start_page)) or 0
+        end
+        session.chapter_id = chapter.chapter_id
+        session.chapter_index = chapter.chapter_index
+        return {
+            session = session,
+            ratio = ratio,
+            local_position = {
+                artifact_sha256 = session.artifact_sha256,
+                xpointer = anchor,
+                page = (page_called and type(page) == "number") and page or nil,
+            },
+        }
+    end
+    return self:_fixed_or_page_measure(session, anchor)
 end
 
 function Reader:_restore_epub(session, restore)
     local local_position = type(restore.local_position) == "table" and restore.local_position or nil
     local document = self.ui.document
-    if local_position and local_position.artifact_sha256 == session.artifact_sha256
-            and type(local_position.xpointer) == "string" and document then
-        local valid = true
-        if type(document.isXPointerInDocument) == "function" then
-            local called, result = pcall(document.isXPointerInDocument, document, local_position.xpointer)
-            valid = called and result == true
+    if local_position and local_position.artifact_sha256 == session.artifact_sha256 and document then
+        if type(local_position.xpointer) == "string" and session.fixed_layout ~= true then
+            local valid = true
+            if type(document.isXPointerInDocument) == "function" then
+                local called, result = pcall(document.isXPointerInDocument, document, local_position.xpointer)
+                valid = called and result == true
+            end
+            if valid then
+                -- The artifact hash identifies the immutable document, and progress
+                -- is only stored together with the chapter it belongs to. Trust
+                -- that pair and avoid building the full TOC merely to revalidate
+                -- our own bookmark.
+                self.ui:handleEvent(self.event:new("GotoXPointer", local_position.xpointer))
+                return true
+            end
         end
-        if valid then
-            -- The artifact hash identifies the immutable EPUB, and progress
-            -- is only stored together with the chapter it belongs to. Trust
-            -- that pair and avoid building the full TOC merely to revalidate
-            -- our own bookmark.
-            self.ui:handleEvent(self.event:new("GotoXPointer", local_position.xpointer))
+        if type(local_position.page) == "number" then
+            local current_page, page_count = self:_current_page_and_count()
+            local target = math.floor(local_position.page)
+            if page_count then
+                target = math.max(1, math.min(page_count, target))
+            else
+                target = math.max(1, target)
+            end
+            self.ui:handleEvent(self.event:new("GotoPage", target))
             return true
         end
     end
@@ -221,12 +326,31 @@ function Reader:_restore_epub(session, restore)
         local requested = tonumber(restore.chapter_index)
         position = requested and math.max(1, math.min(#chapters, requested + 1)) or 1
     end
-    local range = self:_epub_chapter_range(chapters, position)
-    if not range then return nil, _("Cannot map the saved chapter to this EPUB.") end
     local ratio = fraction(restore.chapter_progress) or 0
-    local span = math.max(1, range.end_page - range.start_page)
-    local target = range.start_page + math.floor(ratio * span + 0.5)
-    if target >= range.end_page then target = math.max(range.start_page, range.end_page - 1) end
+    if session.fixed_layout ~= true then
+        local entries = self:_epub_toc_entries()
+        local toc_pos
+        if entries then
+            if #entries == #chapters then
+                toc_pos = position
+            elseif chapters[position] then
+                toc_pos = self:_match_toc_by_title(entries, chapters[position].title)
+            end
+        end
+        local range = toc_pos and self:_epub_chapter_range(entries, toc_pos) or nil
+        if range then
+            local span = math.max(1, range.end_page - range.start_page)
+            local target = range.start_page + math.floor(ratio * span + 0.5)
+            if target >= range.end_page then target = math.max(range.start_page, range.end_page - 1) end
+            self.ui:handleEvent(self.event:new("GotoPage", target))
+            return true
+        end
+    end
+    local current_page, page_count = self:_current_page_and_count()
+    if not page_count then return nil, _("Cannot map the saved position to this document.") end
+    local total = math.max(1, #chapters)
+    local overall = total == 1 and ratio or fraction(((position - 1) + ratio) / total) or 0
+    local target = math.max(1, math.min(page_count, math.floor(overall * math.max(0, page_count - 1) + 0.5) + 1))
     self.ui:handleEvent(self.event:new("GotoPage", target))
     return true
 end
@@ -336,9 +460,9 @@ function Reader:preserve_settings(path, book_id)
 end
 
 function Reader:_open_epub(book, chapter, options, progress)
-    local path = self.store:epub_path(book.book_id)
+    local path = self.store:epub_path(book.book_id, book.epub)
     if not self.store:book_epub_valid(book, true) then
-        return nil, _("The whole-book EPUB is not available locally. Sync with the server first.")
+        return nil, _("The book file is not available locally. Sync with the server first.")
     end
     local captured, capture_err = self:capture()
     if captured == nil then return nil, capture_err end
@@ -374,6 +498,10 @@ function Reader:_open_epub(book, chapter, options, progress)
     local session = {
         book_id = book.book_id,
         artifact_sha256 = book.epub.sha256,
+        media_type = book.epub.media_type,
+        file_ext = book.epub.file_ext,
+        delivery_mode = book.epub.delivery_mode,
+        fixed_layout = book.epub.fixed_layout == true,
         binding_version = book.binding_version,
         toc_version = book.toc_version,
         chapter_id = chapter.chapter_id,
@@ -515,7 +643,8 @@ function Reader:capture()
     if not measured then return false end
     local previous = self.last_saved
     if previous and previous.session.path == measured.session.path and previous.ratio == measured.ratio
-            and previous.local_position.xpointer == measured.local_position.xpointer then return false end
+            and previous.local_position.xpointer == measured.local_position.xpointer
+            and previous.local_position.page == measured.local_position.page then return false end
     local session = measured.session
     local event, err = self.store:queue_progress(self.device_id, {
         book_id = session.book_id, chapter_id = session.chapter_id, chapter_index = session.chapter_index,

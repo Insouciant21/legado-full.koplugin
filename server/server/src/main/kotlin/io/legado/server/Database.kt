@@ -250,6 +250,8 @@ class Database(private val path: String) : Closeable, AutoCloseable {
                   can_update integer not null default 1, update_error integer not null default 0,
                   alternate_sources text, group_name text,
                   book_kind text, variable text,
+                  local_file_sha256 text, local_file_ext text,
+                  local_file_size integer, local_delivery_mode text,
                   primary key (source_id, book_url)
                 );
                 create index if not exists book_shelf_last_read_idx on book_shelf(last_read_at desc);
@@ -726,6 +728,10 @@ class Database(private val path: String) : Closeable, AutoCloseable {
             // 有声书的毫秒位置（文本/漫画恒为 null，语义不可混用）；导出行回、进度同步都用它
             positionMs = positionMs,
             variable = runCatching { getString(19) }.getOrNull()?.trim()?.takeIf { it.isNotEmpty() },
+            localFileSha256 = runCatching { getString(29) }.getOrNull()?.trim()?.takeIf { it.isNotEmpty() },
+            localFileExt = runCatching { getString(30) }.getOrNull()?.trim()?.takeIf { it.isNotEmpty() },
+            localFileSize = runCatching { (getObject(31) as? Number)?.toLong() }.getOrNull(),
+            localDeliveryMode = runCatching { getString(32) }.getOrNull()?.trim()?.takeIf { it.isNotEmpty() },
         )
     }
 

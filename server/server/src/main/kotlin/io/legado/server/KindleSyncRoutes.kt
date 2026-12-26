@@ -452,7 +452,7 @@ fun Route.kindleSyncRoutes(
             val bookId = call.parameters["book_id"] ?: throw KindleSyncException(400, "invalid_request", "缺少书籍编号")
             val exported = service.exportEpub(bookId)
             val path = service.exportPath(bookId, exported.filename)
-            call.response.header(HttpHeaders.ContentType, "application/epub+zip")
+            call.response.header(HttpHeaders.ContentType, exported.mediaType)
             call.response.header(HttpHeaders.ContentDisposition, "attachment; filename=\"${exported.filename}\"")
             call.response.header(HttpHeaders.ETag, "\"${exported.sha256}\"")
             call.respondFile(path.toFile())

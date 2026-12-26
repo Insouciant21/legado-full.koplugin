@@ -18,6 +18,7 @@ import type { DeviceTaskTab } from '../../appRoutes'
 import { Icon } from '../../icons'
 import { parseBookVariables } from '../../lib/bookVariables'
 import { isLocalBook } from '../../localBook'
+import { LocalBookUploadModal } from './LocalBookUploadModal'
 import { clearOfflineBook, getShelfSnapshot, saveShelfSnapshot } from '../../offlineStorage'
 import { ReaderTheme } from '../../readerSettings'
 import { cleanAuthor, cleanTitle } from '../../searchFilters'
@@ -146,9 +147,9 @@ export default function ShelfPage({ onOpenBook, onOpenTasks, onShelfItemsChange,
   const clearingCacheItem = shelfModal.layer === 'clearCacheScope' ? shelfModal.item : null
   const [clearingCache, setClearingCache] = useState(false)
   const [clearingScope, setClearingScope] = useState<ClearCacheScope | null>(null)
-  const [uploading, setUploading] = useState(false)
+  const [uploadModalOpen, setUploadModalOpen] = useState(false)
+  const [pendingDropFiles, setPendingDropFiles] = useState<File[] | undefined>(undefined)
   const [dragOver, setDragOver] = useState(false)
-  const fileInputRef = useRef<HTMLInputElement>(null)
   const [managingGroups, setManagingGroups] = useState(false)
   const [batchMode, setBatchMode] = useState(false)
   const [selectedKeys, setSelectedKeys] = useState<Set<string>>(new Set())
@@ -356,30 +357,13 @@ export default function ShelfPage({ onOpenBook, onOpenTasks, onShelfItemsChange,
     }
   }
 
-  const handleImportFiles = async (files: FileList | File[]) => {
-    const list = Array.from(files).filter(f => {
-      const n = f.name.toLowerCase()
-      return n.endsWith('.txt') || n.endsWith('.epub') || n.endsWith('.text')
-    })
-    if (list.length === 0) {
-      toast.warning(t('shelf.pleaseSelectEbook', '请选择 .txt 或 .epub 格式的电子书文件'))
-      return
+  const openUploadDialog = (files?: FileList | File[]) => {
+    if (files && files.length > 0) {
+      setPendingDropFiles(Array.from(files))
+    } else {
+      setPendingDropFiles(undefined)
     }
-    setUploading(true)
-    toast.info(t('shelf.parsingImportingBooks', '正在解析并导入 {{count}} 本本地书籍…', { count: list.length }))
-    try {
-      const resp = await api.importLocalBooks(list)
-      if (resp.imported > 0) toast.success(t('shelf.importSuccessBooks', '成功导入 {{count}} 本本地书籍', { count: resp.imported }))
-      if (resp.failed > 0) {
-        const errorMsg = resp.results.filter(r => !r.success).map(r => `${r.filename}: ${r.error}`).join('; ')
-        toast.error(t('shelf.importPartialFailedBooks', '部分导入失败 ({{count}} 本): {{error}}', { count: resp.failed, error: errorMsg }))
-      }
-      await load()
-    } catch (e) {
-      toast.error(e instanceof Error ? e.message : t('shelf.importLocalBooksFailed', '导入本地书籍失败'))
-    } finally {
-      setUploading(false)
-    }
+    setUploadModalOpen(true)
   }
 
   const caching = items.some(hasCacheTask)
@@ -734,7 +718,7 @@ export default function ShelfPage({ onOpenBook, onOpenTasks, onShelfItemsChange,
       onDrop={e => {
         e.preventDefault()
         setDragOver(false)
-        if (e.dataTransfer.files && e.dataTransfer.files.length > 0) void handleImportFiles(e.dataTransfer.files)
+        if (e.dataTransfer.files && e.dataTransfer.files.length > 0) openUploadDialog(e.dataTransfer.files)
       }}
     >
       {/* Header Row */}
@@ -750,7 +734,7 @@ export default function ShelfPage({ onOpenBook, onOpenTasks, onShelfItemsChange,
             variant="outlined"
             tone="neutral"
             loading={refreshRunning}
-            disabled={refreshRunning || uploading}
+            disabled={refreshRunning}
             icon={<Icon name="refresh" size={15} />}
             label={
               refreshRunning
@@ -781,28 +765,14 @@ export default function ShelfPage({ onOpenBook, onOpenTasks, onShelfItemsChange,
             ]}
           />
 
-          <input
-            ref={fileInputRef}
-            type="file"
-            multiple
-            accept=".txt,.epub,.text,application/epub+zip,text/plain"
-            style={{ display: 'none' }}
-            onChange={e => {
-              if (e.target.files && e.target.files.length > 0) {
-                void handleImportFiles(e.target.files)
-                e.target.value = ''
-              }
-            }}
-          />
           <M3Button
             size="sm"
             variant="outlined"
             tone="neutral"
-            loading={uploading}
             icon={<Icon name="upload" size={15} />}
-            onClick={() => fileInputRef.current?.click()}
+            onClick={() => openUploadDialog()}
           >
-            {uploading ? '导入中…' : '导入'}
+            导入
           </M3Button>
 
           <M3Button
@@ -1072,9 +1042,8 @@ export default function ShelfPage({ onOpenBook, onOpenTasks, onShelfItemsChange,
           action={
             <M3Button
               variant="filled"
-              loading={uploading}
               icon={<Icon name="upload" size={16} />}
-              onClick={() => fileInputRef.current?.click()}
+              onClick={() => openUploadDialog()}
             >
               导入本地书籍
             </M3Button>
@@ -1579,6 +1548,16 @@ export default function ShelfPage({ onOpenBook, onOpenTasks, onShelfItemsChange,
           onSelectGroup={handleBatchMoveGroup}
         />
       )}
+
+      <LocalBookUploadModal
+        open={uploadModalOpen}
+        initialFiles={pendingDropFiles}
+        onClose={() => {
+          setUploadModalOpen(false)
+          setPendingDropFiles(undefined)
+        }}
+        onImported={load}
+      />
     </div>
   )
 }

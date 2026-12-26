@@ -74,6 +74,11 @@ internal fun Database.migrateBookshelf(db: Connection) {
     // 幂等：老库补列，新库由 create table 之外的这条也安全（列已存在则跳过）。
     if ("variable" !in columns) db.createStatement().use { it.executeUpdate("alter table book_shelf add column variable text") }
     if ("use_replace_rule" !in columns) db.createStatement().use { it.executeUpdate("alter table book_shelf add column use_replace_rule integer not null default 1") }
+    if ("local_file_sha256" !in columns) db.createStatement().use { it.executeUpdate("alter table book_shelf add column local_file_sha256 text") }
+    if ("local_file_ext" !in columns) db.createStatement().use { it.executeUpdate("alter table book_shelf add column local_file_ext text") }
+    if ("local_file_size" !in columns) db.createStatement().use { it.executeUpdate("alter table book_shelf add column local_file_size integer") }
+    if ("local_delivery_mode" !in columns) db.createStatement().use { it.executeUpdate("alter table book_shelf add column local_delivery_mode text") }
+    db.createStatement().use { it.executeUpdate("create index if not exists idx_book_shelf_local_sha256 on book_shelf(local_file_sha256)") }
     backfillCatalogChapters(db)
     backfillBookKind(db)
 }

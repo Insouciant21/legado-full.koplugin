@@ -107,6 +107,7 @@ fun Application.legadoApplication(
         config.coverCacheDirectory.resolveSibling("kindle_sync"),
         serverId = lanDiscovery.serverId,
         bookExport = bookExport,
+        localBooksDirectory = config.localBooksDirectory,
     )
     val kindleUpdates = KindleUpdateScheduler(kindleSync, runner, bookCache) { message -> log.info(message) }
     val kindleAutoPublish = KindleAutoPublishScheduler(

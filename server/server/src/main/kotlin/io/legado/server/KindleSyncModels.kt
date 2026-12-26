@@ -98,6 +98,9 @@ import kotlinx.serialization.Serializable
     @SerialName("binding_version") val bindingVersion: String,
     @SerialName("toc_version") val tocVersion: String,
     @SerialName("source_hash") val sourceHash: String? = null,
+    @SerialName("file_ext") val fileExt: String = "epub",
+    @SerialName("delivery_mode") val deliveryMode: String = LocalBookFormats.DELIVERY_PARSED_EPUB,
+    @SerialName("fixed_layout") val fixedLayout: Boolean = false,
 )
 @Serializable data class KindleBook(
     @SerialName("book_id") val bookId: String,
@@ -254,6 +257,7 @@ import kotlinx.serialization.Serializable
     val filename: String,
     val sha256: String,
     @SerialName("size_bytes") val sizeBytes: Long,
+    @SerialName("media_type") val mediaType: String = "application/epub+zip",
 )
 
 @Serializable data class KindleUpdateTaskSummary(
