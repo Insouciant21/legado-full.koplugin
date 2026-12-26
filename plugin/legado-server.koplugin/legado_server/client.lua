@@ -311,9 +311,13 @@ function Client:sync_v2()
     local library_cursor = library_meta.cursor
     local library_path = "/api/v2/sync/library"
         .. (type(library_cursor) == "string" and library_cursor ~= "" and ("?cursor=" .. encode_query(library_cursor)) or "")
-    local library, err = self:_request("GET", library_path)
+    local capability_headers = {
+        ["X-Legado-Raw-Formats"] = "epub,mobi,azw,azw3,pdf,cbz,cbr",
+        ["X-Legado-Max-Artifact-Bytes"] = tostring(self.store.max_epub_bytes or (260 * 1024 * 1024)),
+    }
+    local library, err = self:_request("GET", library_path, nil, true, nil, nil, capability_headers)
     if library_cursor and not library and err.status == 410 and err.code == "cursor_expired" then
-        library, err = self:_request("GET", "/api/v2/sync/library")
+        library, err = self:_request("GET", "/api/v2/sync/library", nil, true, nil, nil, capability_headers)
     end
     if not library then return nil, err end
     need(type(library.books) == "table" and type(library.deleted_books) == "table"
@@ -407,11 +411,15 @@ function Client:sync()
             if not sync_meta then return nil, { code = "local_state_invalid", message = state_err, retryable = false } end
             if sync_meta.cursor ~= "0" then cursor = sync_meta.cursor end
         end
+        local capability_headers = {
+            ["X-Legado-Raw-Formats"] = "epub,mobi,azw,azw3,pdf,cbz,cbr",
+            ["X-Legado-Max-Artifact-Bytes"] = tostring(self.store.max_epub_bytes or (260 * 1024 * 1024)),
+        }
         local path = "/api/v1/sync?shelf_groups=1"
-        local response, err = self:_request("GET", path .. (cursor and ("&cursor=" .. encode_query(cursor)) or ""))
+        local response, err = self:_request("GET", path .. (cursor and ("&cursor=" .. encode_query(cursor)) or ""), nil, true, nil, nil, capability_headers)
         if cursor and not response and err.status == 410 and err.code == "cursor_expired" then
             cursor = nil
-            response, err = self:_request("GET", path)
+            response, err = self:_request("GET", path, nil, true, nil, nil, capability_headers)
         end
         if not response then return nil, err end
         if not cursor and response.reset ~= true then

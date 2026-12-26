@@ -6,6 +6,10 @@ export type OpenBook = {
   chapters: Chapter[]
   progress?: ReadingProgress
   bookKind?: string
+  localFileExt?: string
+  localFileSha256?: string
+  localDeliveryMode?: string
+  localPageCount?: number
 }
 
 export function sourceLoginContext(book: OpenBook, chapter?: Chapter): SourceLoginContext {

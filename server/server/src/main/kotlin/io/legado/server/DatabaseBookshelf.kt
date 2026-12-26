@@ -265,7 +265,7 @@ fun Database.updateBookshelfCover(sourceId: String, bookUrl: String, coverKey: S
     if (updated) recordKindleChange(KindleChangeSignal.PLAN_CHANGED)
     updated
 }
-fun Database.listBookshelf(): List<BookshelfItem> = connect { db -> db.prepareStatement("""select s.source_id,s.book_url,s.name,s.author,s.toc_url,s.cover_key,p.chapter_index,p.scroll_position,s.last_read_at,coalesce(c.cached_chapters,0),coalesce(c.total_chapters,0),coalesce(c.state,'idle'),c.last_error,s.completed,s.alternate_sources,s.group_name,s.cover_url,s.book_kind,s.variable,p.position_ms,coalesce(s.catalog_chapters,0),coalesce(p.position_started,0),s.latest_chapter_title,s.latest_chapter_time,s.last_check_time,s.last_check_count,coalesce(s.can_update,1),coalesce(s.update_error,0) from book_shelf s left join reading_progress p on p.source_id=s.source_id and p.book_url=s.book_url left join book_cache_status c on c.source_id=s.source_id and c.book_url=s.book_url order by s.last_read_at desc""").use { query -> query.executeQuery().use { rs -> buildList { while (rs.next()) add(rs.toShelf()) } } } }
+fun Database.listBookshelf(): List<BookshelfItem> = connect { db -> db.prepareStatement("""select s.source_id,s.book_url,s.name,s.author,s.toc_url,s.cover_key,p.chapter_index,p.scroll_position,s.last_read_at,coalesce(c.cached_chapters,0),coalesce(c.total_chapters,0),coalesce(c.state,'idle'),c.last_error,s.completed,s.alternate_sources,s.group_name,s.cover_url,s.book_kind,s.variable,p.position_ms,coalesce(s.catalog_chapters,0),coalesce(p.position_started,0),s.latest_chapter_title,s.latest_chapter_time,s.last_check_time,s.last_check_count,coalesce(s.can_update,1),coalesce(s.update_error,0),s.local_file_sha256,s.local_file_ext,s.local_file_size,s.local_delivery_mode,s.local_page_count from book_shelf s left join reading_progress p on p.source_id=s.source_id and p.book_url=s.book_url left join book_cache_status c on c.source_id=s.source_id and c.book_url=s.book_url order by s.last_read_at desc""").use { query -> query.executeQuery().use { rs -> buildList { while (rs.next()) add(rs.toShelf()) } } } }
 internal fun Database.kindleShelfReadingGroups(db: Connection): Map<String, ShelfReadingGroups> = db.prepareStatement("""
     select entry.entry_key, p.chapter_index, p.position_started, p.scroll_position,
            p.position_ms, s.catalog_chapters
@@ -285,7 +285,18 @@ internal fun Database.kindleShelfReadingGroups(db: Connection): Map<String, Shel
     }
 }
 
-fun Database.getShelfBookByUrl(bookUrl: String): BookshelfItem? = connect { db -> db.prepareStatement("""select s.source_id,s.book_url,s.name,s.author,s.toc_url,s.cover_key,p.chapter_index,p.scroll_position,s.last_read_at,coalesce(c.cached_chapters,0),coalesce(c.total_chapters,0),coalesce(c.state,'idle'),c.last_error,s.completed,s.alternate_sources,s.group_name,s.cover_url,s.book_kind,s.variable,p.position_ms,coalesce(s.catalog_chapters,0),coalesce(p.position_started,0),s.latest_chapter_title,s.latest_chapter_time,s.last_check_time,s.last_check_count,coalesce(s.can_update,1),coalesce(s.update_error,0) from book_shelf s left join reading_progress p on p.source_id=s.source_id and p.book_url=s.book_url left join book_cache_status c on c.source_id=s.source_id and c.book_url=s.book_url where s.book_url=?""").use { it.setString(1, bookUrl); it.executeQuery().use { rs -> if (rs.next()) rs.toShelf() else null } } }
+fun Database.getShelfBookByUrl(bookUrl: String): BookshelfItem? = connect { db -> db.prepareStatement("""select s.source_id,s.book_url,s.name,s.author,s.toc_url,s.cover_key,p.chapter_index,p.scroll_position,s.last_read_at,coalesce(c.cached_chapters,0),coalesce(c.total_chapters,0),coalesce(c.state,'idle'),c.last_error,s.completed,s.alternate_sources,s.group_name,s.cover_url,s.book_kind,s.variable,p.position_ms,coalesce(s.catalog_chapters,0),coalesce(p.position_started,0),s.latest_chapter_title,s.latest_chapter_time,s.last_check_time,s.last_check_count,coalesce(s.can_update,1),coalesce(s.update_error,0),s.local_file_sha256,s.local_file_ext,s.local_file_size,s.local_delivery_mode,s.local_page_count from book_shelf s left join reading_progress p on p.source_id=s.source_id and p.book_url=s.book_url left join book_cache_status c on c.source_id=s.source_id and c.book_url=s.book_url where s.book_url=?""").use { it.setString(1, bookUrl); it.executeQuery().use { rs -> if (rs.next()) rs.toShelf() else null } } }
+
+fun Database.findLocalBookBySha256(sha256: String): BookshelfItem? = connect { db ->
+    if (sha256.isBlank()) return@connect null
+    db.prepareStatement(
+        """select s.source_id,s.book_url,s.name,s.author,s.toc_url,s.cover_key,p.chapter_index,p.scroll_position,s.last_read_at,coalesce(c.cached_chapters,0),coalesce(c.total_chapters,0),coalesce(c.state,'idle'),c.last_error,s.completed,s.alternate_sources,s.group_name,s.cover_url,s.book_kind,s.variable,p.position_ms,coalesce(s.catalog_chapters,0),coalesce(p.position_started,0),s.latest_chapter_title,s.latest_chapter_time,s.last_check_time,s.last_check_count,coalesce(s.can_update,1),coalesce(s.update_error,0),s.local_file_sha256,s.local_file_ext,s.local_file_size,s.local_delivery_mode,s.local_page_count from book_shelf s left join reading_progress p on p.source_id=s.source_id and p.book_url=s.book_url left join book_cache_status c on c.source_id=s.source_id and c.book_url=s.book_url where s.source_id=? and s.local_file_sha256=? order by s.last_read_at desc limit 1""",
+    ).use {
+        it.setString(1, LocalBookParser.LOC_BOOK_SOURCE_ID)
+        it.setString(2, sha256.lowercase())
+        it.executeQuery().use { rs -> if (rs.next()) rs.toShelf() else null }
+    }
+}
 fun Database.setBookshelfCompleted(sourceId: String, bookUrl: String, completed: Boolean): BookshelfItem? = write { db ->
     db.prepareStatement("update book_shelf set completed=? where source_id=? and book_url=?").use {
         it.setInt(1, if (completed) 1 else 0); it.setString(2, sourceId); it.setString(3, bookUrl); it.executeUpdate()
@@ -481,6 +492,28 @@ fun Database.updateBookshelfInfo(request: BookshelfInfoUpdateRequest, cover: Cac
                 it.setString(1, Json.encodeToString(merged.toMap()))
                 it.setString(2, request.sourceId); it.setString(3, request.bookUrl)
                 it.executeUpdate()
+            }
+        }
+
+        // 本地书的 Kindle 分发模式（仅对本地书生效，且受当前文件格式允许集合约束）
+        if (request.localDeliveryMode != null && BookKind.isLocalRef(request.sourceId, request.bookUrl)) {
+            val existingExt = db.prepareStatement("select local_file_ext from book_shelf where source_id=? and book_url=?").use {
+                it.setString(1, request.sourceId); it.setString(2, request.bookUrl)
+                it.executeQuery().use { rs -> if (rs.next()) rs.getString(1) else null }
+            }
+            val resolvedMode = if (existingExt != null) {
+                LocalBookFormats.resolveDeliveryMode(existingExt, request.localDeliveryMode)
+            } else {
+                request.localDeliveryMode.trim().lowercase().takeIf {
+                    it == LocalBookFormats.DELIVERY_RAW_FILE || it == LocalBookFormats.DELIVERY_PARSED_EPUB
+                }
+            }
+            if (resolvedMode != null) {
+                db.prepareStatement("update book_shelf set local_delivery_mode=? where source_id=? and book_url=?").use {
+                    it.setString(1, resolvedMode)
+                    it.setString(2, request.sourceId); it.setString(3, request.bookUrl)
+                    it.executeUpdate()
+                }
             }
         }
 
@@ -910,7 +943,7 @@ internal fun Database.parseBookVariables(raw: String?): Map<String, String> {
 }
 
 
-internal fun Database.getBookshelf(db: Connection, sourceId: String, bookUrl: String): BookshelfItem? = db.prepareStatement("""select s.source_id,s.book_url,s.name,s.author,s.toc_url,s.cover_key,p.chapter_index,p.scroll_position,s.last_read_at,coalesce(c.cached_chapters,0),coalesce(c.total_chapters,0),coalesce(c.state,'idle'),c.last_error,s.completed,s.alternate_sources,s.group_name,s.cover_url,s.book_kind,s.variable,p.position_ms,coalesce(s.catalog_chapters,0),coalesce(p.position_started,0),s.latest_chapter_title,s.latest_chapter_time,s.last_check_time,s.last_check_count,coalesce(s.can_update,1),coalesce(s.update_error,0) from book_shelf s left join reading_progress p on p.source_id=s.source_id and p.book_url=s.book_url left join book_cache_status c on c.source_id=s.source_id and c.book_url=s.book_url where s.source_id=? and s.book_url=?""").use { it.setString(1, sourceId); it.setString(2, bookUrl); it.executeQuery().use { rs -> if (rs.next()) rs.toShelf() else null } }
+internal fun Database.getBookshelf(db: Connection, sourceId: String, bookUrl: String): BookshelfItem? = db.prepareStatement("""select s.source_id,s.book_url,s.name,s.author,s.toc_url,s.cover_key,p.chapter_index,p.scroll_position,s.last_read_at,coalesce(c.cached_chapters,0),coalesce(c.total_chapters,0),coalesce(c.state,'idle'),c.last_error,s.completed,s.alternate_sources,s.group_name,s.cover_url,s.book_kind,s.variable,p.position_ms,coalesce(s.catalog_chapters,0),coalesce(p.position_started,0),s.latest_chapter_title,s.latest_chapter_time,s.last_check_time,s.last_check_count,coalesce(s.can_update,1),coalesce(s.update_error,0),s.local_file_sha256,s.local_file_ext,s.local_file_size,s.local_delivery_mode,s.local_page_count from book_shelf s left join reading_progress p on p.source_id=s.source_id and p.book_url=s.book_url left join book_cache_status c on c.source_id=s.source_id and c.book_url=s.book_url where s.source_id=? and s.book_url=?""").use { it.setString(1, sourceId); it.setString(2, bookUrl); it.executeQuery().use { rs -> if (rs.next()) rs.toShelf() else null } }
 
 /**
  * 判断 `coverUrl` 是否为本服务自己的封面接口地址（自引用）。

@@ -67,7 +67,7 @@ export type ReadingProgress = { sourceId: string; bookUrl: string; chapterUrl: s
 /** 手机端进度文件（bookProgress/*.json）同步配置 */
 
 export type ProgressMergeResponse = { source: 'file' | 'database'; progress?: ReadingProgress; fileFound: boolean; alignedIndex?: number }
-export type BookshelfItem = { sourceId: string; bookUrl: string; name: string; author?: string; tocUrl: string; coverKey?: string; coverUrl?: string; chapterIndex?: number; scrollPosition?: number; lastReadAt: number; cachedChapters: number; totalChapters: number; catalogChapters: number; latestChapterTitle?: string | null; latestChapterTime: number; lastCheckTime: number; lastCheckCount: number; canUpdate: boolean; updateError: boolean; cacheState: 'idle' | 'pending' | 'caching' | 'ready' | 'failed' | 'paused'; cacheError?: string; completed: boolean; isUnread: boolean; isReading: boolean; isReadFinished: boolean; alternateSources?: SearchResult[]; groupName?: string; bookKind?: string; variable?: string }
+export type BookshelfItem = { sourceId: string; bookUrl: string; name: string; author?: string; tocUrl: string; coverKey?: string; coverUrl?: string; chapterIndex?: number; scrollPosition?: number; lastReadAt: number; cachedChapters: number; totalChapters: number; catalogChapters: number; latestChapterTitle?: string | null; latestChapterTime: number; lastCheckTime: number; lastCheckCount: number; canUpdate: boolean; updateError: boolean; cacheState: 'idle' | 'pending' | 'caching' | 'ready' | 'failed' | 'paused'; cacheError?: string; completed: boolean; isUnread: boolean; isReading: boolean; isReadFinished: boolean; alternateSources?: SearchResult[]; groupName?: string; bookKind?: string; variable?: string; localFileSha256?: string; localFileExt?: string; localFileSize?: number; localDeliveryMode?: string; localPageCount?: number }
 export type BookshelfWrite = { sourceId: string; bookUrl: string; name: string; author?: string; tocUrl: string; coverUrl?: string; alternateSources?: SearchResult[]; groupName?: string; bookKind?: string; catalogChapters?: number }
 export type BookshelfRefreshTarget = { sourceId: string; bookUrl: string }
 export type BookshelfRefreshItemStatus = { sourceId: string; bookUrl: string; name: string; state: 'queued' | 'running' | 'succeeded' | 'failed'; error?: string | null; previousChapters: number; totalChapters: number; newChapters: number }
@@ -488,8 +488,59 @@ export type NetworkImportPreview = {
   invalidCount: number
   sources: NetworkImportPreviewItem[]
 }
-export type LocalBookImportItem = { filename: string; success: boolean; bookUrl?: string; name?: string; author?: string; totalChapters: number; error?: string }
-export type LocalBookImportResponse = { total: number; imported: number; failed: number; results: LocalBookImportItem[] }
+export type LocalBookImportItem = {
+  filename: string
+  success: boolean
+  bookUrl?: string
+  name?: string
+  author?: string
+  totalChapters: number
+  error?: string
+  status?: 'imported' | 'duplicate' | 'replaced' | 'failed'
+  sha256?: string
+  fileExt?: string
+  fileSize?: number
+  deliveryMode?: string
+  existingBookUrl?: string
+  existingName?: string
+}
+export type LocalBookImportResponse = {
+  total: number
+  imported: number
+  failed: number
+  results: LocalBookImportItem[]
+  duplicated?: number
+  replaced?: number
+}
+export type LocalBookImportJobStatus = {
+  jobId: string
+  state: 'queued' | 'processing' | 'completed' | 'failed'
+  total: number
+  processed: number
+  imported: number
+  duplicated: number
+  replaced: number
+  failed: number
+  results: LocalBookImportItem[]
+  error?: string | null
+}
+export type LocalBookUploadOptions = {
+  deliveryMode?: 'raw_file' | 'parsed_epub'
+  duplicateAction?: 'skip' | 'replace' | 'keep_both'
+  replaceBookUrl?: string
+  onProgress?: (loaded: number, total: number, percent: number) => void
+}
+export type LocalComicPage = {
+  index: number
+  name: string
+  url: string
+}
+export type LocalComicPagesResponse = {
+  bookUrl: string
+  name: string
+  totalPages: number
+  pages: LocalComicPage[]
+}
 /** 单本本地书的重新解析结果。`status` 取 `reparsed` / `skipped` / `failed`。 */
 export type LocalReparseItem = { bookUrl: string; name: string; chapters: number; status: 'reparsed' | 'skipped' | 'failed'; error?: string | null }
 export type LocalReparseResponse = { total: number; reparsed: number; skipped: number; failed: number; chapters: number; items: LocalReparseItem[] }
@@ -869,6 +920,58 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
     throw new ApiRequestError(body.error?.message ?? body.message ?? i18n.t('toast.requestFailed', '请求失败'), response.status, body.error?.code)
   }
   return response.status === 204 ? undefined as T : response.json() as Promise<T>
+}
+
+function uploadMultipartWithProgress<T>(
+  url: string,
+  files: File[],
+  options?: LocalBookUploadOptions,
+): Promise<T> {
+  const formData = new FormData()
+  if (options?.deliveryMode) formData.append('deliveryMode', options.deliveryMode)
+  if (options?.duplicateAction) formData.append('duplicateAction', options.duplicateAction)
+  if (options?.replaceBookUrl) formData.append('replaceBookUrl', options.replaceBookUrl)
+  for (const file of files) {
+    formData.append('file', file, file.name)
+  }
+  return new Promise<T>((resolve, reject) => {
+    const xhr = new XMLHttpRequest()
+    xhr.open('POST', url, true)
+    xhr.withCredentials = true
+    if (csrfToken) xhr.setRequestHeader('X-CSRF-Token', csrfToken)
+    xhr.setRequestHeader('Accept-Language', getCurrentLocale())
+    if (options?.onProgress) {
+      xhr.upload.onprogress = event => {
+        if (event.lengthComputable && event.total > 0) {
+          const percent = Math.min(100, Math.max(0, Math.round((event.loaded / event.total) * 100)))
+          options.onProgress?.(event.loaded, event.total, percent)
+        }
+      }
+    }
+    xhr.onerror = () => reject(new Error(i18n.t('shelf.importLocalBooksFailed', '本地书籍上传失败')))
+    xhr.onabort = () => reject(new Error('上传已取消'))
+    xhr.onload = () => {
+      let body: unknown = null
+      try {
+        body = xhr.responseText ? JSON.parse(xhr.responseText) : null
+      } catch {
+        body = null
+      }
+      if (xhr.status >= 200 && xhr.status < 300) {
+        resolve(body as T)
+      } else {
+        const errBody = body as { message?: string; error?: { message?: string; code?: string } } | null
+        reject(
+          new ApiRequestError(
+            errBody?.error?.message ?? errBody?.message ?? xhr.statusText ?? i18n.t('shelf.importLocalBooksFailed', '本地书籍上传失败'),
+            xhr.status,
+            errBody?.error?.code,
+          ),
+        )
+      }
+    }
+    xhr.send(formData)
+  })
 }
 
 export const api = {
@@ -1262,27 +1365,20 @@ export const api = {
     request<LocalReparseResponse>('/api/bookshelf/reparse-local', { method: 'POST', body: JSON.stringify(filter ?? {}) }),
   // customVariable：书籍变量里的 `custom` 键（Legado 的 `putCustomVariable`）。
   // 省略 = 不动已有变量；传字符串 = 写入。有声书用它切换朗读者/音色。
-  updateBookshelfInfo: (data: { sourceId: string; bookUrl: string; name: string; author?: string; coverUrl?: string; coverKey?: string; groupName?: string; alternateSources?: SearchResult[]; customVariable?: string }) => request<BookshelfItem>('/api/bookshelf/info', { method: 'PUT', body: JSON.stringify(data) }),
+  updateBookshelfInfo: (data: { sourceId: string; bookUrl: string; name: string; author?: string; coverUrl?: string; coverKey?: string; groupName?: string; alternateSources?: SearchResult[]; customVariable?: string; localDeliveryMode?: string }) => request<BookshelfItem>('/api/bookshelf/info', { method: 'PUT', body: JSON.stringify(data) }),
   switchBookshelfSource: (value: BookshelfSourceSwitch) => request<BookshelfItem>('/api/bookshelf/switch-source', { method: 'POST', body: JSON.stringify(value) }),
-  importLocalBooks: async (files: File[]): Promise<LocalBookImportResponse> => {
-    const formData = new FormData()
-    for (const file of files) {
-      formData.append('file', file, file.name)
-    }
-    const headers = new Headers()
-    if (csrfToken) headers.set('X-CSRF-Token', csrfToken)
-    const response = await fetch('/api/bookshelf/import-local', {
-      method: 'POST',
-      headers,
-      credentials: 'same-origin',
-      body: formData,
-    })
-    if (!response.ok) {
-      const err = await response.json().catch(() => ({ message: response.statusText })) as { message?: string }
-      throw new Error(err.message ?? i18n.t('shelf.importLocalBooksFailed', '本地书籍上传失败'))
-    }
-    return response.json() as Promise<LocalBookImportResponse>
+  importLocalBooks: (files: File[], options?: LocalBookUploadOptions): Promise<LocalBookImportResponse> => {
+    return uploadMultipartWithProgress<LocalBookImportResponse>('/api/bookshelf/import-local', files, options)
   },
+  startLocalBookImportJob: (files: File[], options?: LocalBookUploadOptions): Promise<LocalBookImportJobStatus> => {
+    return uploadMultipartWithProgress<LocalBookImportJobStatus>('/api/bookshelf/import-local/jobs', files, options)
+  },
+  getLocalBookImportJob: (jobId: string): Promise<LocalBookImportJobStatus> =>
+    request<LocalBookImportJobStatus>(`/api/bookshelf/import-local/jobs/${encodeURIComponent(jobId)}`),
+  localBookFileUrl: (bookUrl: string, download = false, version?: string): string =>
+    `/api/bookshelf/local-file?bookUrl=${encodeURIComponent(bookUrl)}${download ? '&download=1' : ''}${version ? `&v=${encodeURIComponent(version)}` : ''}`,
+  localComicPages: (bookUrl: string): Promise<LocalComicPagesResponse> =>
+    request<LocalComicPagesResponse>(`/api/bookshelf/local-comic/pages?bookUrl=${encodeURIComponent(bookUrl)}`),
   bookGroups: () => request<BookGroup[]>('/api/bookshelf/groups'),
   createBookGroup: (name: string) => request<BookGroup>('/api/bookshelf/groups', { method: 'POST', body: JSON.stringify({ name }) }),
   renameBookGroup: (oldName: string, newName: string) => request<BookGroup>('/api/bookshelf/groups/rename', { method: 'PUT', body: JSON.stringify({ oldName, newName }) }),

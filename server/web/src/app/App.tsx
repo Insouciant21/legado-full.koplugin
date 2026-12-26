@@ -343,6 +343,10 @@ export default function App() {
         bookUrl: item.bookUrl,
         chapters,
         bookKind: item.bookKind,
+        localFileExt: item.localFileExt,
+        localFileSha256: item.localFileSha256,
+        localDeliveryMode: item.localDeliveryMode,
+        localPageCount: item.localPageCount,
         progress: mergedProgress || (item.chapterIndex !== undefined ? {
           sourceId: item.sourceId,
           bookUrl: item.bookUrl,
@@ -370,6 +374,10 @@ export default function App() {
           updatedAt: item.lastReadAt,
         },
         bookKind: item.bookKind,
+        localFileExt: item.localFileExt,
+        localFileSha256: item.localFileSha256,
+        localDeliveryMode: item.localDeliveryMode,
+        localPageCount: item.localPageCount,
       }, resumeIdx, 'shelf')
       toast.warning(t('reader.slowSourceOfflineFallback', '书源网络较慢，已为您进入离线阅读模式'))
     }

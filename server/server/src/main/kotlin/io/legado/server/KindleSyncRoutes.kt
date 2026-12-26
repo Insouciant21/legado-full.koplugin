@@ -137,6 +137,12 @@ private fun ApplicationCall.requireKindleReaderOrAdmin(
     return null
 }
 
+private fun ApplicationCall.deviceCapabilities(): KindleDeviceCapabilities =
+    KindleDeviceCapabilities.fromHeaders(
+        request.headers["X-Legado-Raw-Formats"],
+        request.headers["X-Legado-Max-Artifact-Bytes"],
+    )
+
 fun Route.kindleSyncRoutes(
     auth: AuthService,
     service: KindleSyncService,
@@ -403,7 +409,14 @@ fun Route.kindleSyncRoutes(
         get("/sync") { call.kindleRequest {
             val device = call.requireKindleDevice(service)
             val params = call.request.queryParameters
-            call.respondKindle(service.sync(device, params["cursor"], includeShelfGroups = params["shelf_groups"] == "1"))
+            call.respondKindle(
+                service.sync(
+                    device,
+                    params["cursor"],
+                    includeShelfGroups = params["shelf_groups"] == "1",
+                    capabilities = call.deviceCapabilities(),
+                ),
+            )
         } }
         get("/bundles/{bundle_id}") { call.kindleRequest {
             val device = call.requireKindleDevice(service)
@@ -452,7 +465,7 @@ fun Route.kindleSyncRoutes(
             val bookId = call.parameters["book_id"] ?: throw KindleSyncException(400, "invalid_request", "缺少书籍编号")
             val exported = service.exportEpub(bookId)
             val path = service.exportPath(bookId, exported.filename)
-            call.response.header(HttpHeaders.ContentType, "application/epub+zip")
+            call.response.header(HttpHeaders.ContentType, exported.mediaType)
             call.response.header(HttpHeaders.ContentDisposition, "attachment; filename=\"${exported.filename}\"")
             call.response.header(HttpHeaders.ETag, "\"${exported.sha256}\"")
             call.respondFile(path.toFile())
@@ -474,7 +487,13 @@ fun Route.kindleSyncRoutes(
         } }
         get("/sync/library") { call.kindleRequest {
             val device = call.requireKindleDevice(service)
-            call.respondKindle(service.syncV2Library(device, call.request.queryParameters["cursor"]))
+            call.respondKindle(
+                service.syncV2Library(
+                    device,
+                    call.request.queryParameters["cursor"],
+                    capabilities = call.deviceCapabilities(),
+                ),
+            )
         } }
         post("/sync/library/ack") { call.kindleRequest {
             val device = call.requireKindleDevice(service)

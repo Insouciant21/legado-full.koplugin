@@ -15,7 +15,15 @@ import { BookCover } from '../../BookCover'
 import { CacheConcurrencyDialog } from '../../CacheConcurrencyDialog'
 import { Icon } from '../../icons'
 import { parseBookVariables, readCustomVariable } from '../../lib/bookVariables'
-import { isLocalBook } from '../../localBook'
+import {
+  canToggleDeliveryMode,
+  defaultDeliveryMode,
+  formatFileSize,
+  isFixedLayoutExt,
+  isLocalBook,
+  type LocalDeliveryMode,
+  normalizeLocalExt,
+} from '../../localBook'
 import { ReaderTheme } from '../../readerSettings'
 import { cleanAuthor, cleanTitle } from '../../searchFilters'
 import { ClearCacheScope } from '../../shelfClearCache'
@@ -59,6 +67,18 @@ export function BookInfoEditModal({
   const [uploadingCover, setUploadingCover] = useState(false)
   const [alternateSources, setAlternateSources] = useState<SearchResult[]>(item.alternateSources || [])
   const [customVariable, setCustomVariable] = useState(() => readCustomVariable(item.variable))
+  const localItem = isLocalBook(item)
+  const localExt = normalizeLocalExt(item.localFileExt)
+  const canSwitchDelivery = localItem && (localExt === null || canToggleDeliveryMode(localExt))
+  const initialDeliveryMode: LocalDeliveryMode = item.localDeliveryMode === 'parsed_epub'
+    ? 'parsed_epub'
+    : item.localDeliveryMode === 'raw_file'
+      ? 'raw_file'
+      : localExt === null
+        ? 'raw_file'
+        : defaultDeliveryMode(localExt)
+  const [localDeliveryMode, setLocalDeliveryMode] = useState<LocalDeliveryMode>(initialDeliveryMode)
+  const [deliveryModeDirty, setDeliveryModeDirty] = useState(false)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
   const fileInputRef = useRef<HTMLInputElement | null>(null)
@@ -215,6 +235,7 @@ export function BookInfoEditModal({
         groupName: groupName || undefined,
         alternateSources,
         customVariable,
+        ...(canSwitchDelivery && deliveryModeDirty ? { localDeliveryMode } : null),
       })
       toast.success(t('shelf.bookInfoUpdated', '《{{name}}》信息已更新', { name: updated.name }))
       onSaved(updated)
@@ -506,6 +527,57 @@ export function BookInfoEditModal({
             placeholder="custom（如音色编号）"
           />
         </div>
+
+        {localItem && (
+          <>
+            <M3Divider />
+            <div className="m3-stack" style={{ gap: 10 }}>
+              <div className="m3-between m3-wrap" style={{ gap: 8 }}>
+                <div className="m3-row m3-gap-2">
+                  <span className="m3-label-md">本地源文件</span>
+                  {localExt && <M3Tag tone="secondary">{localExt.toUpperCase()}</M3Tag>}
+                  {item.localFileSize != null && (
+                    <span className="m3-body-xs m3-muted">{formatFileSize(item.localFileSize)}</span>
+                  )}
+                </div>
+                <M3Button
+                  size="xs"
+                  variant="outlined"
+                  tone="neutral"
+                  icon={<Icon name="download" size={14} />}
+                  onClick={() => {
+                    const a = document.createElement('a')
+                    a.href = api.localBookFileUrl(item.bookUrl, true, item.localFileSha256)
+                    a.download = `${item.name}${localExt ? `.${localExt}` : ''}`
+                    a.click()
+                  }}
+                >
+                  下载原文件
+                </M3Button>
+              </div>
+              {canSwitchDelivery ? (
+                <M3Select
+                  label="Kindle 同步方式"
+                  value={localDeliveryMode}
+                  onChange={val => {
+                    setLocalDeliveryMode(val as LocalDeliveryMode)
+                    setDeliveryModeDirty(true)
+                  }}
+                  options={[
+                    { value: 'raw_file', label: '原文件直传（默认，保留原排版与插图）' },
+                    { value: 'parsed_epub', label: '重新打包为纯文本 EPUB（可选）' },
+                  ]}
+                />
+              ) : (
+                <div className="m3-body-xs m3-muted">
+                  {isFixedLayoutExt(localExt)
+                    ? 'Kindle 同步方式：原文件直传（固定版式/漫画保持原文件下发至 KOReader）'
+                    : 'Kindle 同步方式：自动打包为精简 EPUB 下发至 KOReader'}
+                </div>
+              )}
+            </div>
+          </>
+        )}
 
         {error && <M3Alert tone="error">{error}</M3Alert>}
       </form>

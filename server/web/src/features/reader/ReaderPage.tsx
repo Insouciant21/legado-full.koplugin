@@ -1,7 +1,10 @@
 import type { SourceSummary } from '../../api'
+import { isComicArchiveExt, isLocalBook, isPdfExt } from '../../localBook'
 import type { OpenBook } from '../../openBook'
 import type { ReaderTheme } from '../../readerSettings'
 import { TextReaderScreen } from '../../TextReaderScreen'
+import { LocalComicViewer } from './LocalComicViewer'
+import { LocalPdfViewer } from './LocalPdfViewer'
 
 export default function ReaderPage({
   book,
@@ -20,6 +23,25 @@ export default function ReaderPage({
   onThemeChange?: (theme: ReaderTheme) => void
   source?: SourceSummary
 }) {
+  const local = isLocalBook({ sourceId: book.details.sourceId, bookUrl: book.bookUrl })
+  if (local && isPdfExt(book.localFileExt)) {
+    return (
+      <LocalPdfViewer
+        openBook={book}
+        onClose={onClose}
+        onBookChange={onBookChange}
+      />
+    )
+  }
+  if (local && isComicArchiveExt(book.localFileExt)) {
+    return (
+      <LocalComicViewer
+        openBook={book}
+        onClose={onClose}
+        onBookChange={onBookChange}
+      />
+    )
+  }
   return (
     <TextReaderScreen
       openBook={book}
