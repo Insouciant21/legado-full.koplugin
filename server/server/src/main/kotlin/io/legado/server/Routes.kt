@@ -14,6 +14,7 @@ internal class ApiRouteContext(
     val subscriptions: SubscriptionService,
     val bookCache: BookCacheService,
     val localBooksDirectory: Path,
+    val localBookImport: LocalBookImportService,
     val progressSync: BookProgressSync,
     val webDavStorage: WebDavStorage,
     val imageCache: ImageCache,
@@ -77,7 +78,9 @@ fun Route.apiRoutes(
     browserRuntime: BrowserRuntime? = null,
     bookshelfRefresh: BookshelfRefreshService,
     rssFeed: RssFeedService? = null,
+    localBookImport: LocalBookImportService? = null,
 ) {
+    val effectiveLocalBookImport = localBookImport ?: LocalBookImportService(localBooksDirectory, coverCache, database)
     val effectiveRssFeed = rssFeed ?: RssFeedService(
         database = database,
         runner = runner,
@@ -91,6 +94,7 @@ fun Route.apiRoutes(
         subscriptions = subscriptions,
         bookCache = bookCache,
         localBooksDirectory = localBooksDirectory,
+        localBookImport = effectiveLocalBookImport,
         progressSync = progressSync,
         webDavStorage = webDavStorage,
         imageCache = imageCache,

@@ -78,6 +78,7 @@ internal fun Database.migrateBookshelf(db: Connection) {
     if ("local_file_ext" !in columns) db.createStatement().use { it.executeUpdate("alter table book_shelf add column local_file_ext text") }
     if ("local_file_size" !in columns) db.createStatement().use { it.executeUpdate("alter table book_shelf add column local_file_size integer") }
     if ("local_delivery_mode" !in columns) db.createStatement().use { it.executeUpdate("alter table book_shelf add column local_delivery_mode text") }
+    if ("local_page_count" !in columns) db.createStatement().use { it.executeUpdate("alter table book_shelf add column local_page_count integer") }
     db.createStatement().use { it.executeUpdate("create index if not exists idx_book_shelf_local_sha256 on book_shelf(local_file_sha256)") }
     backfillCatalogChapters(db)
     backfillBookKind(db)

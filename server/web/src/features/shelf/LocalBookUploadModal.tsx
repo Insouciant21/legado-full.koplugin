@@ -44,27 +44,37 @@ export function LocalBookUploadModal({ open, initialFiles, onClose, onImported }
   const [replacingIndex, setReplacingIndex] = useState<number | null>(null)
   const inputRef = useRef<HTMLInputElement | null>(null)
   const pollTimerRef = useRef<number | null>(null)
-  const fileMapRef = useRef<Map<string, File>>(new Map())
+  const mountedRef = useRef(true)
+  const generationRef = useRef(0)
+  // 不可变按提交顺序保存文件数组，与服务端 results 按下标严格一一对应，避免同名文件互相覆盖
+  const uploadedFilesRef = useRef<File[]>([])
 
   const clearPoll = () => {
     if (pollTimerRef.current !== null) {
-      window.clearInterval(pollTimerRef.current)
+      window.clearTimeout(pollTimerRef.current)
       pollTimerRef.current = null
     }
   }
 
   useEffect(() => {
-    return () => clearPoll()
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+      generationRef.current += 1
+      clearPoll()
+    }
   }, [])
 
   useEffect(() => {
-    if (!open) return
+    generationRef.current += 1
     clearPoll()
+    if (!open) return
     setPhase('idle')
     setUploadPercent(0)
     setJobStatus(null)
     setError('')
     setReplacingIndex(null)
+    uploadedFilesRef.current = []
     if (initialFiles && initialFiles.length > 0) {
       const supported = initialFiles.filter(f => isSupportedLocalFile(f.name))
       const rejected = initialFiles.length - supported.length
@@ -106,7 +116,8 @@ export function LocalBookUploadModal({ open, initialFiles, onClose, onImported }
 
   const busy = phase === 'uploading' || phase === 'processing'
 
-  const finishJob = async (status: LocalBookImportJobStatus) => {
+  const finishJob = async (status: LocalBookImportJobStatus, gen: number) => {
+    if (!mountedRef.current || generationRef.current !== gen) return
     clearPoll()
     setJobStatus(status)
     setPhase('done')
@@ -126,50 +137,68 @@ export function LocalBookUploadModal({ open, initialFiles, onClose, onImported }
     }
   }
 
+  const schedulePoll = (jobId: string, gen: number) => {
+    clearPoll()
+    pollTimerRef.current = window.setTimeout(() => {
+      if (!mountedRef.current || generationRef.current !== gen) return
+      void api.getLocalBookImportJob(jobId).then(latest => {
+        if (!mountedRef.current || generationRef.current !== gen) return
+        setJobStatus(latest)
+        if (latest.state === 'completed' || latest.state === 'failed') {
+          void finishJob(latest, gen)
+        } else {
+          schedulePoll(jobId, gen)
+        }
+      }).catch(err => {
+        if (!mountedRef.current || generationRef.current !== gen) return
+        clearPoll()
+        setPhase('idle')
+        setError(err instanceof Error ? err.message : '查询导入任务状态失败')
+      })
+    }, 600)
+  }
+
   const handleStartUpload = async () => {
     if (files.length === 0 || busy) return
+    const gen = ++generationRef.current
+    clearPoll()
     setError('')
     setPhase('uploading')
     setUploadPercent(0)
     setJobStatus(null)
-    const map = new Map<string, File>()
-    for (const f of files) map.set(f.name, f)
-    fileMapRef.current = map
+    const snapshotFiles = [...files]
+    uploadedFilesRef.current = snapshotFiles
 
     try {
-      const initial = await api.startLocalBookImportJob(files, {
+      const initial = await api.startLocalBookImportJob(snapshotFiles, {
         deliveryMode,
         duplicateAction,
-        onProgress: (_loaded, _total, percent) => setUploadPercent(percent),
+        onProgress: (_loaded, _total, percent) => {
+          if (mountedRef.current && generationRef.current === gen) {
+            setUploadPercent(percent)
+          }
+        },
       })
+      if (!mountedRef.current || generationRef.current !== gen) return
       setUploadPercent(100)
       setJobStatus(initial)
       if (initial.state === 'completed' || initial.state === 'failed') {
-        await finishJob(initial)
+        await finishJob(initial, gen)
         return
       }
       setPhase('processing')
-      pollTimerRef.current = window.setInterval(() => {
-        void api.getLocalBookImportJob(initial.jobId).then(latest => {
-          setJobStatus(latest)
-          if (latest.state === 'completed' || latest.state === 'failed') {
-            void finishJob(latest)
-          }
-        }).catch(err => {
-          clearPoll()
-          setPhase('idle')
-          setError(err instanceof Error ? err.message : '查询导入任务状态失败')
-        })
-      }, 600)
+      schedulePoll(initial.jobId, gen)
     } catch (err) {
+      if (!mountedRef.current || generationRef.current !== gen) return
       setPhase('idle')
       setError(err instanceof Error ? err.message : t('shelf.importLocalBooksFailed', '导入本地书籍失败'))
     }
   }
 
   const handleReplaceDuplicate = async (resultIndex: number, item: LocalBookImportItem) => {
-    const file = fileMapRef.current.get(item.filename)
+    const file = uploadedFilesRef.current[resultIndex]
     if (!file || replacingIndex !== null) return
+    const gen = generationRef.current
     setReplacingIndex(resultIndex)
     try {
       const resp = await api.importLocalBooks([file], {
@@ -177,6 +206,7 @@ export function LocalBookUploadModal({ open, initialFiles, onClose, onImported }
         duplicateAction: 'replace',
         replaceBookUrl: item.existingBookUrl || item.bookUrl,
       })
+      if (!mountedRef.current || generationRef.current !== gen) return
       const updatedItem = resp.results[0]
       if (updatedItem) {
         setJobStatus(prev => {
@@ -198,9 +228,11 @@ export function LocalBookUploadModal({ open, initialFiles, onClose, onImported }
         }
       }
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : '替换文件失败')
+      if (mountedRef.current) {
+        toast.error(err instanceof Error ? err.message : '替换文件失败')
+      }
     } finally {
-      setReplacingIndex(null)
+      if (mountedRef.current) setReplacingIndex(null)
     }
   }
 
@@ -246,7 +278,10 @@ export function LocalBookUploadModal({ open, initialFiles, onClose, onImported }
             <M3Button
               variant="tonal"
               onClick={() => {
+                generationRef.current += 1
+                clearPoll()
                 setFiles([])
+                uploadedFilesRef.current = []
                 setJobStatus(null)
                 setPhase('idle')
                 setUploadPercent(0)
@@ -276,10 +311,18 @@ export function LocalBookUploadModal({ open, initialFiles, onClose, onImported }
 
         {phase !== 'done' && (
           <div
-            onDragOver={e => { e.preventDefault(); if (!busy) setDragOver(true) }}
-            onDragLeave={e => { if (!e.currentTarget.contains(e.relatedTarget as Node)) setDragOver(false) }}
+            onDragOver={e => {
+              e.preventDefault()
+              e.stopPropagation()
+              if (!busy) setDragOver(true)
+            }}
+            onDragLeave={e => {
+              e.stopPropagation()
+              if (!e.currentTarget.contains(e.relatedTarget as Node)) setDragOver(false)
+            }}
             onDrop={e => {
               e.preventDefault()
+              e.stopPropagation()
               setDragOver(false)
               if (!busy && e.dataTransfer.files?.length) appendFiles(e.dataTransfer.files)
             }}
@@ -322,7 +365,7 @@ export function LocalBookUploadModal({ open, initialFiles, onClose, onImported }
             onChange={val => setDuplicateAction(val as LocalDuplicateAction)}
             options={[
               { value: 'skip', label: '跳过重复文件（默认）' },
-              { value: 'replace', label: '替换原文件并保留阅读进度' },
+              { value: 'replace', label: '替换同 SHA 原文件并保留阅读进度' },
               { value: 'keep_both', label: '作为新书同时保留' },
             ]}
           />
@@ -418,6 +461,7 @@ export function LocalBookUploadModal({ open, initialFiles, onClose, onImported }
                       : status === 'duplicate'
                         ? '重复'
                         : '失败'
+                  const canReplace = status === 'duplicate' && Boolean(uploadedFilesRef.current[idx])
                   return (
                     <M3Card key={`${item.filename}:${idx}`} variant="outlined" style={{ padding: '8px 10px' }}>
                       <div className="m3-between" style={{ gap: 8 }}>
@@ -435,7 +479,7 @@ export function LocalBookUploadModal({ open, initialFiles, onClose, onImported }
                               : item.error || '导入失败'}
                           </div>
                         </div>
-                        {status === 'duplicate' && fileMapRef.current.has(item.filename) && (
+                        {canReplace && (
                           <M3Button
                             size="xs"
                             variant="tonal"

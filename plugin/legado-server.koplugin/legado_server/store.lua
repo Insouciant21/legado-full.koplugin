@@ -25,6 +25,12 @@ local ARTIFACT_ALLOWED_EXTENSIONS = {
     cbr = true,
 }
 
+local FIXED_LAYOUT_EXTENSIONS = {
+    pdf = true,
+    cbz = true,
+    cbr = true,
+}
+
 local function artifact_extension(descriptor)
     if type(descriptor) ~= "table" then return "epub" end
     local ext = type(descriptor.file_ext) == "string" and descriptor.file_ext:lower() or nil
@@ -35,11 +41,17 @@ end
 
 local function valid_artifact_media_type(descriptor)
     if type(descriptor) ~= "table" or type(descriptor.media_type) ~= "string" then return false end
-    if not ARTIFACT_MEDIA_EXTENSIONS[descriptor.media_type] then return false end
+    local expected_ext = ARTIFACT_MEDIA_EXTENSIONS[descriptor.media_type]
+    if not expected_ext then return false end
     if descriptor.file_ext ~= nil then
-        if type(descriptor.file_ext) ~= "string" or not ARTIFACT_ALLOWED_EXTENSIONS[descriptor.file_ext:lower()] then
+        if type(descriptor.file_ext) ~= "string" or descriptor.file_ext:lower() ~= expected_ext then
             return false
         end
+    end
+    if descriptor.fixed_layout ~= nil then
+        if type(descriptor.fixed_layout) ~= "boolean" then return false end
+        local expected_fixed = FIXED_LAYOUT_EXTENSIONS[expected_ext] == true
+        if descriptor.fixed_layout ~= expected_fixed then return false end
     end
     return true
 end
@@ -714,17 +726,14 @@ function Store:install_book_epub(book_id, descriptor, fetch)
             and valid_artifact_media_type(descriptor)
             and identifier(descriptor.binding_version) and identifier(descriptor.toc_version),
             "invalid published artifact descriptor")
-        local active_ext = artifact_extension(descriptor)
         local target = self:epub_path(book_id, descriptor)
         if self.fs:exists(target) and self.fs:size(target) == descriptor.size_bytes
         then
             if self:epub_verification_matches(book_id, descriptor) then
-                self:_cleanup_other_artifacts(book_id, active_ext)
                 return true
             end
             if self.digest_file(target) == descriptor.sha256 then
                 need(self:_record_epub_verification(book_id, descriptor))
-                self:_cleanup_other_artifacts(book_id, active_ext)
                 return true
             end
         end
@@ -740,7 +749,6 @@ function Store:install_book_epub(book_id, descriptor, fetch)
             else
                 need(self.fs:rename(pending, target))
                 need(self:_record_epub_verification(book_id, descriptor))
-                self:_cleanup_other_artifacts(book_id, active_ext)
                 return true
             end
         end
@@ -763,7 +771,6 @@ function Store:install_book_epub(book_id, descriptor, fetch)
         if complete then
             need(self.fs:rename(pending, target))
             need(self:_record_epub_verification(book_id, descriptor))
-            self:_cleanup_other_artifacts(book_id, active_ext)
             return true
         end
         need(fetched, type(fetch_err) == "table" and fetch_err.message or fetch_err)
@@ -774,7 +781,6 @@ function Store:install_book_epub(book_id, descriptor, fetch)
         end
         need(self.fs:rename(pending, target))
         need(self:_record_epub_verification(book_id, descriptor))
-        self:_cleanup_other_artifacts(book_id, active_ext)
         return true
     end)
 end
@@ -1049,6 +1055,12 @@ function Store:apply_sync(response)
             need(self:_save("progress", progress))
         end)
         self:_save("state", next_state)
+        -- Only clean up stale format artifacts AFTER the new shelf snapshot is durably saved.
+        for book_index, book in ipairs(response.books) do
+            if not self:is_null(book.epub) then
+                self:_cleanup_other_artifacts(book.book_id, artifact_extension(book.epub))
+            end
+        end
         -- The old cursor deliberately remains until the server has accepted
         -- this exact ack. A crash between activation and ack is recoverable.
         return true, true
@@ -1153,6 +1165,12 @@ function Store:apply_v2_library(response)
             last_sync_id = stream.last_sync_id,
         }
         need(self:_save("state", next_state))
+        -- Only clean up stale format artifacts AFTER the new shelf snapshot is durably saved.
+        for book_index, wire_book in ipairs(response.books) do
+            if not self:is_null(wire_book.epub) then
+                self:_cleanup_other_artifacts(wire_book.book_id, artifact_extension(wire_book.epub))
+            end
+        end
         return true, true
     end)
 end

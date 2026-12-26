@@ -1,6 +1,7 @@
 package io.legado.server
 
 import java.nio.file.Files
+import java.nio.file.LinkOption
 import java.nio.file.Path
 
 /**
@@ -203,34 +204,51 @@ object LocalBookFormats {
         return null
     }
 
+    private val STRICT_BOOK_ID_REGEX = Regex("^[A-Za-z0-9_-]{1,64}$")
+
+    fun isValidBookId(bookId: String?): Boolean =
+        !bookId.isNullOrBlank() && STRICT_BOOK_ID_REGEX.matches(bookId)
+
     /**
      * 在 `local_books` 目录定位 `<bookId>.<ext>` 原始文件。
      * 先按已知 ext 精确匹配，找不到再扫 `<bookId>.*`。
+     * 严格校验规范化路径归属目录且拒绝符号链接。
      */
     fun findLocalBookFile(localBooksDirectory: Path, bookId: String, preferredExt: String? = null): Path? {
-        if (bookId.isBlank() || '/' in bookId || '\\' in bookId || ".." in bookId) return null
-        if (!Files.isDirectory(localBooksDirectory)) return null
+        if (!isValidBookId(bookId)) return null
+        val root = localBooksDirectory.toAbsolutePath().normalize()
+        if (!Files.isDirectory(root, LinkOption.NOFOLLOW_LINKS)) return null
+
+        fun safeRegular(candidate: Path): Path? {
+            val normalized = candidate.toAbsolutePath().normalize()
+            if (!normalized.startsWith(root)) return null
+            if (!Files.isRegularFile(normalized, LinkOption.NOFOLLOW_LINKS)) return null
+            return normalized
+        }
+
         val normExt = normalizeExtension(preferredExt)
         if (normExt != null) {
-            val direct = localBooksDirectory.resolve("$bookId.$normExt")
-            if (Files.isRegularFile(direct)) return direct
+            safeRegular(root.resolve("$bookId.$normExt"))?.let { return it }
             if (normExt == "txt") {
-                val alt = localBooksDirectory.resolve("$bookId.text")
-                if (Files.isRegularFile(alt)) return alt
+                safeRegular(root.resolve("$bookId.text"))?.let { return it }
             }
         }
-        return Files.list(localBooksDirectory).use { stream ->
-            stream.filter { Files.isRegularFile(it) && it.fileName.toString().startsWith("$bookId.") }
-                .findFirst()
-                .orElse(null)
-        }
+        return Files.list(root).use { stream ->
+            stream.filter { path ->
+                val name = path.fileName.toString()
+                name.startsWith("$bookId.") &&
+                    !name.endsWith(".rollback") &&
+                    !name.endsWith(".tmp") &&
+                    safeRegular(path) != null
+            }.findFirst().orElse(null)
+        }?.toAbsolutePath()?.normalize()
     }
 
-    /** 从 `local://<bookId>` 提取合法 `bookId`。 */
+    /** 从 `local://<bookId>` 严格提取合法 `bookId`（拒绝额外路径段与非法字符）。 */
     fun extractBookId(bookUrl: String): String? {
         if (!bookUrl.startsWith("local://")) return null
-        val id = bookUrl.removePrefix("local://").substringBefore('/').trim()
-        if (id.isEmpty() || '/' in id || '\\' in id || ".." in id) return null
-        return id
+        val id = bookUrl.removePrefix("local://")
+        if ('/' in id || '\\' in id) return null
+        return id.takeIf(::isValidBookId)
     }
 }

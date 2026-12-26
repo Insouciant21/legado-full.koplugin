@@ -67,7 +67,7 @@ export type ReadingProgress = { sourceId: string; bookUrl: string; chapterUrl: s
 /** 手机端进度文件（bookProgress/*.json）同步配置 */
 
 export type ProgressMergeResponse = { source: 'file' | 'database'; progress?: ReadingProgress; fileFound: boolean; alignedIndex?: number }
-export type BookshelfItem = { sourceId: string; bookUrl: string; name: string; author?: string; tocUrl: string; coverKey?: string; coverUrl?: string; chapterIndex?: number; scrollPosition?: number; lastReadAt: number; cachedChapters: number; totalChapters: number; catalogChapters: number; latestChapterTitle?: string | null; latestChapterTime: number; lastCheckTime: number; lastCheckCount: number; canUpdate: boolean; updateError: boolean; cacheState: 'idle' | 'pending' | 'caching' | 'ready' | 'failed' | 'paused'; cacheError?: string; completed: boolean; isUnread: boolean; isReading: boolean; isReadFinished: boolean; alternateSources?: SearchResult[]; groupName?: string; bookKind?: string; variable?: string; localFileSha256?: string; localFileExt?: string; localFileSize?: number; localDeliveryMode?: string }
+export type BookshelfItem = { sourceId: string; bookUrl: string; name: string; author?: string; tocUrl: string; coverKey?: string; coverUrl?: string; chapterIndex?: number; scrollPosition?: number; lastReadAt: number; cachedChapters: number; totalChapters: number; catalogChapters: number; latestChapterTitle?: string | null; latestChapterTime: number; lastCheckTime: number; lastCheckCount: number; canUpdate: boolean; updateError: boolean; cacheState: 'idle' | 'pending' | 'caching' | 'ready' | 'failed' | 'paused'; cacheError?: string; completed: boolean; isUnread: boolean; isReading: boolean; isReadFinished: boolean; alternateSources?: SearchResult[]; groupName?: string; bookKind?: string; variable?: string; localFileSha256?: string; localFileExt?: string; localFileSize?: number; localDeliveryMode?: string; localPageCount?: number }
 export type BookshelfWrite = { sourceId: string; bookUrl: string; name: string; author?: string; tocUrl: string; coverUrl?: string; alternateSources?: SearchResult[]; groupName?: string; bookKind?: string; catalogChapters?: number }
 export type BookshelfRefreshTarget = { sourceId: string; bookUrl: string }
 export type BookshelfRefreshItemStatus = { sourceId: string; bookUrl: string; name: string; state: 'queued' | 'running' | 'succeeded' | 'failed'; error?: string | null; previousChapters: number; totalChapters: number; newChapters: number }
@@ -1375,8 +1375,8 @@ export const api = {
   },
   getLocalBookImportJob: (jobId: string): Promise<LocalBookImportJobStatus> =>
     request<LocalBookImportJobStatus>(`/api/bookshelf/import-local/jobs/${encodeURIComponent(jobId)}`),
-  localBookFileUrl: (bookUrl: string, download = false): string =>
-    `/api/bookshelf/local-file?bookUrl=${encodeURIComponent(bookUrl)}${download ? '&download=1' : ''}`,
+  localBookFileUrl: (bookUrl: string, download = false, version?: string): string =>
+    `/api/bookshelf/local-file?bookUrl=${encodeURIComponent(bookUrl)}${download ? '&download=1' : ''}${version ? `&v=${encodeURIComponent(version)}` : ''}`,
   localComicPages: (bookUrl: string): Promise<LocalComicPagesResponse> =>
     request<LocalComicPagesResponse>(`/api/bookshelf/local-comic/pages?bookUrl=${encodeURIComponent(bookUrl)}`),
   bookGroups: () => request<BookGroup[]>('/api/bookshelf/groups'),

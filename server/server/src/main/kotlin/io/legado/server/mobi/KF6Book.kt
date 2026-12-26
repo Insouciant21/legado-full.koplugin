@@ -120,7 +120,7 @@ class KF6Book(
                 sections.add(section)
             }
         }
-        if (nextStart > 0) {
+        if (available > nextStart) {
             val last = sections.lastOrNull()
             val index = sections.size
             val start = nextStart

@@ -11,6 +11,7 @@ import kotlinx.serialization.json.JsonObject
 import org.jsoup.parser.Parser
 import org.slf4j.LoggerFactory
 import java.nio.file.Files
+import java.nio.file.LinkOption
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
 import java.security.MessageDigest
@@ -24,11 +25,49 @@ import java.util.zip.ZipOutputStream
 
 class KindleSyncException(val status: Int, val code: String, message: String) : RuntimeException(message)
 
+/**
+ * Kindle 插件能力协商（保证旧版插件在服务端升级原文件直传后仍可正常同步，不被 PDF/MOBI/CBZ 阻塞）。
+ * 未携带能力头的旧插件默认仅接受 `application/epub+zip` 且单文件 <= 128 MiB。
+ */
+data class KindleDeviceCapabilities(
+    val acceptedMediaTypes: Set<String> = DEFAULT_MEDIA_TYPES,
+    val maxArtifactBytes: Long = LEGACY_MAX_ARTIFACT_BYTES,
+) {
+    val fingerprint: String = "${acceptedMediaTypes.sorted().joinToString(",")}|$maxArtifactBytes"
+
+    fun supports(descriptor: KindleEpubDescriptor?): Boolean {
+        if (descriptor == null) return true
+        return descriptor.mediaType in acceptedMediaTypes && descriptor.sizeBytes <= maxArtifactBytes
+    }
+
+    companion object {
+        const val LEGACY_MAX_ARTIFACT_BYTES = 128L * 1024 * 1024
+        const val MAX_NEGOTIATED_ARTIFACT_BYTES = 512L * 1024 * 1024
+        val DEFAULT_MEDIA_TYPES: Set<String> = setOf("application/epub+zip")
+        val LEGACY = KindleDeviceCapabilities(DEFAULT_MEDIA_TYPES, LEGACY_MAX_ARTIFACT_BYTES)
+
+        fun fromHeaders(rawFormatsHeader: String?, maxArtifactBytesHeader: String?): KindleDeviceCapabilities {
+            val mediaTypes = linkedSetOf("application/epub+zip")
+            rawFormatsHeader?.split(',')?.forEach { token ->
+                val ext = LocalBookFormats.normalizeExtension(token)
+                if (ext != null && LocalBookFormats.supportsRawDelivery(ext)) {
+                    mediaTypes.add(LocalBookFormats.mediaTypeFor(ext))
+                }
+            }
+            val maxBytes = maxArtifactBytesHeader?.trim()?.toLongOrNull()
+                ?.coerceIn(LEGACY_MAX_ARTIFACT_BYTES, MAX_NEGOTIATED_ARTIFACT_BYTES)
+                ?: LEGACY_MAX_ARTIFACT_BYTES
+            return KindleDeviceCapabilities(mediaTypes, maxBytes)
+        }
+    }
+}
+
 @Serializable private data class KindleStoredDevice(
     val deviceId: String, val deviceName: String, val createdAt: String,
     val lastSeenAt: String? = null, val ackedCursor: String? = null,
     val pendingSyncId: String? = null, val revokedAt: String? = null,
     val ackedLibraryVersion: String? = null, val ackedBatchId: String? = null,
+    val ackedCapabilities: String? = null,
 )
 @Serializable private data class KindleStoredCode(val deviceName: String, val expiresAt: Long)
 @Serializable private data class KindlePairAttempts(val windowStart: Long, val count: Int)
@@ -75,6 +114,7 @@ class KindleSyncException(val status: Int, val code: String, message: String) : 
     val deviceId: String, val response: KindleSyncResponse,
     val snapshot: KindleLibrarySnapshot, val acked: Boolean = false,
     val libraryVersion: String? = null,
+    val capabilitiesFingerprint: String? = null,
 )
 @Serializable private data class KindleStoredV2Stream(
     val deviceId: String,
@@ -82,6 +122,7 @@ class KindleSyncException(val status: Int, val code: String, message: String) : 
     val pendingBatchId: String? = null,
     val ackedBatchId: String? = null,
     val ackedVersion: String? = null,
+    val ackedCapabilities: String? = null,
 )
 @Serializable private data class KindleV2LibrarySnapshot(
     val publicationId: String?,
@@ -93,6 +134,7 @@ class KindleSyncException(val status: Int, val code: String, message: String) : 
     val snapshot: KindleV2LibrarySnapshot,
     val version: String,
     val acked: Boolean = false,
+    val capabilitiesFingerprint: String? = null,
 )
 @Serializable private data class KindleV2ProgressSnapshot(
     val positions: List<KindleV2ProgressEntry>,
@@ -744,12 +786,13 @@ class KindleSyncService(
 
     private fun resolveLocalFileInfo(shelf: BookshelfItem): Triple<String?, String?, String?> {
         if (!isLocalBinding(shelf.sourceId, shelf.bookUrl)) return Triple(null, null, null)
-        val bookId = LocalBookFormats.extractBookId(shelf.bookUrl)
-        val rawFile = bookId?.let { LocalBookFormats.findLocalBookFile(localBooksDirectory, it, shelf.localFileExt) }
-        val ext = LocalBookFormats.normalizeExtension(shelf.localFileExt ?: rawFile?.fileName?.toString())
+        // 不在 SQLite 写锁事务内读取磁盘计算大文件哈希；历史书的 SHA 由后台回填任务异步补齐。
+        val ext = LocalBookFormats.normalizeExtension(shelf.localFileExt)
+            ?: LocalBookFormats.extractBookId(shelf.bookUrl)
+                ?.let { LocalBookFormats.findLocalBookFile(localBooksDirectory, it, null) }
+                ?.let { LocalBookFormats.normalizeExtension(it.fileName.toString()) }
         val mode = LocalBookFormats.resolveDeliveryMode(ext, shelf.localDeliveryMode)
         val fileSha = shelf.localFileSha256?.takeIf { it.isNotBlank() }
-            ?: rawFile?.let { runCatching { sha(it) }.getOrNull() }
         return Triple(mode, ext, fileSha)
     }
 
@@ -909,11 +952,14 @@ class KindleSyncService(
                 val changed = previous == null || bindingFingerprint(previous.binding) != bindingFingerprint(entry)
                 val localFileChanged = previous != null && isLocalBinding(entry) &&
                     previous.binding.localFileSha256 != entry.localFileSha256
-                val version = if (changed) id("binding_") else previous.book.bindingVersion
+                // 本地文件被替换时同步递增 bindingVersion，防止旧版未上传的 Kindle 进度事件跨版本污染新目录，
+                // 并让 adoptNativeProgress 重新采纳已按新目录重映射的本地进度。
+                val version = if (changed || localFileChanged) id("binding_") else previous.book.bindingVersion
                 val updated = materialize(
                     entry, previous, version, bindingChanged = changed,
                     frozenToc = if (changed || localFileChanged) null else previous.frozenToc,
                     allowSharedCache = true,
+                    localFileChanged = localFileChanged,
                 )
                 if (updated.book.chapters.isEmpty() || updated.book.chapters.any { it.status != "ready" }) {
                     fail(409, "book_not_complete", "书籍缓存未完整，暂不能上架")
@@ -924,7 +970,7 @@ class KindleSyncService(
         }
         val publishedBooks = books.map { attachEpub(it) }
         database.kindleTransaction { db ->
-            replay(db)?.let { return@kindleTransaction it }
+            replay(db)?.let { return@kindleTransaction it to null }
             if (draftResponse(db, draftEntries(db)).draftVersion != draftVersion) {
                 fail(409, "draft_conflict", "生成 EPUB 时书架已变化，请刷新后上架")
             }
@@ -960,6 +1006,9 @@ class KindleSyncService(
             db.put("meta", "publication", publication)
             db.put("publication-request", requestId, KindleStoredPublicationRequest(fingerprint, publication))
             bumpLibraryVersion(db)
+            publication to collectReferencedExportNames(db)
+        }.let { (publication, referencedExports) ->
+            referencedExports?.let(::pruneUnreferencedExports)
             publication
         }
     }
@@ -1245,16 +1294,17 @@ class KindleSyncService(
                             bindingChanged: Boolean = false, frozenToc: List<Chapter>? = null,
                             allowSharedCache: Boolean = false,
                             contentOverrides: Map<String, String> = emptyMap(),
-                            contentFiles: Map<String, Pair<String, Long>> = emptyMap()): KindleStoredBook {
-        val cachedToc = if (allowSharedCache || bindingChanged || previous == null) {
+                            contentFiles: Map<String, Pair<String, Long>> = emptyMap(),
+                            localFileChanged: Boolean = false): KindleStoredBook {
+        val cachedToc = if (allowSharedCache || bindingChanged || localFileChanged || previous == null) {
             database.getTocCache(binding.sourceId, binding.tocUrl)
                 ?: database.getTocCache(binding.sourceId, binding.bookUrl)
         } else null
         val toc = frozenToc ?: cachedToc
-            ?: if (bindingChanged && previous != null) null else previous?.frozenToc
+            ?: if ((bindingChanged || localFileChanged) && previous != null) null else previous?.frozenToc
         val readableToc = toc.orEmpty().filterNot { it.isVolume }
         val old = previous?.book?.chapters.orEmpty()
-        if (readableToc.isEmpty() && previous != null && !bindingChanged) {
+        if (readableToc.isEmpty() && previous != null && !bindingChanged && !localFileChanged) {
             return previous.copy(binding = binding, frozenToc = frozenToc.orEmpty(),
                 book = previous.book.copy(title = binding.title, author = binding.author))
         }
@@ -1272,30 +1322,43 @@ class KindleSyncService(
             previous.binding.sourceId == binding.sourceId &&
             previous.binding.bookUrl == binding.bookUrl
         val urls = linkedMapOf<String, String>()
+        val usedOldIds = hashSetOf<String>()
         val chapters = readableToc.mapIndexed { index, chapter ->
-            val byUrl = oldByUrl[chapter.url]?.takeIf { !bindingChanged || sameBookBinding }
+            // 本地文件被替换时 URL 仅按序号生成，不得复用旧序号 URL 对应的 chapterId（否则插入章节会生成重复 ID）；
+            // 所有路径都维护 usedOldIds 确保章节 ID 严格唯一。
+            val byUrl = if (localFileChanged) {
+                null
+            } else {
+                oldByUrl[chapter.url]?.takeIf { (!bindingChanged || sameBookBinding) && it !in usedOldIds }
+            }
             val titleMatches = oldByTitle[chapter.title].orEmpty()
             if (byUrl == null && bindingChanged && previous != null && titleMatches.isNotEmpty() &&
                 (titleMatches.size != 1 || newTitleCounts[chapter.title] != 1)) {
                 fail(409, "chapter_mapping_ambiguous", "换源章节存在重名，需要确认映射")
             }
-            val chapterId = byUrl ?: titleMatches.singleOrNull()?.takeIf { newTitleCounts[chapter.title] == 1 }?.chapterId ?: id("chapter_")
+            val byTitle = titleMatches.singleOrNull()
+                ?.takeIf { newTitleCounts[chapter.title] == 1 && it.chapterId !in usedOldIds }
+                ?.chapterId
+            val chapterId = (byUrl ?: byTitle ?: id("chapter_")).also { usedOldIds.add(it) }
             urls[chapterId] = chapter.url
             val content = contentOverrides[chapter.url]
                 ?: if (allowSharedCache || binding.sourceId == LocalBookParser.LOC_BOOK_SOURCE_ID) {
                     database.cachedContent(binding.sourceId, binding.bookUrl, chapter.url)?.content?.takeIf { it.isNotBlank() }
                 } else null
-            val existing = oldById[chapterId]?.takeIf { !bindingChanged }
+            // 本地文件替换后严禁回退复用旧文件正文
+            val existing = oldById[chapterId]?.takeIf { !bindingChanged && !localFileChanged }
             if (content != null) {
                 val (hash, size) = contentFiles[chapter.url] ?: writeContent(xhtml(chapter.title, content))
                 KindleChapter(chapterId, index, chapter.title, "ready", hash, "chapters/$hash.xhtml", size)
             } else existing?.copy(chapterIndex = index, title = chapter.title)
                 ?: KindleChapter(chapterId, index, chapter.title, "pending")
         }
+        check(chapters.map { it.chapterId }.toSet().size == chapters.size) { "duplicate Kindle chapter IDs generated" }
         val tocVersion = "toc_" + sha(json.encodeToString(chapters))
         val book = KindleBook(binding.bookId, binding.title, binding.author, version, tocVersion, chapters)
         val epub = previous?.book?.epub?.takeIf { descriptor ->
-            previous.binding.coverRef == binding.coverRef &&
+            !localFileChanged &&
+                previous.binding.coverRef == binding.coverRef &&
                 previous.binding.localDeliveryMode == binding.localDeliveryMode &&
                 previous.binding.localFileSha256 == binding.localFileSha256 &&
                 descriptor.sourceHash == artifactSourceHash(binding, book) &&
@@ -1306,7 +1369,7 @@ class KindleSyncService(
                     .getOrNull() == descriptor.sizeBytes
         }
         return KindleStoredBook(binding, book.copy(epub = epub),
-            urls, readableToc, intro = previous?.intro?.takeUnless { bindingChanged })
+            urls, readableToc, intro = previous?.intro?.takeUnless { bindingChanged || localFileChanged })
     }
 
     private fun adoptNativeProgress(
@@ -1354,8 +1417,12 @@ class KindleSyncService(
         }
     }
 
-    private fun currentSnapshot(db: Connection): KindleLibrarySnapshot {
-        val books = db.all<KindleStoredSyncBook>("sync-book").map { stored ->
+    private fun currentSnapshot(
+        db: Connection,
+        capabilities: KindleDeviceCapabilities = KindleDeviceCapabilities.LEGACY,
+    ): KindleLibrarySnapshot {
+        val books = db.all<KindleStoredSyncBook>("sync-book").mapNotNull { stored ->
+            if (!capabilities.supports(stored.book.epub)) return@mapNotNull null
             // Published books are immutable complete snapshots. Cache refreshes commit
             // a replacement only after every chapter and its EPUB are ready.
             adoptNativeProgress(db, stored.sourceId, stored.bookUrl, stored.book)
@@ -1410,9 +1477,14 @@ class KindleSyncService(
             ?: fail(410, "cursor_expired", "同步游标已过期，请获取完整快照")
     }
 
-    fun sync(deviceId: String, cursor: String?, includeShelfGroups: Boolean = false): KindleSyncResponse =
+    fun sync(
+        deviceId: String,
+        cursor: String?,
+        includeShelfGroups: Boolean = false,
+        capabilities: KindleDeviceCapabilities = KindleDeviceCapabilities.LEGACY,
+    ): KindleSyncResponse =
         transactionWithBundleCleanup { db, retiredBundleFiles ->
-            val response = syncBooks(db, deviceId, cursor, retiredBundleFiles)
+            val response = syncBooks(db, deviceId, cursor, retiredBundleFiles, capabilities)
             // Catalog and reading-group changes can arrive independently of an EPUB update.
             if (includeShelfGroups) response.copy(shelfGroups = database.kindleShelfReadingGroups(db)) else response
         }
@@ -1422,11 +1494,15 @@ class KindleSyncService(
         deviceId: String,
         cursor: String?,
         retiredBundleFiles: MutableSet<Path>,
+        capabilities: KindleDeviceCapabilities = KindleDeviceCapabilities.LEGACY,
     ): KindleSyncResponse {
         val device = db.device(deviceId)
         val pending = device.pendingSyncId?.let { db.read<KindleStoredBatch>("batch", it) }
         if (cursor != null && device.ackedCursor != cursor) fail(410, "cursor_expired", "同步游标无效，请获取完整快照")
-        if (pending != null && !pending.acked && pending.response.fromCursor == cursor) {
+        if (pending != null && !pending.acked && pending.response.fromCursor == cursor &&
+            (pending.capabilitiesFingerprint == null || pending.capabilitiesFingerprint == capabilities.fingerprint) &&
+            pending.response.books.all { capabilities.supports(it.epub) }
+        ) {
             if (pending.libraryVersion == currentLibraryVersion(db) || pending.response.books.none { book ->
                     book.epub != null && db.read<KindleStoredSyncBook>("sync-book", book.bookId)?.book?.epub != book.epub
                 }) return pending.response
@@ -1437,7 +1513,9 @@ class KindleSyncService(
         }
         adoptNativeProgressChanges(db)
         val libraryVersion = currentLibraryVersion(db)
-        if (cursor != null && device.ackedLibraryVersion == libraryVersion) {
+        if (cursor != null && device.ackedLibraryVersion == libraryVersion &&
+            device.ackedCapabilities == capabilities.fingerprint
+        ) {
             return KindleSyncResponse(
                 fromCursor = cursor,
                 nextCursor = cursor,
@@ -1447,7 +1525,7 @@ class KindleSyncService(
         }
         val baselineEntry = cursor?.let { acknowledgedBatch(db, device, it) }
         val baseline = baselineEntry?.second
-        val snapshot = currentSnapshot(db)
+        val snapshot = currentSnapshot(db, capabilities)
         if (baseline != null && baseline.snapshot == snapshot) {
             db.put("batch-cursor", cursor!!, baselineEntry.first)
             db.put(
@@ -1456,6 +1534,7 @@ class KindleSyncService(
                 device.copy(
                     ackedLibraryVersion = libraryVersion,
                     ackedBatchId = baselineEntry.first,
+                    ackedCapabilities = capabilities.fingerprint,
                     pendingSyncId = null,
                 ),
             )
@@ -1469,8 +1548,15 @@ class KindleSyncService(
         val previousBooks = baseline?.snapshot?.books.orEmpty().associateBy { it.bookId }
         val changed = snapshot.books.filter { it != previousBooks[it.bookId] }
         val removed = previousBooks.keys - snapshot.books.map { it.bookId }.toSet()
-        val deleted = removed.map { db.read<KindleDeletedBook>("deleted-book", it)
-            ?: fail(500, "publication_inconsistent", "已上架书架缺少删除记录") }
+        val deleted = removed.map { bookId ->
+            db.read<KindleDeletedBook>("deleted-book", bookId)
+                ?: if (db.read<KindleStoredSyncBook>("sync-book", bookId) != null) {
+                    // 书籍仍在书架上，但切换成了当前旧版插件不支持的原文件格式/大小，向旧设备优雅下架而不报 500
+                    KindleDeletedBook(bookId, snapshot.publicationId ?: "cap_filter", now().toString())
+                } else {
+                    fail(500, "publication_inconsistent", "已上架书架缺少删除记录")
+                }
+        }
         val previousHashes = baseline?.snapshot?.books.orEmpty().flatMap { it.chapters }.mapNotNull { it.contentHash }.toSet()
         val needed = changed.filter { it.epub == null }.flatMap { it.chapters }
             .filter { it.status == "ready" && it.contentHash !in previousHashes }
@@ -1479,35 +1565,52 @@ class KindleSyncService(
         val bundles = bundles(db, deviceId, syncId, needed)
         val response = KindleSyncResponse(syncId = syncId, fromCursor = cursor, nextCursor = id("cur_"), reset = cursor == null,
                                           publicationId = snapshot.publicationId, books = changed, deletedBooks = deleted, bundles = bundles)
-        db.put("batch", syncId, KindleStoredBatch(deviceId, response, snapshot, libraryVersion = libraryVersion))
+        db.put("batch", syncId, KindleStoredBatch(deviceId, response, snapshot, libraryVersion = libraryVersion, capabilitiesFingerprint = capabilities.fingerprint))
         db.put("device", deviceId, device.copy(pendingSyncId = syncId))
         return response
     }
 
     fun v2Capabilities() = KindleV2Capabilities()
 
-    fun syncV2Library(deviceId: String, cursor: String?): KindleV2LibraryResponse =
+    fun syncV2Library(
+        deviceId: String,
+        cursor: String?,
+        capabilities: KindleDeviceCapabilities = KindleDeviceCapabilities.LEGACY,
+    ): KindleV2LibraryResponse =
         transactionWithBundleCleanup { db, retiredBundleFiles ->
             db.device(deviceId)
             val stream = db.read<KindleStoredV2Stream>(V2_LIBRARY_STREAM_KIND, deviceId)
                 ?: KindleStoredV2Stream(deviceId)
             val pending = stream.pendingBatchId?.let { db.read<KindleStoredV2LibraryBatch>(V2_LIBRARY_BATCH_KIND, it) }
-            if (pending != null && pending.response.fromCursor == cursor) return@transactionWithBundleCleanup pending.response
             if (cursor != null && stream.cursor != cursor) fail(410, "cursor_expired", "书架游标无效，请获取完整快照")
+            val version = db.read<String>("meta", V2_LIBRARY_VERSION_KEY) ?: id("library_").also {
+                db.put("meta", V2_LIBRARY_VERSION_KEY, it)
+            }
+            // 与 v1 对齐：若未确认批次中任意书的文件描述符（SHA/大小/媒体类型）或设备能力已变化，
+            // 淘汰旧批次并重建，防止客户端永远重复拉取已过期描述符而卡死同步。
+            if (pending != null && !pending.acked && pending.response.fromCursor == cursor &&
+                (pending.capabilitiesFingerprint == null || pending.capabilitiesFingerprint == capabilities.fingerprint) &&
+                pending.response.books.all { capabilities.supports(it.epub) } &&
+                (pending.version == version || pending.response.books.none { book ->
+                    book.epub != null && db.read<KindleStoredSyncBook>("sync-book", book.bookId)?.book?.epub != book.epub
+                })
+            ) {
+                return@transactionWithBundleCleanup pending.response
+            }
             if (pending != null) {
                 db.retireV2LibraryBatch(stream.pendingBatchId, retiredBundleFiles)
                 stream.copy(pendingBatchId = null).also { db.put(V2_LIBRARY_STREAM_KIND, deviceId, it) }
             }
-            val version = db.read<String>("meta", V2_LIBRARY_VERSION_KEY) ?: id("library_").also {
-                db.put("meta", V2_LIBRARY_VERSION_KEY, it)
-            }
-            if (cursor != null && stream.ackedVersion == version) {
+            if (cursor != null && stream.ackedVersion == version &&
+                stream.ackedCapabilities == capabilities.fingerprint
+            ) {
                 return@transactionWithBundleCleanup KindleV2LibraryResponse(fromCursor = cursor, nextCursor = cursor, reset = false)
             }
             val baseline = stream.ackedBatchId?.let { db.read<KindleStoredV2LibraryBatch>(V2_LIBRARY_BATCH_KIND, it) }
             val snapshot = KindleV2LibrarySnapshot(
                 publicationId = db.read<KindlePublication>("meta", "publication")?.publicationId,
-                books = db.all<KindleStoredSyncBook>("sync-book").map { stored ->
+                books = db.all<KindleStoredSyncBook>("sync-book").mapNotNull { stored ->
+                    if (!capabilities.supports(stored.book.epub)) return@mapNotNull null
                     val book = stored.book.forKindleWire()
                     KindleV2LibraryBook(
                         bookId = book.bookId,
@@ -1520,6 +1623,14 @@ class KindleSyncService(
                     )
                 }.sortedBy { it.bookId },
             )
+            if (cursor != null && baseline != null && baseline.snapshot == snapshot) {
+                db.put(V2_LIBRARY_STREAM_KIND, deviceId, stream.copy(
+                    pendingBatchId = null,
+                    ackedVersion = version,
+                    ackedCapabilities = capabilities.fingerprint,
+                ))
+                return@transactionWithBundleCleanup KindleV2LibraryResponse(fromCursor = cursor, nextCursor = cursor, reset = false)
+            }
             val reset = cursor == null || baseline == null
             val previous = if (reset) emptyList() else baseline!!.snapshot.books
             val previousById = previous.associateBy { it.bookId }
@@ -1527,7 +1638,11 @@ class KindleSyncService(
             val liveIds = snapshot.books.asSequence().map { it.bookId }.toSet()
             val deleted = if (reset) emptyList() else (previousById.keys - liveIds).map { bookId ->
                 db.read<KindleDeletedBook>("deleted-book", bookId)
-                    ?: fail(500, "publication_inconsistent", "已上架书架缺少删除记录")
+                    ?: if (db.read<KindleStoredSyncBook>("sync-book", bookId) != null) {
+                        KindleDeletedBook(bookId, snapshot.publicationId ?: "cap_filter", now().toString())
+                    } else {
+                        fail(500, "publication_inconsistent", "已上架书架缺少删除记录")
+                    }
             }
             val previousHashes = previous.flatMap { it.chapters }.mapNotNull { it.contentHash }.toSet()
             val needed = changed.filter { it.epub == null }.flatMap { it.chapters }
@@ -1545,13 +1660,17 @@ class KindleSyncService(
                 deletedBooks = deleted,
                 bundles = descriptors,
             )
-            db.put(V2_LIBRARY_BATCH_KIND, batchId, KindleStoredV2LibraryBatch(deviceId, response, snapshot, version))
+            db.put(
+                V2_LIBRARY_BATCH_KIND,
+                batchId,
+                KindleStoredV2LibraryBatch(deviceId, response, snapshot, version, capabilitiesFingerprint = capabilities.fingerprint),
+            )
             db.put(V2_LIBRARY_STREAM_KIND, deviceId, stream.copy(pendingBatchId = batchId))
             response
         }
 
-    fun ackV2Library(deviceId: String, request: KindleV2AckRequest): KindleV2AckResponse =
-        transactionWithBundleCleanup { db, retiredBundleFiles ->
+    fun ackV2Library(deviceId: String, request: KindleV2AckRequest): KindleV2AckResponse {
+        val (response, referencedExports) = transactionWithBundleCleanup { db, retiredBundleFiles ->
             db.device(deviceId)
             val stream = db.read<KindleStoredV2Stream>(V2_LIBRARY_STREAM_KIND, deviceId)
                 ?: fail(409, "sync_ack_mismatch", "书架同步批次不存在")
@@ -1570,13 +1689,17 @@ class KindleSyncService(
                     pendingBatchId = null,
                     ackedBatchId = request.batchId,
                     ackedVersion = batch.version,
+                    ackedCapabilities = batch.capabilitiesFingerprint,
                 ))
                 stream.ackedBatchId?.takeIf { it != request.batchId }?.let {
                     db.retireV2LibraryBatch(it, retiredBundleFiles)
                 }
             }
-            KindleV2AckResponse(nextCursor = request.nextCursor)
+            KindleV2AckResponse(nextCursor = request.nextCursor) to collectReferencedExportNames(db)
         }
+        pruneUnreferencedExports(referencedExports)
+        return response
+    }
 
     private fun currentV2ProgressSnapshot(db: Connection): KindleV2ProgressSnapshot {
         adoptNativeProgressChanges(db)
@@ -1763,7 +1886,10 @@ class KindleSyncService(
         return Parser.unescapeEntities(paragraphs.replace("</p><p>", "\n"), false)
     }
 
-    private suspend fun attachEpub(stored: KindleStoredBook): KindleStoredBook {
+    private suspend fun attachEpub(
+        stored: KindleStoredBook,
+        strictPublishedSha: Boolean = false,
+    ): KindleStoredBook {
         val book = stored.book
         if (book.chapters.isEmpty() || book.chapters.any { it.status != "ready" }) {
             fail(409, "book_not_complete", "书籍缓存未完整，暂不能导出 EPUB")
@@ -1771,14 +1897,24 @@ class KindleSyncService(
         if (!epubNeedsRepair(book, stored.binding)) return stored
 
         // 本地书默认走源文件直传模式（raw_file）：直接把原始 EPUB/MOBI/AZW3/PDF/CBZ/CBR
-        // 快照到 exportDirectory，保留插图、字体与原排版；若用户显式选择重打包（parsed_epub）
-        // 或原文件格式不被 KOReader 原生支持（TXT/UMD），则走纯文本 EPUB 生成路径。
+        // 先复制到临时文件校验 SHA 与长度再原子发布，绝不静默降级为不一致的 parsed_epub，
+        // 也不在修复任务中混入尚未发布的新版本原文件。
         if (isRawLocalDelivery(stored.binding)) {
             val rawSource = resolveRawLocalFile(stored.binding)
-            if (rawSource != null && Files.isRegularFile(rawSource)) {
-                val ext = resolvedLocalExt(stored.binding) ?: "epub"
-                val rawSha = sha(rawSource)
-                val rawSize = Files.size(rawSource)
+            if (rawSource == null || !Files.isRegularFile(rawSource, LinkOption.NOFOLLOW_LINKS)) {
+                fail(503, "raw_file_missing", "本地原始文件不存在，无法同步至 Kindle（可切换为重新打包模式或重新上传）")
+            }
+            val ext = resolvedLocalExt(stored.binding) ?: "epub"
+            val temporary = Files.createTempFile(exportDirectory, ".raw-pub-", ".tmp")
+            try {
+                Files.copy(rawSource, temporary, StandardCopyOption.REPLACE_EXISTING)
+                val rawSha = sha(temporary)
+                val rawSize = Files.size(temporary)
+                val expectedPublishedSha = stored.binding.localFileSha256?.takeIf { it.isNotBlank() }
+                    ?: stored.book.epub?.takeIf { it.deliveryMode == LocalBookFormats.DELIVERY_RAW_FILE }?.sha256
+                if (strictPublishedSha && expectedPublishedSha != null && rawSha != expectedPublishedSha) {
+                    fail(409, "raw_file_version_mismatch", "磁盘原文件版本与已发布快照不一致，等待草稿重新上架")
+                }
                 val effectiveBinding = stored.binding.copy(
                     localDeliveryMode = LocalBookFormats.DELIVERY_RAW_FILE,
                     localFileExt = ext,
@@ -1797,20 +1933,13 @@ class KindleSyncService(
                     fixedLayout = LocalBookFormats.isFixedLayout(ext),
                 )
                 val target = exportDirectory.resolve(epubFilename(book, descriptor))
-                if (!Files.isRegularFile(target) || runCatching { Files.size(target) }.getOrNull() != rawSize) {
-                    val temporary = Files.createTempFile(exportDirectory, ".raw-pub-", ".tmp")
-                    try {
-                        Files.copy(rawSource, temporary, StandardCopyOption.REPLACE_EXISTING)
-                        Files.move(temporary, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
-                    } finally {
-                        Files.deleteIfExists(temporary)
-                    }
-                }
+                // epubNeedsRepair 已返回 true（含等长损坏场景），因此始终用刚校验过的临时文件原子覆盖目标
+                Files.move(temporary, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
                 val publishedBinding = if (effectiveBinding.coverRef != null) effectiveBinding else
                     effectiveBinding.copy(coverRef = coverRef(database.getBookshelf(effectiveBinding.sourceId, effectiveBinding.bookUrl)))
                 return stored.copy(binding = publishedBinding, book = book.copy(epub = descriptor))
-            } else if (LocalBookFormats.isFixedLayout(resolvedLocalExt(stored.binding))) {
-                fail(503, "raw_file_missing", "本地原始文件不存在，无法同步至 Kindle")
+            } finally {
+                Files.deleteIfExists(temporary)
             }
         }
 
@@ -1877,7 +2006,7 @@ class KindleSyncService(
                 ) {
                     return@runCatching
                 }
-                val updated = attachEpub(stored)
+                val updated = attachEpub(stored, strictPublishedSha = true)
                 val committed = database.kindleTransaction { db ->
                     val current = db.read<KindleStoredBook>("published-book", stored.book.bookId)
                         ?: return@kindleTransaction false
@@ -1901,7 +2030,56 @@ class KindleSyncService(
                 )
             }
         }
+        val referenced = database.kindleTransaction { db -> collectReferencedExportNames(db) }
+        pruneUnreferencedExports(referenced)
         return prepared
+    }
+
+    private fun collectReferencedExportNames(db: Connection): Set<String> {
+        val keep = hashSetOf<String>()
+        for (stored in db.all<KindleStoredSyncBook>("sync-book")) {
+            stored.book.epub?.let { keep.add(epubFilename(stored.book, it)) }
+        }
+        for (stored in db.all<KindleStoredBook>("published-book")) {
+            stored.book.epub?.let { keep.add(epubFilename(stored.book, it)) }
+        }
+        for (batch in db.all<KindleStoredBatch>("batch")) {
+            if (!batch.acked) {
+                for (book in batch.response.books) {
+                    book.epub?.let { keep.add(epubFilename(book, it)) }
+                }
+            }
+        }
+        for (batch in db.all<KindleStoredV2LibraryBatch>(V2_LIBRARY_BATCH_KIND)) {
+            if (!batch.acked) {
+                for (book in batch.response.books) {
+                    book.epub?.let { desc ->
+                        val ext = LocalBookFormats.normalizeExtension(desc.fileExt) ?: "epub"
+                        keep.add("${book.bookId}-${desc.sha256}.$ext")
+                    }
+                }
+            }
+        }
+        return keep
+    }
+
+    private fun pruneUnreferencedExports(referenced: Set<String>) {
+        val root = exportDirectory.toAbsolutePath().normalize()
+        if (!Files.isDirectory(root, LinkOption.NOFOLLOW_LINKS)) return
+        // 5 分钟宽限期，避免删除刚生成或并发下载中的导出文件
+        val cutoff = now().toEpochMilli() - 5L * 60 * 1000
+        runCatching {
+            Files.list(root).use { stream ->
+                stream.forEach { file ->
+                    val name = file.fileName.toString()
+                    if (name in referenced) return@forEach
+                    val mtime = runCatching { Files.getLastModifiedTime(file).toMillis() }.getOrDefault(Long.MAX_VALUE)
+                    if (mtime < cutoff && Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)) {
+                        runCatching { Files.deleteIfExists(file) }
+                    }
+                }
+            }
+        }
     }
 
     private fun epubNeedsRepair(book: KindleBook, binding: KindleDraftEntry? = null): Boolean {
@@ -1926,19 +2104,25 @@ class KindleSyncService(
         val stored = database.kindleTransaction { db ->
             db.read<KindleStoredBook>("published-book", bookId) ?: fail(404, "book_not_published", "书籍尚未上架")
         }
-        val book = attachEpub(stored).book
+        val book = attachEpub(stored, strictPublishedSha = true).book
         val descriptor = checkNotNull(book.epub)
         KindleEpubExport(book.bookId, book.title, book.author, book.bindingVersion, book.tocVersion,
             epubFilename(book, descriptor), descriptor.sha256, descriptor.sizeBytes, descriptor.mediaType)
     }
 
-    fun exportPath(@Suppress("UNUSED_PARAMETER") bookId: String, filename: String): Path {
+    fun exportPath(bookId: String, filename: String): Path {
+        require(LocalBookFormats.isValidBookId(bookId)) { "invalid published book identity" }
         require(
-            filename == filename.substringAfterLast('/') &&
-                !filename.contains("..") &&
+            filename.startsWith("$bookId-") &&
+                EXPORT_FILENAME_REGEX.matches(filename) &&
                 LocalBookFormats.isSupported(filename),
         ) { "invalid published artifact filename" }
-        return exportDirectory.resolve(filename)
+        val root = exportDirectory.toAbsolutePath().normalize()
+        val resolved = root.resolve(filename).normalize()
+        require(resolved.startsWith(root) && Files.isRegularFile(resolved, LinkOption.NOFOLLOW_LINKS)) {
+            "published artifact path invalid"
+        }
+        return resolved
     }
 
     fun publishedEpub(deviceId: String, bookId: String): Pair<KindleEpubDescriptor, Path> =
@@ -1964,36 +2148,40 @@ class KindleSyncService(
         stored.descriptor to path
     }
 
-    fun ack(deviceId: String, request: KindleAckRequest): KindleAckResponse =
-        transactionWithBundleCleanup { db, retiredBundleFiles ->
-        val device = db.device(deviceId)
-        val batch = db.read<KindleStoredBatch>("batch", request.syncId)?.takeIf { it.deviceId == deviceId }
-            ?: fail(409, "sync_ack_mismatch", "同步确认与批次不匹配")
-        val expected = batch.response.bundles.map { it.bundleId }.toSet()
-        if (batch.response.nextCursor != request.nextCursor || request.appliedBundleIds.toSet() != expected ||
-            request.appliedBundleIds.size != expected.size || (!batch.acked && device.pendingSyncId != request.syncId)) {
-            fail(409, "sync_ack_mismatch", "同步确认与批次不匹配")
-        }
-        if (!batch.acked) {
-            val previousBatchId = device.ackedBatchId
-                ?: device.ackedCursor?.let { db.read<String>("batch-cursor", it) }
-            db.put("batch", request.syncId, batch.copy(acked = true))
-            db.put("batch-cursor", request.nextCursor, request.syncId)
-            db.put(
-                "device",
-                deviceId,
-                device.copy(
-                    ackedCursor = request.nextCursor,
-                    pendingSyncId = null,
-                    ackedLibraryVersion = batch.libraryVersion,
-                    ackedBatchId = request.syncId,
-                ),
-            )
-            if (previousBatchId != null && previousBatchId != request.syncId) {
-                db.removeBatch(previousBatchId, device.ackedCursor, retiredBundleFiles)
+    fun ack(deviceId: String, request: KindleAckRequest): KindleAckResponse {
+        val (response, referencedExports) = transactionWithBundleCleanup { db, retiredBundleFiles ->
+            val device = db.device(deviceId)
+            val batch = db.read<KindleStoredBatch>("batch", request.syncId)?.takeIf { it.deviceId == deviceId }
+                ?: fail(409, "sync_ack_mismatch", "同步确认与批次不匹配")
+            val expected = batch.response.bundles.map { it.bundleId }.toSet()
+            if (batch.response.nextCursor != request.nextCursor || request.appliedBundleIds.toSet() != expected ||
+                request.appliedBundleIds.size != expected.size || (!batch.acked && device.pendingSyncId != request.syncId)) {
+                fail(409, "sync_ack_mismatch", "同步确认与批次不匹配")
             }
+            if (!batch.acked) {
+                val previousBatchId = device.ackedBatchId
+                    ?: device.ackedCursor?.let { db.read<String>("batch-cursor", it) }
+                db.put("batch", request.syncId, batch.copy(acked = true))
+                db.put("batch-cursor", request.nextCursor, request.syncId)
+                db.put(
+                    "device",
+                    deviceId,
+                    device.copy(
+                        ackedCursor = request.nextCursor,
+                        pendingSyncId = null,
+                        ackedLibraryVersion = batch.libraryVersion,
+                        ackedBatchId = request.syncId,
+                        ackedCapabilities = batch.capabilitiesFingerprint,
+                    ),
+                )
+                if (previousBatchId != null && previousBatchId != request.syncId) {
+                    db.removeBatch(previousBatchId, device.ackedCursor, retiredBundleFiles)
+                }
+            }
+            KindleAckResponse(nextCursor = request.nextCursor) to collectReferencedExportNames(db)
         }
-        KindleAckResponse(nextCursor = request.nextCursor)
+        pruneUnreferencedExports(referencedExports)
+        return response
     }
 
     fun progress(deviceId: String, request: KindleProgressRequest): KindleProgressResponse = database.kindleTransaction { db ->
@@ -2204,6 +2392,7 @@ class KindleSyncService(
 
     private companion object {
         const val EPUB_FORMAT_VERSION = "whole-book-epub-v4"
+        val EXPORT_FILENAME_REGEX = Regex("^[A-Za-z0-9_-]+-[A-Za-z0-9_]+\\.[a-z0-9]{1,8}$")
         const val UPDATE_INTERVAL_MS = 30L * 60 * 1000
         const val LIBRARY_VERSION_KEY = "library-version"
         const val V2_LIBRARY_VERSION_KEY = "v2-library-version"

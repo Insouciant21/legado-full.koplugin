@@ -184,23 +184,40 @@ end
 function Reader:_match_chapter_by_title(chapters, target_title)
     local norm = normalize_title(target_title)
     if norm == "" then return nil end
+    local matched
     for lua_pos, chapter in ipairs(chapters) do
         if normalize_title(chapter.title) == norm then
-            return lua_pos
+            if matched ~= nil then return nil end
+            matched = lua_pos
         end
     end
-    return nil
+    return matched
 end
 
 function Reader:_match_toc_by_title(entries, target_title)
     local norm = normalize_title(target_title)
     if norm == "" then return nil end
+    local matched
     for toc_pos, entry in ipairs(entries) do
         if type(entry) == "table" and normalize_title(entry.title) == norm then
-            return toc_pos
+            if matched ~= nil then return nil end
+            matched = toc_pos
         end
     end
-    return nil
+    return matched
+end
+
+function Reader:_toc_title_unique(entries, target_title)
+    local norm = normalize_title(target_title)
+    if norm == "" then return false end
+    local count = 0
+    for toc_pos, entry in ipairs(entries) do
+        if type(entry) == "table" and normalize_title(entry.title) == norm then
+            count = count + 1
+            if count > 1 then return false end
+        end
+    end
+    return count == 1
 end
 
 function Reader:_fixed_or_page_measure(session, anchor)
@@ -252,7 +269,7 @@ function Reader:_epub_measure(session)
             mapped_chapter_pos = toc_position
         else
             local toc_entry = entries[toc_position]
-            if type(toc_entry) == "table" then
+            if type(toc_entry) == "table" and self:_toc_title_unique(entries, toc_entry.title) then
                 mapped_chapter_pos = self:_match_chapter_by_title(chapters, toc_entry.title)
             end
         end
@@ -264,10 +281,13 @@ function Reader:_epub_measure(session)
         if type(document.getPageFromXPointer) == "function" then
             page_called, page = pcall(document.getPageFromXPointer, document, anchor)
         end
-        local ratio = 0
-        if range and page_called and type(page) == "number" and range.end_page > range.start_page then
-            ratio = fraction((page - range.start_page) / (range.end_page - range.start_page)) or 0
+        if not range or not page_called or type(page) ~= "number" or range.end_page <= range.start_page then
+            -- Never submit a synthetic ratio=0 when page range cannot be measured;
+            -- preserve the last valid saved position instead.
+            return nil
         end
+        local ratio = fraction((page - range.start_page) / (range.end_page - range.start_page)) or 0
+        local current_page, page_count = self:_current_page_and_count()
         session.chapter_id = chapter.chapter_id
         session.chapter_index = chapter.chapter_index
         return {
@@ -276,7 +296,8 @@ function Reader:_epub_measure(session)
             local_position = {
                 artifact_sha256 = session.artifact_sha256,
                 xpointer = anchor,
-                page = (page_called and type(page) == "number") and page or nil,
+                page = page,
+                page_count = page_count,
             },
         }
     end
@@ -304,14 +325,20 @@ function Reader:_restore_epub(session, restore)
         end
         if type(local_position.page) == "number" then
             local current_page, page_count = self:_current_page_and_count()
-            local target = math.floor(local_position.page)
-            if page_count then
-                target = math.max(1, math.min(page_count, target))
-            else
-                target = math.max(1, target)
+            -- For reflowable documents, only trust an absolute page number if
+            -- total pagination has not changed (e.g. same font/margin layout).
+            local page_safe = session.fixed_layout == true
+                or (page_count ~= nil and local_position.page_count == page_count)
+            if page_safe then
+                local target = math.floor(local_position.page)
+                if page_count then
+                    target = math.max(1, math.min(page_count, target))
+                else
+                    target = math.max(1, target)
+                end
+                self.ui:handleEvent(self.event:new("GotoPage", target))
+                return true
             end
-            self.ui:handleEvent(self.event:new("GotoPage", target))
-            return true
         end
     end
     local chapters = session.chapters or {}
@@ -333,7 +360,7 @@ function Reader:_restore_epub(session, restore)
         if entries then
             if #entries == #chapters then
                 toc_pos = position
-            elseif chapters[position] then
+            elseif chapters[position] and self:_match_chapter_by_title(chapters, chapters[position].title) == position then
                 toc_pos = self:_match_toc_by_title(entries, chapters[position].title)
             end
         end

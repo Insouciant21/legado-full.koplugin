@@ -81,15 +81,24 @@ class MobiReader {
         val magic = buffer.readString(0, 4)
         check(magic == "EXTH") { "Invalid EXTH header" }
         val count = buffer.readUInt32(8)
+        require(count in 0..10_000) { "Invalid EXTH record count: $count" }
         var offset = 12
         val map = HashMap<String, Any>()
         for (i in 0..<count) {
+            if (offset + 8 > buffer.limit()) break
             val type = buffer.readUInt32(offset)
             val length = buffer.readUInt32(offset + 4)
+            if (length < 8 || offset.toLong() + length.toLong() > buffer.limit().toLong()) {
+                error("Invalid EXTH record length: $length")
+            }
             if (type in exthRecordTypeMap) {
                 val exthRecordType = exthRecordTypeMap[type]!!
                 val name = exthRecordType.name
                 val data: Any = if (exthRecordType.type == "uint") {
+                    if (length < 12) {
+                        offset += length
+                        continue
+                    }
                     buffer.readUInt32(offset + 8)
                 } else {
                     buffer.readString(offset + 8, length - 8)

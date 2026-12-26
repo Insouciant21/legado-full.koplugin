@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { api } from '../../api'
 import { Icon } from '../../icons'
 import type { OpenBook } from '../../openBook'
@@ -10,7 +10,10 @@ type Props = {
   onBookChange: (book: OpenBook, index: number) => void
 }
 
-function extractTotalPages(openBook: OpenBook): number {
+function resolveTotalPages(openBook: OpenBook): number {
+  if (typeof openBook.localPageCount === 'number' && openBook.localPageCount > 0) {
+    return openBook.localPageCount
+  }
   const firstTitle = openBook.chapters[0]?.title || ''
   const match = /共\s*(\d+)\s*页/.exec(firstTitle)
   if (match) {
@@ -21,50 +24,93 @@ function extractTotalPages(openBook: OpenBook): number {
 }
 
 export function LocalPdfViewer({ openBook, onClose, onBookChange }: Props) {
-  const totalPages = useMemo(() => extractTotalPages(openBook), [openBook])
+  const totalPages = useMemo(() => resolveTotalPages(openBook), [openBook])
   const initialPage = useMemo(() => {
     const ratio = openBook.progress?.scrollPosition ?? 0
     if (totalPages <= 1) return 1
     return Math.max(1, Math.min(totalPages, Math.round(ratio * (totalPages - 1)) + 1))
-  }, [openBook.progress?.scrollPosition, totalPages])
+  }, [openBook.bookUrl, openBook.localFileSha256, totalPages])
 
   const [page, setPage] = useState(initialPage)
   const [pageInput, setPageInput] = useState(String(initialPage))
+  const openBookRef = useRef(openBook)
+  openBookRef.current = openBook
+  const onBookChangeRef = useRef(onBookChange)
+  onBookChangeRef.current = onBookChange
   const saveTimerRef = useRef<number | null>(null)
+  const pendingPageRef = useRef<number | null>(null)
 
-  const fileUrl = useMemo(() => api.localBookFileUrl(openBook.bookUrl, false), [openBook.bookUrl])
-  const downloadUrl = useMemo(() => api.localBookFileUrl(openBook.bookUrl, true), [openBook.bookUrl])
+  const fileUrl = useMemo(
+    () => api.localBookFileUrl(openBook.bookUrl, false, openBook.localFileSha256),
+    [openBook.bookUrl, openBook.localFileSha256],
+  )
+  const downloadUrl = useMemo(
+    () => api.localBookFileUrl(openBook.bookUrl, true, openBook.localFileSha256),
+    [openBook.bookUrl, openBook.localFileSha256],
+  )
   const iframeSrc = `${fileUrl}#page=${page}`
+
+  const flushPage = useCallback(() => {
+    if (saveTimerRef.current !== null) {
+      window.clearTimeout(saveTimerRef.current)
+      saveTimerRef.current = null
+    }
+    const pending = pendingPageRef.current
+    if (pending === null) return
+    pendingPageRef.current = null
+    const book = openBookRef.current
+    const ratio = totalPages > 1 ? (pending - 1) / (totalPages - 1) : 0
+    const chapterUrl = book.chapters[0]?.url || `${book.bookUrl}/chapter_1`
+    const chapterTitle = book.chapters[0]?.title || book.details.name
+    const targetBookUrl = book.bookUrl
+    void api.saveProgress(
+      book.details.sourceId,
+      targetBookUrl,
+      chapterUrl,
+      0,
+      ratio,
+      chapterTitle,
+      undefined,
+      book.bookKind || 'local',
+    ).then(saved => {
+      if (openBookRef.current.bookUrl === targetBookUrl) {
+        onBookChangeRef.current({ ...openBookRef.current, progress: saved }, 0)
+      }
+    }).catch(() => undefined)
+  }, [totalPages])
 
   const persistPage = (nextPage: number) => {
     const clamped = Math.max(1, Math.min(totalPages, nextPage))
     setPage(clamped)
     setPageInput(String(clamped))
-    const ratio = totalPages > 1 ? (clamped - 1) / (totalPages - 1) : 0
-    const chapterUrl = openBook.chapters[0]?.url || `${openBook.bookUrl}/chapter_1`
-    const chapterTitle = openBook.chapters[0]?.title || openBook.details.name
+    pendingPageRef.current = clamped
     if (saveTimerRef.current !== null) window.clearTimeout(saveTimerRef.current)
     saveTimerRef.current = window.setTimeout(() => {
-      void api.saveProgress(
-        openBook.details.sourceId,
-        openBook.bookUrl,
-        chapterUrl,
-        0,
-        ratio,
-        chapterTitle,
-        undefined,
-        openBook.bookKind || 'local',
-      ).then(saved => {
-        onBookChange({ ...openBook, progress: saved }, 0)
-      }).catch(() => undefined)
+      saveTimerRef.current = null
+      flushPage()
     }, 300)
   }
 
   useEffect(() => {
+    setPage(initialPage)
+    setPageInput(String(initialPage))
+  }, [initialPage])
+
+  useEffect(() => {
+    const handleHide = () => flushPage()
+    window.addEventListener('pagehide', handleHide)
+    document.addEventListener('visibilitychange', handleHide)
     return () => {
-      if (saveTimerRef.current !== null) window.clearTimeout(saveTimerRef.current)
+      window.removeEventListener('pagehide', handleHide)
+      document.removeEventListener('visibilitychange', handleHide)
+      flushPage()
     }
-  }, [])
+  }, [flushPage])
+
+  const handleClose = () => {
+    flushPage()
+    onClose()
+  }
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', height: '100dvh', background: 'var(--mtrl-sys-color-surface)' }}>
@@ -79,11 +125,14 @@ export function LocalPdfViewer({ openBook, onClose, onBookChange }: Props) {
         }}
       >
         <div className="m3-row m3-gap-2" style={{ minWidth: 0, flex: 1 }}>
-          <M3IconButton size="sm" onClick={onClose} aria-label="返回书架">
+          <M3IconButton size="sm" onClick={handleClose} aria-label="返回书架">
             <Icon name="arrowLeft" size={18} />
           </M3IconButton>
           <span className="m3-title-sm m3-truncate">{openBook.details.name}</span>
           <M3Tag tone="primary">PDF</M3Tag>
+          <span className="m3-body-xs m3-muted" style={{ whiteSpace: 'nowrap' }}>
+            通过页码控件翻页同步进度
+          </span>
         </div>
 
         <div className="m3-row m3-gap-2" style={{ flexShrink: 0 }}>

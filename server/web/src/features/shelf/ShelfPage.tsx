@@ -713,9 +713,17 @@ export default function ShelfPage({ onOpenBook, onOpenTasks, onShelfItemsChange,
     <div
       className={dragOver ? 'legado-dropzone-active m3-stack' : 'm3-stack'}
       style={{ gap: 16, borderRadius: 16 }}
-      onDragOver={e => { e.preventDefault(); setDragOver(true) }}
-      onDragLeave={e => { if (!e.currentTarget.contains(e.relatedTarget as Node)) setDragOver(false) }}
+      onDragOver={e => {
+        if (uploadModalOpen) return
+        e.preventDefault()
+        setDragOver(true)
+      }}
+      onDragLeave={e => {
+        if (uploadModalOpen) return
+        if (!e.currentTarget.contains(e.relatedTarget as Node)) setDragOver(false)
+      }}
       onDrop={e => {
+        if (uploadModalOpen) return
         e.preventDefault()
         setDragOver(false)
         if (e.dataTransfer.files && e.dataTransfer.files.length > 0) openUploadDialog(e.dataTransfer.files)

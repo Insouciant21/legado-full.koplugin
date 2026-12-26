@@ -162,8 +162,15 @@ fun Application.legadoApplication(
         runner = runner,
         imageCache = rssImageCache,
     ) { message -> log.info(message) }
+    val localBookImport = LocalBookImportService(
+        localBooksDirectory = config.localBooksDirectory,
+        coverCache = coverCache,
+        database = database,
+    ) { message -> log.info(message) }
+    localBookImport.start()
     val stopServices = {
         kindleEpubMigrationJob.cancel()
+        localBookImport.stop()
         lanDiscovery.close()
         database.setKindleChangeListener(null)
         kindleRealtimeHub.stop()
@@ -301,6 +308,7 @@ fun Application.legadoApplication(
             browserRuntime,
             bookshelfRefresh,
             rssFeed,
+            localBookImport,
         )
         webDavRoutes(auth, webDavStorage, database, coverCache, runner)
         staticWeb()

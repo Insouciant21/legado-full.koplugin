@@ -319,7 +319,11 @@ abstract class MobiBook(
         for (ptagx in ptagxs) {
             val values = arrayListOf<Int>()
             if (ptagx.valueCount != null) {
-                repeat(ptagx.valueCount * ptagx.tagValueCount) {
+                val totalCount = (ptagx.valueCount.toLong() * ptagx.tagValueCount.toLong())
+                    .coerceIn(0L, (array.size - pos).coerceAtLeast(0).toLong())
+                    .toInt()
+                repeat(totalCount) {
+                    if (pos >= array.size) return@repeat
                     var v = 0
                     for (a in pos..<min(pos + 4, array.size)) {
                         val byte = array[a]
@@ -330,8 +334,10 @@ abstract class MobiBook(
                     values.add(v)
                 }
             } else {
+                val targetBytes = (ptagx.valueBytes ?: 0).coerceAtLeast(0)
                 var count = 0
-                while (count < ptagx.valueBytes!!) {
+                while (count < targetBytes && pos < array.size) {
+                    val startPos = pos
                     var v = 0
                     for (a in pos..<min(pos + 4, array.size)) {
                         val byte = array[a]
@@ -340,6 +346,7 @@ abstract class MobiBook(
                         count++
                         if (byte and 0b1000_0000 != 0) break
                     }
+                    if (pos == startPos) break
                     values.add(v)
                 }
             }

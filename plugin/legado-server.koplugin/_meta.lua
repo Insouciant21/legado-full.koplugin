@@ -47,5 +47,5 @@ local _ = GetText
 return {
     fullname = _("Legado server"),
     description = _("Sync published books and read offline with KOReader"),
-    version = "0.3.11",
+    version = "0.4.0",
 }

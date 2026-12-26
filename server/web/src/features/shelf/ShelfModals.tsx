@@ -70,13 +70,15 @@ export function BookInfoEditModal({
   const localItem = isLocalBook(item)
   const localExt = normalizeLocalExt(item.localFileExt)
   const canSwitchDelivery = localItem && (localExt === null || canToggleDeliveryMode(localExt))
-  const [localDeliveryMode, setLocalDeliveryMode] = useState<LocalDeliveryMode>(() =>
-    item.localDeliveryMode === 'parsed_epub'
-      ? 'parsed_epub'
-      : item.localDeliveryMode === 'raw_file'
+  const initialDeliveryMode: LocalDeliveryMode = item.localDeliveryMode === 'parsed_epub'
+    ? 'parsed_epub'
+    : item.localDeliveryMode === 'raw_file'
+      ? 'raw_file'
+      : localExt === null
         ? 'raw_file'
-        : defaultDeliveryMode(localExt),
-  )
+        : defaultDeliveryMode(localExt)
+  const [localDeliveryMode, setLocalDeliveryMode] = useState<LocalDeliveryMode>(initialDeliveryMode)
+  const [deliveryModeDirty, setDeliveryModeDirty] = useState(false)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
   const fileInputRef = useRef<HTMLInputElement | null>(null)
@@ -233,7 +235,7 @@ export function BookInfoEditModal({
         groupName: groupName || undefined,
         alternateSources,
         customVariable,
-        ...(canSwitchDelivery ? { localDeliveryMode } : null),
+        ...(canSwitchDelivery && deliveryModeDirty ? { localDeliveryMode } : null),
       })
       toast.success(t('shelf.bookInfoUpdated', '《{{name}}》信息已更新', { name: updated.name }))
       onSaved(updated)
@@ -545,7 +547,7 @@ export function BookInfoEditModal({
                   icon={<Icon name="download" size={14} />}
                   onClick={() => {
                     const a = document.createElement('a')
-                    a.href = api.localBookFileUrl(item.bookUrl, true)
+                    a.href = api.localBookFileUrl(item.bookUrl, true, item.localFileSha256)
                     a.download = `${item.name}${localExt ? `.${localExt}` : ''}`
                     a.click()
                   }}
@@ -557,7 +559,10 @@ export function BookInfoEditModal({
                 <M3Select
                   label="Kindle 同步方式"
                   value={localDeliveryMode}
-                  onChange={val => setLocalDeliveryMode(val as LocalDeliveryMode)}
+                  onChange={val => {
+                    setLocalDeliveryMode(val as LocalDeliveryMode)
+                    setDeliveryModeDirty(true)
+                  }}
                   options={[
                     { value: 'raw_file', label: '原文件直传（默认，保留原排版与插图）' },
                     { value: 'parsed_epub', label: '重新打包为纯文本 EPUB（可选）' },

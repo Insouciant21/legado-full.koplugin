@@ -8,11 +8,15 @@ import io.legado.server.mobi.entities.TOC
 import org.jsoup.Jsoup
 import java.io.ByteArrayOutputStream
 import java.io.InputStream
+import java.io.OutputStream
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.charset.StandardCharsets
 import java.nio.file.Files
 import java.nio.file.Path
+import java.util.Collections
+import java.util.LinkedHashMap
+import java.util.concurrent.Semaphore
 import java.util.zip.Inflater
 import java.util.zip.ZipFile
 
@@ -25,6 +29,45 @@ import java.util.zip.ZipFile
  */
 object LocalBookExtendedParsers {
     private val IMAGE_EXTENSIONS = setOf("jpg", "jpeg", "png", "webp", "gif", "bmp")
+    private const val MAX_UMD_EXPANDED_BYTES = LocalBookFormats.MAX_TEXT_BYTES
+    private const val MAX_COMIC_INDEX_CACHE = 32
+    private val comicExtractSemaphore = Semaphore(4, true)
+    private val comicIndexCache: MutableMap<String, List<String>> = Collections.synchronizedMap(
+        object : LinkedHashMap<String, List<String>>(32, 0.75f, true) {
+            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, List<String>>?): Boolean =
+                size > MAX_COMIC_INDEX_CACHE
+        },
+    )
+
+    /** 写入期硬限字节数的内存输出流，防止 RAR/zlib 在校验前就把堆打爆。 */
+    private class BoundedByteArrayOutputStream(
+        private val maxBytes: Long,
+        private val label: String,
+    ) : OutputStream() {
+        private val delegate = ByteArrayOutputStream()
+        private var written = 0L
+
+        override fun write(b: Int) {
+            written += 1L
+            if (written > maxBytes) {
+                throw IllegalArgumentException("${label}超出安全大小限制（${maxBytes / 1024 / 1024} MiB）")
+            }
+            delegate.write(b)
+        }
+
+        override fun write(b: ByteArray, off: Int, len: Int) {
+            if (len <= 0) return
+            written += len.toLong()
+            if (written > maxBytes) {
+                throw IllegalArgumentException("${label}超出安全大小限制（${maxBytes / 1024 / 1024} MiB）")
+            }
+            delegate.write(b, off, len)
+        }
+
+        fun size(): Long = written
+
+        fun toByteArray(): ByteArray = delegate.toByteArray()
+    }
 
     fun parseMobi(filename: String, file: Path): ParsedBook {
         val (fileTitle, fileAuthor) = LocalBookParser.extractTitleAndAuthorFromFilename(filename)
@@ -167,7 +210,7 @@ object LocalBookExtendedParsers {
                 var section = runCatching { book.getSectionByHref(entry.href) }.getOrNull() ?: continue
                 val nextPos = nextHref?.let { runCatching { book.parsePosURI(it) }.getOrNull() }
                 val sb = StringBuilder()
-                sb.append(runCatching { book.getTextByHref(entry.href, nextHref ?: "") }.getOrDefault(""))
+                sb.append(runCatching { book.getTextByHref(entry.href, nextHref) }.getOrDefault(""))
                 var guard = 0
                 while (guard++ < 10_000) {
                     if (nextPos != null && section.frags.any { it.index == nextPos.fid }) break
@@ -226,7 +269,7 @@ object LocalBookExtendedParsers {
         var contentLength = 0
         var chapterOffsets = IntArray(0)
         val chapterTitles = mutableListOf<String>()
-        val contentBlocks = mutableListOf<ByteArray>()
+        val fullStream = BoundedByteArrayOutputStream(MAX_UMD_EXPANDED_BYTES, "UMD 解压正文")
         var lastDataKind = 0
 
         fun readUtf16Le(start: Int, len: Int): String {
@@ -305,9 +348,8 @@ object LocalBookExtendedParsers {
                             lastDataKind = 0
                         }
                         else -> {
-                            // Zlib compressed UTF-16LE text chunk
-                            val chunk = bytes.copyOfRange(dataStart, dataStart + dataLen)
-                            inflateZlib(chunk)?.let { contentBlocks.add(it) }
+                            // Zlib compressed UTF-16LE text chunk: 直接写入有界累计流，超限或损坏立即报错
+                            inflateZlibInto(bytes, dataStart, dataLen, fullStream)
                         }
                     }
                     buf.position(dataStart + dataLen)
@@ -319,13 +361,6 @@ object LocalBookExtendedParsers {
             }
         }
 
-        val fullStream = ByteArrayOutputStream(contentLength.coerceIn(0, 64 * 1024 * 1024))
-        for (block in contentBlocks) {
-            if (fullStream.size() + block.size > LocalBookFormats.MAX_ZIP_EXPANDED_BYTES) {
-                error("UMD 解压正文超出安全体积限制")
-            }
-            fullStream.write(block)
-        }
         val allContent = fullStream.toByteArray()
 
         val chapters = mutableListOf<ParsedChapter>()
@@ -380,26 +415,31 @@ object LocalBookExtendedParsers {
         )
     }
 
-    private fun inflateZlib(compressed: ByteArray): ByteArray? {
+    private fun inflateZlibInto(
+        source: ByteArray,
+        offset: Int,
+        length: Int,
+        target: BoundedByteArrayOutputStream,
+    ) {
         val inflater = Inflater()
-        return try {
-            inflater.setInput(compressed)
-            val out = ByteArrayOutputStream(compressed.size * 2)
+        try {
+            inflater.setInput(source, offset, length)
             val buffer = ByteArray(8192)
+            var chunkExpanded = 0L
             while (!inflater.finished()) {
                 val n = inflater.inflate(buffer)
                 if (n <= 0) {
-                    if (inflater.needsInput() || inflater.needsDictionary()) break
+                    if (inflater.needsDictionary()) error("UMD 压缩块需要未知字典")
+                    if (inflater.needsInput()) break
                 } else {
-                    if (out.size() + n > LocalBookFormats.MAX_ZIP_SINGLE_ENTRY_BYTES) {
-                        error("UMD 单块解压超出安全限制")
+                    chunkExpanded += n.toLong()
+                    if (chunkExpanded > LocalBookFormats.MAX_ZIP_SINGLE_ENTRY_BYTES) {
+                        throw IllegalArgumentException("UMD 单块解压超出安全限制")
                     }
-                    out.write(buffer, 0, n)
+                    target.write(buffer, 0, n)
                 }
             }
-            out.toByteArray().takeIf { it.isNotEmpty() }
-        } catch (_: Throwable) {
-            null
+            require(inflater.finished() || chunkExpanded > 0L) { "UMD 正文压缩块损坏或不完整" }
         } finally {
             inflater.end()
         }
@@ -474,7 +514,16 @@ object LocalBookExtendedParsers {
         }
         if (maxCount > 0) return maxCount
 
-        // 2. 扫描全文件统计 /Type /Page（非 /Pages）出现次数（分块流式扫描，避免大文件占内存）
+        // 2. 兼容 PDF 1.5+ /ObjStm 压缩对象流：尝试解压头部/尾部中的 FlateDecode /ObjStm 流查找 /Type /Pages /Count
+        for (source in listOf(tailText, headText)) {
+            if (source.contains("/ObjStm")) {
+                val compressedCount = scanPdfObjStmPageCount(source, pagesRegex)
+                if (compressedCount > maxCount) maxCount = compressedCount
+            }
+        }
+        if (maxCount > 0) return maxCount
+
+        // 3. 扫描全文件统计 /Type /Page（非 /Pages）出现次数（分块流式扫描，避免大文件占内存）
         val pageLeafRegex = Regex("""/Type\s*/Page(?![a-zA-Z])""")
         var leafCount = 0
         var overlap = ""
@@ -489,6 +538,37 @@ object LocalBookExtendedParsers {
             }
         }
         return leafCount.coerceAtLeast(1)
+    }
+
+    private fun scanPdfObjStmPageCount(text: String, pagesRegex: Regex): Int {
+        var best = 0
+        var searchFrom = 0
+        var streamsChecked = 0
+        while (streamsChecked < 64) {
+            val objStmIdx = text.indexOf("/ObjStm", searchFrom)
+            if (objStmIdx < 0) break
+            val streamMarker = text.indexOf("stream", objStmIdx)
+            if (streamMarker < 0) break
+            val endMarker = text.indexOf("endstream", streamMarker + 6)
+            if (endMarker < 0) break
+            searchFrom = endMarker + 9
+            streamsChecked++
+            var dataStart = streamMarker + 6
+            if (dataStart < endMarker && text[dataStart] == '\r') dataStart++
+            if (dataStart < endMarker && text[dataStart] == '\n') dataStart++
+            if (endMarker <= dataStart || endMarker - dataStart > 4 * 1024 * 1024) continue
+            val compressed = text.substring(dataStart, endMarker).toByteArray(Charsets.ISO_8859_1)
+            val inflated = runCatching {
+                val out = BoundedByteArrayOutputStream(8L * 1024 * 1024, "PDF ObjStm")
+                inflateZlibInto(compressed, 0, compressed.size, out)
+                String(out.toByteArray(), Charsets.ISO_8859_1)
+            }.getOrNull() ?: continue
+            pagesRegex.findAll(inflated).forEach { match ->
+                val count = (match.groupValues[1].ifEmpty { match.groupValues[2] }).toIntOrNull() ?: 0
+                if (count in 1..100_000 && count > best) best = count
+            }
+        }
+        return best
     }
 
     private fun extractPdfMetadataField(text: String, key: String): String? {
@@ -608,9 +688,18 @@ object LocalBookExtendedParsers {
         )
     }
 
-    fun listComicImageEntries(file: Path, ext: String): List<String> {
+    fun listComicImageEntries(file: Path, ext: String, versionKey: String? = null): List<String> {
         val norm = LocalBookFormats.normalizeExtension(ext) ?: return emptyList()
-        if (norm == "cbz" || isZipFile(file)) {
+        val cacheKey = if (!versionKey.isNullOrBlank()) {
+            "$norm:$versionKey"
+        } else {
+            val size = runCatching { Files.size(file) }.getOrDefault(0L)
+            val mtime = runCatching { Files.getLastModifiedTime(file).toMillis() }.getOrDefault(0L)
+            "$norm:${file.toAbsolutePath().normalize()}:$size:$mtime"
+        }
+        comicIndexCache[cacheKey]?.let { return it }
+
+        val sorted = if (norm == "cbz" || isZipFile(file)) {
             ZipFile(file.toFile()).use { zip ->
                 val list = mutableListOf<String>()
                 var count = 0
@@ -623,10 +712,9 @@ object LocalBookExtendedParsers {
                         list.add(entry.name)
                     }
                 }
-                return list.sortedWith(NATURAL_PATH_COMPARATOR)
+                list.sortedWith(NATURAL_PATH_COMPARATOR)
             }
-        }
-        if (norm == "cbr") {
+        } else if (norm == "cbr") {
             Archive(file.toFile()).use { archive ->
                 val list = mutableListOf<String>()
                 var count = 0
@@ -638,37 +726,44 @@ object LocalBookExtendedParsers {
                         list.add(name)
                     }
                 }
-                return list.sortedWith(NATURAL_PATH_COMPARATOR)
+                list.sortedWith(NATURAL_PATH_COMPARATOR)
             }
+        } else {
+            emptyList()
         }
-        return emptyList()
+        comicIndexCache[cacheKey] = sorted
+        return sorted
     }
 
-    fun readComicPageBytes(file: Path, ext: String, pageIndex: Int): Pair<ByteArray, String>? {
+    fun readComicPageBytes(file: Path, ext: String, pageIndex: Int, versionKey: String? = null): Pair<ByteArray, String>? {
         if (pageIndex < 0) return null
-        val entries = listComicImageEntries(file, ext)
+        val entries = listComicImageEntries(file, ext, versionKey)
         val targetName = entries.getOrNull(pageIndex) ?: return null
         val norm = LocalBookFormats.normalizeExtension(ext) ?: return null
-        if (norm == "cbz" || isZipFile(file)) {
-            ZipFile(file.toFile()).use { zip ->
-                val entry = zip.getEntry(targetName) ?: return null
-                val bytes = zip.getInputStream(entry).use { readBoundedBytes(it, LocalBookFormats.MAX_ZIP_SINGLE_ENTRY_BYTES) }
-                val mime = detectImageMime(bytes) ?: mimeByImageExt(targetName)
-                return bytes to mime
+        comicExtractSemaphore.acquire()
+        return try {
+            if (norm == "cbz" || isZipFile(file)) {
+                ZipFile(file.toFile()).use { zip ->
+                    val entry = zip.getEntry(targetName) ?: return null
+                    val bytes = zip.getInputStream(entry).use { readBoundedBytes(it, LocalBookFormats.MAX_ZIP_SINGLE_ENTRY_BYTES) }
+                    val mime = detectImageMime(bytes) ?: mimeByImageExt(targetName)
+                    bytes to mime
+                }
+            } else if (norm == "cbr") {
+                Archive(file.toFile()).use { archive ->
+                    val header = archive.fileHeaders.firstOrNull { it.fileName == targetName } ?: return null
+                    val out = BoundedByteArrayOutputStream(LocalBookFormats.MAX_ZIP_SINGLE_ENTRY_BYTES, "单页漫画图片")
+                    archive.extractFile(header, out)
+                    val bytes = out.toByteArray()
+                    val mime = detectImageMime(bytes) ?: mimeByImageExt(targetName)
+                    bytes to mime
+                }
+            } else {
+                null
             }
+        } finally {
+            comicExtractSemaphore.release()
         }
-        if (norm == "cbr") {
-            Archive(file.toFile()).use { archive ->
-                val header = archive.fileHeaders.firstOrNull { it.fileName == targetName } ?: return null
-                val out = ByteArrayOutputStream()
-                archive.extractFile(header, out)
-                val bytes = out.toByteArray()
-                require(bytes.size <= LocalBookFormats.MAX_ZIP_SINGLE_ENTRY_BYTES) { "单页漫画图片过大" }
-                val mime = detectImageMime(bytes) ?: mimeByImageExt(targetName)
-                return bytes to mime
-            }
-        }
-        return null
     }
 
     private fun isZipFile(file: Path): Boolean {

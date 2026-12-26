@@ -99,23 +99,27 @@ class KF8Book(
         }
     }
 
-    fun getTextByHref(href: String, nextHref: String): String {
+    fun getTextByHref(href: String, nextHref: String?): String {
         val pos = parsePosURI(href) ?: return ""
-        val nextPos = parsePosURI(nextHref) ?: return ""
+        val nextPos = nextHref?.takeIf { it.isNotBlank() }?.let(::parsePosURI)
         val index = getIndexByFID(pos.fid)
-        val nextIndex = getIndexByFID(nextPos.fid)
+        if (index !in sections.indices) return ""
+        val nextIndex = if (nextPos != null) getIndexByFID(nextPos.fid) else -1
         val startFid = pos.fid
-        val endFid = if (index == nextIndex) nextPos.fid else Int.MAX_VALUE
+        val endFid = if (nextPos != null && index == nextIndex) nextPos.fid else Int.MAX_VALUE
         val section = sections[index]
         val skel = section.skeleton
         val droppedFrags = section.frags.filter { it.index < startFid }
         var droppedFragsLength = droppedFrags.sumOf { it.length }
         val frags = section.frags.filter { it.index in startFid..endFid }
+        if (frags.isEmpty()) return ""
         val length = skel.length + frags.sumOf { it.length }
         val raw = getRaw(skel.offset, section.length)
         val lastFragDroppedLength =
-            if (index == nextIndex) frags.last().length - nextPos.offset else 0
-        val skeleton = ByteArray(length - pos.offset - lastFragDroppedLength)
+            if (nextPos != null && index == nextIndex) (frags.last().length - nextPos.offset).coerceAtLeast(0) else 0
+        val outLen = length - pos.offset - lastFragDroppedLength
+        if (outLen <= 0) return ""
+        val skeleton = ByteArray(outLen)
         var leftBytes = skeleton.size
         raw.copyInto(skeleton, 0, 0, skel.length)
         leftBytes -= skel.length
@@ -140,7 +144,7 @@ class KF8Book(
             )
             leftBytes -= frag.length -
                     (if (isFirstFrag) pos.offset else 0) -
-                    (if (isLastFrag && index == nextIndex) nextPos.offset else 0)
+                    (if (isLastFrag) lastFragDroppedLength else 0)
             if (isFirstFrag) {
                 droppedFragsLength += pos.offset
             }
@@ -244,15 +248,19 @@ class KF8Book(
         try {
             val fdstBuffer = getRecord(kf8.fdst)
             val fdstHeader = readFdstHeader(fdstBuffer)
-            fdstTableStarts = IntArray(fdstHeader.numEntries)
-            fdstTableEnds = IntArray(fdstHeader.numEntries)
+            val numEntries = fdstHeader.numEntries
+            require(numEntries in 0..1_000_000 && 12L + numEntries.toLong() * 8L <= fdstBuffer.limit().toLong()) {
+                "Invalid FDST entry count: $numEntries"
+            }
+            fdstTableStarts = IntArray(numEntries)
+            fdstTableEnds = IntArray(numEntries)
             fdstBuffer.position(12)
-            for (i in 0..<fdstHeader.numEntries) {
+            for (i in 0..<numEntries) {
                 fdstTableStarts!![i] = fdstBuffer.readUInt32()
                 fdstTableEnds!![i] = fdstBuffer.readUInt32()
             }
-        } catch (e: Exception) {
-            e.printStackTrace()
+        } catch (_: Exception) {
+            // Fall back when FDST table is absent or malformed.
         }
     }
 

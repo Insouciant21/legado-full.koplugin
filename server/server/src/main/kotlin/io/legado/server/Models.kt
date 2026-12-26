@@ -892,6 +892,8 @@ data class BookCacheReadiness(
     val localFileSize: Long? = null,
     /** 本地书的 Kindle 分发模式：`raw_file`（默认源文件直传）或 `parsed_epub`（可选重打包）。 */
     val localDeliveryMode: String? = null,
+    /** 本地固定版式文档（PDF / CBZ / CBR）的结构化总页数。 */
+    val localPageCount: Int? = null,
 )
 
 @Serializable data class ShelfReadingGroups(

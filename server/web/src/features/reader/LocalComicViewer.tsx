@@ -16,34 +16,64 @@ export function LocalComicViewer({ openBook, onClose, onBookChange }: Props) {
   const [error, setError] = useState('')
   const [viewMode, setViewMode] = useState<'single' | 'scroll'>('single')
   const [currentIndex, setCurrentIndex] = useState(0)
+
+  const openBookRef = useRef(openBook)
+  openBookRef.current = openBook
+  const onBookChangeRef = useRef(onBookChange)
+  onBookChangeRef.current = onBookChange
   const saveTimerRef = useRef<number | null>(null)
+  const pendingSaveRef = useRef<{ idx: number; total: number } | null>(null)
   const pageRefs = useRef<Array<HTMLDivElement | null>>([])
+  const scrollContainerRef = useRef<HTMLElement | null>(null)
+  const currentIndexRef = useRef(0)
+  currentIndexRef.current = currentIndex
 
   const extLabel = (openBook.localFileExt || 'cbz').toUpperCase()
-  const downloadUrl = useMemo(() => api.localBookFileUrl(openBook.bookUrl, true), [openBook.bookUrl])
+  const downloadUrl = useMemo(
+    () => api.localBookFileUrl(openBook.bookUrl, true, openBook.localFileSha256),
+    [openBook.bookUrl, openBook.localFileSha256],
+  )
 
-  const saveProgressForIndex = useCallback((idx: number, total: number) => {
+  const flushProgress = useCallback(() => {
+    if (saveTimerRef.current !== null) {
+      window.clearTimeout(saveTimerRef.current)
+      saveTimerRef.current = null
+    }
+    const pending = pendingSaveRef.current
+    if (!pending || pending.total <= 0) return
+    pendingSaveRef.current = null
+    const book = openBookRef.current
+    const ratio = pending.total > 1 ? Math.max(0, Math.min(1, pending.idx / (pending.total - 1))) : 0
+    const chapterUrl = book.chapters[0]?.url || `${book.bookUrl}/chapter_1`
+    const chapterTitle = book.chapters[0]?.title || book.details.name
+    const targetBookUrl = book.bookUrl
+    void api.saveProgress(
+      book.details.sourceId,
+      targetBookUrl,
+      chapterUrl,
+      0,
+      ratio,
+      chapterTitle,
+      undefined,
+      book.bookKind || 'local',
+    ).then(saved => {
+      if (openBookRef.current.bookUrl === targetBookUrl) {
+        onBookChangeRef.current({ ...openBookRef.current, progress: saved }, 0)
+      }
+    }).catch(() => undefined)
+  }, [])
+
+  const scheduleProgressSave = useCallback((idx: number, total: number) => {
     if (total <= 0) return
-    const ratio = total > 1 ? Math.max(0, Math.min(1, idx / (total - 1))) : 0
-    const chapterUrl = openBook.chapters[0]?.url || `${openBook.bookUrl}/chapter_1`
-    const chapterTitle = openBook.chapters[0]?.title || openBook.details.name
+    pendingSaveRef.current = { idx, total }
     if (saveTimerRef.current !== null) window.clearTimeout(saveTimerRef.current)
     saveTimerRef.current = window.setTimeout(() => {
-      void api.saveProgress(
-        openBook.details.sourceId,
-        openBook.bookUrl,
-        chapterUrl,
-        0,
-        ratio,
-        chapterTitle,
-        undefined,
-        openBook.bookKind || 'local',
-      ).then(saved => {
-        onBookChange({ ...openBook, progress: saved }, 0)
-      }).catch(() => undefined)
+      saveTimerRef.current = null
+      flushProgress()
     }, 350)
-  }, [onBookChange, openBook])
+  }, [flushProgress])
 
+  // 目录仅在书籍标识或原文件版本变化时加载，绝不因保存进度回写而重新加载
   useEffect(() => {
     let cancelled = false
     setLoading(true)
@@ -53,7 +83,7 @@ export function LocalComicViewer({ openBook, onClose, onBookChange }: Props) {
         if (cancelled) return
         setPages(resp.pages)
         const total = resp.pages.length
-        const ratio = openBook.progress?.scrollPosition ?? 0
+        const ratio = openBookRef.current.progress?.scrollPosition ?? 0
         const startIdx = total > 1 ? Math.max(0, Math.min(total - 1, Math.round(ratio * (total - 1)))) : 0
         setCurrentIndex(startIdx)
       })
@@ -65,19 +95,70 @@ export function LocalComicViewer({ openBook, onClose, onBookChange }: Props) {
       })
     return () => {
       cancelled = true
-      if (saveTimerRef.current !== null) window.clearTimeout(saveTimerRef.current)
+      flushProgress()
     }
-  }, [openBook.bookUrl, openBook.progress?.scrollPosition])
+  }, [openBook.bookUrl, openBook.localFileSha256, flushProgress])
+
+  useEffect(() => {
+    const handleHide = () => flushProgress()
+    window.addEventListener('pagehide', handleHide)
+    document.addEventListener('visibilitychange', handleHide)
+    return () => {
+      window.removeEventListener('pagehide', handleHide)
+      document.removeEventListener('visibilitychange', handleHide)
+    }
+  }, [flushProgress])
+
+  // 下拉模式：用 IntersectionObserver 持续跟踪当前可视页并保存进度，切入下拉模式时滚动到当前页
+  useEffect(() => {
+    if (viewMode !== 'scroll' || pages.length === 0) return
+    const targetEl = pageRefs.current[currentIndexRef.current]
+    if (targetEl) {
+      targetEl.scrollIntoView({ behavior: 'auto', block: 'start' })
+    }
+    const root = scrollContainerRef.current
+    if (!root || typeof IntersectionObserver === 'undefined') return
+    const ratios = new Map<number, number>()
+    const observer = new IntersectionObserver(
+      entries => {
+        for (const entry of entries) {
+          const idx = Number((entry.target as HTMLElement).dataset.pageIndex)
+          if (Number.isFinite(idx)) {
+            if (entry.isIntersecting) ratios.set(idx, entry.intersectionRatio)
+            else ratios.delete(idx)
+          }
+        }
+        let bestIdx = -1
+        let bestRatio = -1
+        for (const [idx, r] of ratios.entries()) {
+          if (r > bestRatio || (r === bestRatio && idx > bestIdx)) {
+            bestRatio = r
+            bestIdx = idx
+          }
+        }
+        if (bestIdx >= 0 && bestIdx !== currentIndexRef.current) {
+          setCurrentIndex(bestIdx)
+          scheduleProgressSave(bestIdx, pages.length)
+        }
+      },
+      { root, threshold: [0.1, 0.35, 0.65] },
+    )
+    for (let i = 0; i < pages.length; i++) {
+      const el = pageRefs.current[i]
+      if (el) observer.observe(el)
+    }
+    return () => observer.disconnect()
+  }, [viewMode, pages.length, scheduleProgressSave])
 
   const goToIndex = useCallback((nextIdx: number) => {
     if (pages.length === 0) return
     const clamped = Math.max(0, Math.min(pages.length - 1, nextIdx))
     setCurrentIndex(clamped)
-    saveProgressForIndex(clamped, pages.length)
+    scheduleProgressSave(clamped, pages.length)
     if (viewMode === 'scroll') {
       pageRefs.current[clamped]?.scrollIntoView({ behavior: 'smooth', block: 'start' })
     }
-  }, [pages.length, saveProgressForIndex, viewMode])
+  }, [pages.length, scheduleProgressSave, viewMode])
 
   useEffect(() => {
     if (viewMode !== 'single') return
@@ -94,6 +175,11 @@ export function LocalComicViewer({ openBook, onClose, onBookChange }: Props) {
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [currentIndex, goToIndex, viewMode])
 
+  const handleClose = () => {
+    flushProgress()
+    onClose()
+  }
+
   const currentPage = pages[currentIndex]
 
   return (
@@ -109,7 +195,7 @@ export function LocalComicViewer({ openBook, onClose, onBookChange }: Props) {
         }}
       >
         <div className="m3-row m3-gap-2" style={{ minWidth: 0, flex: 1 }}>
-          <M3IconButton size="sm" onClick={onClose} aria-label="返回书架">
+          <M3IconButton size="sm" onClick={handleClose} aria-label="返回书架">
             <Icon name="arrowLeft" size={18} />
           </M3IconButton>
           <span className="m3-title-sm m3-truncate" style={{ color: '#f8fafc' }}>{openBook.details.name}</span>
@@ -141,7 +227,10 @@ export function LocalComicViewer({ openBook, onClose, onBookChange }: Props) {
         </div>
       </header>
 
-      <main style={{ flex: 1, minHeight: 0, overflowY: 'auto', display: 'flex', flexDirection: 'column', alignItems: 'center' }}>
+      <main
+        ref={scrollContainerRef}
+        style={{ flex: 1, minHeight: 0, overflowY: 'auto', display: 'flex', flexDirection: 'column', alignItems: 'center' }}
+      >
         {loading ? (
           <div className="m3-row m3-gap-2" style={{ margin: 'auto' }}>
             <M3Spinner size={22} />
@@ -189,10 +278,11 @@ export function LocalComicViewer({ openBook, onClose, onBookChange }: Props) {
             {pages.map((p, idx) => (
               <div
                 key={p.index}
+                data-page-index={idx}
                 ref={el => { pageRefs.current[idx] = el }}
                 onClick={() => {
                   setCurrentIndex(idx)
-                  saveProgressForIndex(idx, pages.length)
+                  scheduleProgressSave(idx, pages.length)
                 }}
                 style={{ marginBottom: 4, textAlign: 'center' }}
               >
